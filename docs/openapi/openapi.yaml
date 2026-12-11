@@ -1,0 +1,141 @@
+openapi: 3.0.3
+info:
+  title: GROUPSYNC REST API Contract
+  version: 1.0.0
+  description: Hợp đồng API thống nhất cho toàn bộ phạm vi MVP (12 module User + Admin Portal).
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Local Development
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    guestToken:
+      type: apiKey
+      in: header
+      name: X-Guest-Token
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        success: { type: boolean, example: false }
+        error:
+          type: object
+          properties:
+            code: { type: string, example: VALIDATION_ERROR }
+            message: { type: string }
+            fieldErrors:
+              type: array
+              items:
+                type: object
+                properties:
+                  field: { type: string }
+                  message: { type: string }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    PageMeta:
+      type: object
+      properties:
+        page: { type: integer }
+        size: { type: integer }
+        totalItems: { type: integer }
+        totalPages: { type: integer }
+paths:
+  /health:
+    get: { tags: [Health], summary: Kiểm tra trạng thái hệ thống, responses: { '200': { description: OK } } }
+  /auth/register:
+    post: { tags: [Auth], summary: Đăng ký tài khoản USER, responses: { '201': { description: Created } } }
+  /auth/login:
+    post: { tags: [Auth], summary: Đăng nhập JWT + Refresh Cookie, responses: { '200': { description: OK } } }
+  /auth/refresh:
+    post: { tags: [Auth], summary: Cấp lại Access Token, responses: { '200': { description: OK } } }
+  /auth/logout:
+    post: { tags: [Auth], summary: Đăng xuất và thu hồi phiên, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /auth/forgot-password:
+    post: { tags: [Auth], summary: Yêu cầu đặt lại mật khẩu qua email, responses: { '200': { description: OK } } }
+  /auth/reset-password:
+    post: { tags: [Auth], summary: Đặt lại mật khẩu bằng token một lần, responses: { '200': { description: OK } } }
+  /users/me:
+    get: { tags: [User], summary: Lấy hồ sơ cá nhân, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    put: { tags: [User], summary: Cập nhật hồ sơ cá nhân, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /events:
+    get: { tags: [Calendar], summary: Danh sách sự kiện theo khoảng ngày UTC, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    post: { tags: [Calendar], summary: Tạo sự kiện (hỗ trợ lịch lặp F15), security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
+  /events/{id}:
+    put: { tags: [Calendar], summary: Cập nhật sự kiện, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    delete: { tags: [Calendar], summary: Xóa sự kiện, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /events/check-conflicts:
+    post: { tags: [Conflict], summary: Kiểm tra xung đột và đề xuất khung giờ thay thế, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /shares:
+    get: { tags: [Sharing], summary: Danh sách link chia sẻ lịch, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    post: { tags: [Sharing], summary: Tạo link chia sẻ lịch (FREE_BUSY / READ_DETAILS), security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
+  /public/shares/{token}:
+    get: { tags: [Sharing], summary: Xem lịch chia sẻ công khai, responses: { '200': { description: OK } } }
+  /public/shares/{token}/ics:
+    get: { tags: [Sharing], summary: Xuất lịch chuẩn iCalendar (.ics), responses: { '200': { description: text/calendar } } }
+  /groups:
+    get: { tags: [Groups], summary: Danh sách nhóm tham gia, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    post: { tags: [Groups], summary: Tạo nhóm mới, security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
+  /groups/{groupId}:
+    get: { tags: [Groups], summary: Chi tiết nhóm và thành viên, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    put: { tags: [Groups], summary: Cập nhật nhóm (Owner), security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    delete: { tags: [Groups], summary: Giải tán nhóm (Owner), security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /groups/{groupId}/invites:
+    post: { tags: [Groups], summary: Tạo link mời thành viên hoặc khách có hạn, security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
+  /public/invites/{token}:
+    get: { tags: [Guest], summary: Xác thực token lời mời cho khách, responses: { '200': { description: OK } } }
+  /groups/{groupId}/availability:
+    put: { tags: [Availability], summary: Cập nhật khung giờ rảnh (User hoặc Guest), security: [{ bearerAuth: [] }, { guestToken: [] }], responses: { '200': { description: OK } } }
+  /groups/{groupId}/common-slots:
+    get: { tags: [Availability], summary: Tìm khung giờ rảnh chung và heatmap, security: [{ bearerAuth: [] }, { guestToken: [] }], responses: { '200': { description: OK } } }
+  /groups/{groupId}/polls:
+    get: { tags: [Polls], summary: Danh sách phiên bình chọn nhóm, security: [{ bearerAuth: [] }, { guestToken: [] }], responses: { '200': { description: OK } } }
+    post: { tags: [Polls], summary: Tạo phiên bình chọn, security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
+  /polls/{pollId}/votes:
+    put: { tags: [Polls], summary: Bình chọn hoặc đổi vote nhiều khung giờ (chống trùng), security: [{ bearerAuth: [] }, { guestToken: [] }], responses: { '200': { description: OK } } }
+  /polls/{pollId}/finalize:
+    post: { tags: [Polls], summary: Chốt lịch và đồng bộ sang lịch cá nhân (Owner), security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /recommendations/search:
+    post: { tags: [Discover], summary: Tìm kiếm và xếp hạng hoạt động theo sở thích, khoảng cách, ngân sách, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /weather/forecast:
+    get: { tags: [Weather], summary: Dự báo thời tiết và phương án thay thế, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /itineraries:
+    get: { tags: [Itinerary], summary: Danh sách lịch trình, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    post: { tags: [Itinerary], summary: Tạo lịch trình thủ công, security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
+  /itineraries/generate:
+    post: { tags: [Itinerary], summary: Sinh lịch trình bằng AI có cấu trúc và quota guard, security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
+  /itineraries/{id}/items/{itemId}/lock:
+    patch: { tags: [Itinerary], summary: Khóa hoặc mở khóa hoạt động, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /itineraries/{id}/regenerate:
+    post: { tags: [Itinerary], summary: Tái tạo bằng AI chỉ các hoạt động chưa khóa, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /itineraries/{id}/budget:
+    get: { tags: [Budget], summary: Tổng hợp ngân sách, chia đầu người VND và cảnh báo vượt mức, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /itineraries/{id}/checklist:
+    get: { tags: [Activity], summary: Danh sách checklist phân công, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    post: { tags: [Activity], summary: Thêm đầu việc checklist, security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
+  /itineraries/{id}/rsvp:
+    put: { tags: [Activity], summary: Xác nhận tham gia RSVP, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /notifications:
+    get: { tags: [Notification], summary: Danh sách thông báo in-app, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /analytics/summary:
+    get: { tags: [Analytics], summary: Thống kê thời gian theo danh mục và tỷ lệ hoàn thành, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /feedback:
+    post: { tags: [Feedback], summary: Gửi phản hồi pilot từ người dùng, security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
+  /admin/dashboard:
+    get: { tags: [Admin], summary: Tổng quan quản trị (ROLE_ADMIN), security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /admin/users:
+    get: { tags: [Admin], summary: Danh sách người dùng có tìm kiếm, lọc, phân trang, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /admin/users/{id}/status:
+    patch: { tags: [Admin], summary: Khóa hoặc mở khóa người dùng kèm lý do bắt buộc và audit log, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /admin/groups:
+    get: { tags: [Admin], summary: Metadata nhóm ở chế độ chỉ đọc, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /admin/audit-logs:
+    get: { tags: [Admin], summary: Nhật ký kiểm toán bất biến, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /admin/ai-usage:
+    get: { tags: [Admin], summary: Thống kê quota và lượt gọi AI (không lộ prompt), security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /admin/health:
+    get: { tags: [Admin], summary: Trạng thái dịch vụ MySQL, Redis và adapter ngoài, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /admin/feedbacks:
+    get: { tags: [Admin], summary: Quản lý phản hồi pilot, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }

@@ -1,0 +1,19 @@
+{
+  "name": "GROUPSYNC – Lập lịch nhóm & Kế hoạch thông minh",
+  "short_name": "GROUPSYNC",
+  "description": "Quản lý lịch cá nhân, thời gian di chuyển thông minh, lập lịch nhóm và kế hoạch AI.",
+  "start_url": "/app/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#4f46e5",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

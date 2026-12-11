@@ -1,0 +1,57 @@
+import type { EventFormat, TravelPlanDto } from '@/types/travel';
+
+export type EventCategory = 'WORK' | 'STUDY' | 'PERSONAL' | 'GROUP' | 'HEALTH' | 'OTHER';
+export type EventStatus = 'SCHEDULED' | 'COMPLETED' | 'CANCELLED';
+export type RecurrenceFrequency = 'DAILY' | 'WEEKLY';
+
+export interface RecurrenceRuleDto {
+  frequency: RecurrenceFrequency;
+  intervalValue: number;
+  daysOfWeek?: string[];
+  maxOccurrences?: number;
+  untilDateUtc?: string;
+}
+
+export interface CalendarEventDto {
+  id: number;
+  title: string;
+  description?: string;
+  format?: EventFormat;
+  location?: string;
+  category: EventCategory;
+  startTimeUtc: string;
+  endTimeUtc: string;
+  timezone: string;
+  allDay: boolean;
+  status: EventStatus;
+  reminderMinutes?: number | null;
+  departureReminderMinutes?: number | null;
+  travelPlan?: TravelPlanDto;
+  groupId?: number;
+  recurrenceRule?: RecurrenceRuleDto;
+}
+
+export interface TravelConflictDto {
+  previousEventId: number;
+  previousEventTitle: string;
+  previousLocation: string;
+  previousEndTimeUtc: string;
+  availableGapMinutes: number;
+  requiredTravelMinutes: number;
+  shortageMinutes: number;
+}
+
+export interface ConflictCheckResponse {
+  hasConflict: boolean;
+  conflicts: CalendarEventDto[];
+  travelConflicts?: TravelConflictDto[];
+  suggestedSlots: Array<{ startTimeUtc: string; endTimeUtc: string }>;
+}
+
+export interface CalendarShareDto {
+  id: number;
+  shareUrl: string;
+  permission: 'FREE_BUSY' | 'READ_DETAILS';
+  expiresAt?: string;
+  createdAt: string;
+}
