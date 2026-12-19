@@ -1,7 +1,7 @@
 # AGENTS.md — Quy tắc phát triển GROUPSYNC (Codex & Gemini)
 
 ## 1. Nguồn sự thật & Phạm vi
-- **Kế hoạch chính thức:** `GROUPSYNC_Master_Production_Ready.xlsx` gồm 23 tính năng bắt buộc và 110 mã duy nhất, đã duyệt T105–T115 gồm cả P2. Loại 14 mã tuần 0 khi tính tiến độ. Ngày 19/12/2026 có **43/96** mã đủ bằng chứng L7 (44,79%), còn 53 mã. Giữ mốc lịch sử **46/85** và giữ nguyên `GROUPSYNC_Final_Admin_Travel_PWA.xlsx`. Không cộng dồn hai mốc. 96 là mẫu số hiện tại, có thể điều chỉnh khi chủ dự án duyệt thay đổi.
+- **Kế hoạch chính thức:** `GROUPSYNC_Master_Production_Ready.xlsx` gồm 23 tính năng bắt buộc và 110 mã duy nhất, đã duyệt T105–T115 gồm cả P2. Loại 14 mã tuần 0 khi tính tiến độ. Ngày 19/12/2026 có **44/96** mã đủ bằng chứng L7 (45,83%), còn 52 mã. Giữ mốc lịch sử **46/85** và giữ nguyên `GROUPSYNC_Final_Admin_Travel_PWA.xlsx`. Không cộng dồn hai mốc. 96 là mẫu số hiện tại, có thể điều chỉnh khi chủ dự án duyệt thay đổi.
 - Giữ F21–F33 ngoài phạm vi. F35 là di chuyển thông minh, F36 gồm PWA và Web Push cơ bản. F26 chỉ dành cho nhắc email và tùy chọn push nâng cao.
 - Ghi lỗ hổng, task đề xuất có mã riêng, phụ thuộc, phạm vi, ưu tiên, thời lượng và cách nghiệm thu vào docs/01. Chỉ đổi phạm vi và mẫu số khi chủ dự án duyệt.
 - Hướng tới sử dụng hằng ngày, ưu tiên giải pháp miễn phí và code dễ học. Nghiệm thu riêng User, Admin, API, dữ liệu, AI, tích hợp, lịch trình, thông báo, PWA và hạ tầng theo điều kiện thực tế. Ẩn chức năng hoặc dùng dữ liệu giả không đủ để nghiệm thu vận hành.

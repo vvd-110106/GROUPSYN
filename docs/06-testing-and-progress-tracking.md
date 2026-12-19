@@ -4,11 +4,11 @@
 > 1. **Tuyệt đối không** đánh dấu một task là "Hoàn thành" chỉ vì đã có giao diện UI hoặc dữ liệu giả (Mock API).  
 > 2. Cập nhật [kế hoạch chính thức](../GROUPSYNC_Master_Production_Ready.xlsx) theo từng mã. Giữ nguyên [Excel gốc](../GROUPSYNC_Final_Admin_Travel_PWA.xlsx) và bằng chứng lịch sử ở mục 5–6.
 
-**Tiến độ ngày 19/12/2026 đạt 43/96 mã L7 (44,79%), còn 53 mã.** Trong 110 mã duy nhất có 14 mã tuần 0 không tính tiến độ. Đối chiếu 43 mã hoàn thành ngoài tuần 0 trong `Task theo tuần` với 43 mã `Đủ L7` ở `Đối chiếu`. Trong 53 mã còn lại có 23 đang làm, 8 bị chặn và 22 chưa bắt đầu, gồm 11 mã T105–T115 đã duyệt.
+**Tiến độ ngày 19/12/2026 đạt 44/96 mã L7 (45,83%), còn 52 mã.** Trong 110 mã duy nhất có 14 mã tuần 0 không tính tiến độ. Đối chiếu 44 mã hoàn thành ngoài tuần 0 trong `Task theo tuần` với 44 mã `Đủ L7` ở `Đối chiếu`. Trong 52 mã còn lại có 23 đang làm, 7 bị chặn và 22 chưa bắt đầu, gồm 11 mã T105–T115 đã duyệt.
 
 Mỗi mã chỉ tính một lần. Mốc lịch sử **46/85** và lần kiểm chứng **43/85** dùng phạm vi cũ. Khi có yêu cầu mới, rà soát trùng lặp ở [docs/01](01-scope-and-task-matrix.md), cập nhật Excel và mẫu số sau khi chủ dự án duyệt.
 
-L7 áp dụng theo tiêu chí từng mã. Theo dõi riêng tích hợp thật, thiết bị, staging và vận hành hằng ngày cho User, Admin, API, cơ sở dữ liệu, AI, nhà cung cấp, lịch trình, thông báo, PWA và hạ tầng. Không dùng mock, ẩn chức năng, commit hoặc chạy lại test để cộng tiến độ. T18 chờ CI remote trên đúng commit. T39 phụ thuộc T18 và T38, cần staging thật, HTTPS, healthcheck và smoke test.
+L7 áp dụng theo tiêu chí từng mã. Theo dõi riêng tích hợp thật, thiết bị, staging và vận hành hằng ngày cho User, Admin, API, cơ sở dữ liệu, AI, nhà cung cấp, lịch trình, thông báo, PWA và hạ tầng. Không dùng mock, ẩn chức năng, commit hoặc chạy lại test để cộng tiến độ. T18 đạt L7 theo mục 7. T39 phụ thuộc T18 và T38, cần staging thật, HTTPS, healthcheck và smoke test.
 
 ---
 
@@ -368,3 +368,18 @@ Giữ mốc lịch sử **46/85**. Từ 36 mã có căn cứ ở lần đối ch
 | T70 | `auth-rate-limit-real` kiểm tra 401, 429 và thời gian chờ. AuthControllerTest, PasswordResetControllerTest kiểm tra phiên, replay và OTP. OPTIONS từ nguồn cho phép trả 200, nguồn lạ trả 403. Hai kiểm thử log ban đầu thất bại, sau sửa đều đạt. | Đạt local. Đã bỏ email khi khởi tạo Admin và nội dung ngoại lệ không kiểm soát. Quét mẫu log backend và web ở hai project thử không thấy khớp bí mật đã kiểm, JWT, OTP hoặc email. Cần kiểm lại proxy HTTPS, IP, cookie, log tập trung và quyền truy cập trên máy chủ thật. |
 
 Java 21, 135 kiểm thử Maven đạt, không bỏ qua, package thành công. Typecheck, lint, 31 kiểm thử Vitest, build thường và staging đạt. Playwright Chrome qua Spring Boot có 36 ca với profile staging tại máy và 24 ca với profile dev cách ly có Mailpit, AI và danh mục kiểm soát. Tổng 60 ca, không tính lặp. MSW riêng 21 ca. Chạy ở 1440×900, 768×1024, 390×844, hai giao diện sáng và tối. Đây là kích thước mô phỏng. T39 chưa có triển khai Internet hoặc smoke test công khai.
+
+## 7. Nghiệm thu T18 ngày 19/12/2026
+
+T18 thuộc F02, phụ thuộc T10 đã đạt L7. Docker Compose local và CI cơ bản đạt L7 trên [GROUPSYN](https://github.com/vvd-110106/GROUPSYN) tại [`37d3561a625241f8f4927a5f2fdb4fd7243ecded`](https://github.com/vvd-110106/GROUPSYN/commit/37d3561a625241f8f4927a5f2fdb4fd7243ecded). [GROUPSYNC CI lần chạy 50494773110](https://github.com/vvd-110106/GROUPSYN/actions/runs/50494773110) do push lên `main` thành công ngay lần đầu, từ 20:45:43 đến 20:48:44 giờ Việt Nam. Cả hai job chạy trên Ubuntu cùng SHA.
+
+| Job | Kết quả | Bằng chứng trong log |
+|---|---|---|
+| [Frontend](https://github.com/vvd-110106/GROUPSYN/actions/runs/50494773110/job/155805022275) | Đạt trong 58 giây | Node.js 22.24.0, `npm ci`, `npm audit` báo 0 lỗ hổng, typecheck, ESLint và hai build production, staging đều đạt. Vitest đạt 35/35 trong 6 tệp, 0 lỗi, 0 bỏ qua. |
+| [Backend](https://github.com/vvd-110106/GROUPSYN/actions/runs/50494773110/job/155805022586) | Đạt trong 171 giây | Temurin 21.0.13+2, kiểm tra Compose với `.env.example` và profile mail, cấp quyền chạy Maven Wrapper 3.10.2. `./mvnw test -Dapi.version=1.44` đạt 135/135 trong 24 bộ, 0 thất bại, 0 lỗi, 0 bỏ qua. Bước kiểm tra XML Surefire đạt trước khi đóng gói bằng `./mvnw package -DskipTests`. |
+
+Docker Server 29.4.2 và Testcontainers 1.21.0 ghi nhận khởi động thành công `mysql:8.4` và `redis:7.4` mỗi loại ba lần. Flyway áp dụng đủ 5 migration trong cả ba lần. Log có GroupMySqlTest, EventMySqlTest, ItineraryMySqlTest và AiQuotaRedisTest.
+
+Tại máy, Compose hợp lệ, MySQL 8.4 và Redis 7.4 healthy. Staging cách ly trên loopback có `/health` trả UP, Flyway V1–V5, Redis PONG và `nginx -t` đạt. Cả `npm audit` và `npm audit --omit=dev` đều báo 0. Bộ hồi quy local sau khi vá dependency đạt 251 ca gồm 135 Maven, 35 Vitest, 60 Playwright qua backend và 21 Playwright dùng MSW. Workflow trên chỉ chạy 170 ca Maven và Vitest. Build staging chưa triển khai dịch vụ.
+
+Chỉ T18 chuyển từ L4 lên L7. Tiến độ tăng từ 43/96 lên 44/96, giữ tuần và hạn gốc của T18. Hai giờ ước tính của T18 đưa tổng ước tính các mã L7 lên 160 giờ, còn 290 giờ. Lịch tại mốc 43/96 vẫn giữ 158 và 292 giờ. T38 giữ bằng chứng lịch sử ở mục 6. T39 đủ phụ thuộc mã, còn chờ điều kiện staging và nghiệm thu riêng.

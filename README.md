@@ -4,7 +4,7 @@ Nền tảng quản lý thời gian cá nhân, lập lịch nhóm, gợi ý ho�
 
 ## 1. Tài liệu dự án
 
-- [Kế hoạch chính thức](./GROUPSYNC_Master_Production_Ready.xlsx) đã bao gồm T105–T115. Ngày 19/12/2026 có 110 mã duy nhất, loại 14 mã tuần 0. **43/96 mã đủ bằng chứng L7 (44,79%)**, còn 53 mã. Giữ mốc lịch sử **46/85** và [Excel gốc](./GROUPSYNC_Final_Admin_Travel_PWA.xlsx) để đối chiếu.
+- [Kế hoạch chính thức](./GROUPSYNC_Master_Production_Ready.xlsx) đã bao gồm T105–T115. Ngày 19/12/2026 có 110 mã duy nhất, loại 14 mã tuần 0. **44/96 mã đủ bằng chứng L7 (45,83%)**, còn 52 mã. Giữ mốc lịch sử **46/85** và [Excel gốc](./GROUPSYNC_Final_Admin_Travel_PWA.xlsx) để đối chiếu. Xem [CI nghiệm thu T18](https://github.com/vvd-110106/GROUPSYN/actions/runs/50494773110) và [bằng chứng tại mục 7](./docs/06-testing-and-progress-tracking.md).
 - [docs/01-scope-and-task-matrix.md](./docs/01-scope-and-task-matrix.md) — 12 module và Admin, 99 mã gốc ở mục 4 và 11 mã bổ sung ở mục 7. Có thể bổ sung nghiệp vụ và điều chỉnh mẫu số khi chủ dự án duyệt.
 - [docs/02-architecture-and-tech-stack.md](./docs/02-architecture-and-tech-stack.md) — Kiến trúc Modular Monolith và công nghệ.
 - [docs/03-database-design-mysql.md](./docs/03-database-design-mysql.md) — Thiết kế 24 bảng MySQL 8.4, ERD, Flyway (`backend/src/main/resources/db/migration/`) và Dev Seed (`database/seed/dev_seed.sql`).

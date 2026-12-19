@@ -1,7 +1,7 @@
 # 01. Phân tích Phạm vi Chức năng & Bảng đối chiếu Task ID
 
 > **Kế hoạch chính thức từ 19/12/2026** dùng [GROUPSYNC_Master_Production_Ready.xlsx](../GROUPSYNC_Master_Production_Ready.xlsx). Mục 4 giữ 99 mã gốc, mục 7 bổ sung T105–T115. Có 110 mã duy nhất, gồm 14 mã tuần 0 và 96 mã tính tiến độ.
-> **43/96 mã đủ bằng chứng L7 (44,79%)**, còn 53 mã. Giữ [bản gốc](../GROUPSYNC_Final_Admin_Travel_PWA.xlsx) và mốc lịch sử **46/85** để đối chiếu. Xem [quy tắc nghiệm thu](06-testing-and-progress-tracking.md). F21–F33 vẫn để sau.
+> **44/96 mã đủ bằng chứng L7 (45,83%)**, còn 52 mã. Giữ [bản gốc](../GROUPSYNC_Final_Admin_Travel_PWA.xlsx) và mốc lịch sử **46/85** để đối chiếu. Xem [quy tắc nghiệm thu](06-testing-and-progress-tracking.md). F21–F33 vẫn để sau.
 
 ---
 
@@ -549,7 +549,7 @@ F21–F33 nằm ngoài phạm vi hiện tại. Chỉ bổ sung khi chủ dự á
    - Đăng nhập Google và Facebook thuộc T113. Cần kiểm chứng cả hai nhà cung cấp, liên kết và hủy liên kết tài khoản.
    - Card AI trên `07. Dashboard` ghi *"Sắp ra mắt"* → Mâu thuẫn với Excel vì `F11` (Lịch trình AI) là tính năng **Bắt buộc trong MVP** → Đổi thành nút CTA dẫn trực tiếp sang `/app/itineraries/new`.
 3. **Màn hình bổ sung có lợi trong Figma (giữ lại):** `04. Kiểm tra email` (trạng thái sau khi gửi quên mật khẩu) và `98. Trang lỗi 503` (bảo trì / quá tải dịch vụ).
-4. **Quỹ giờ và rủi ro R09, R12**. Tổng 490 giờ gồm 40 giờ chuẩn bị, 158 giờ ước tính cho các mã đủ L7 và 292 giờ dự kiến còn lại. Không suy ra giờ thực tế từ ước tính.
+4. **Quỹ giờ và rủi ro R09, R12**. Sau nghiệm thu T18, tổng 490 giờ gồm 40 giờ chuẩn bị, 160 giờ ước tính cho các mã đủ L7 và 290 giờ dự kiến còn lại. Lịch gốc giữ 158 và 292 giờ tại mốc 43/96. Chưa có số giờ thực tế.
 5. **Đồng phiếu (`T71`) và trần lịch lặp (`T47`)**. Khi đồng phiếu, Owner chọn trong các khung giờ có số phiếu cao nhất. Trần lịch lặp vẫn cần thống nhất (đề xuất tối đa 90 ngày hoặc 52 lần).
 
 ## 7. Phạm vi bổ sung đã duyệt T105–T115
