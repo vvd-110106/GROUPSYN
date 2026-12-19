@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+test.use({ timezoneId: 'Asia/Ho_Chi_Minh' });
+
 async function login(page: Page, role: 'Người dùng' | 'Quản trị viên') {
   await page.locator('#login-email').fill(role === 'Người dùng' ? 'user@groupsync.vn' : 'admin@groupsync.vn');
   await page.locator('#login-password').fill('password123');
@@ -375,6 +377,8 @@ for (const theme of ['light', 'dark'] as const) {
   test(`all application screens fit the viewport in ${theme} mode`, async ({ page }) => {
     test.setTimeout(120_000);
     page.setDefaultTimeout(8_000);
+    // Lúc 16 giờ, sự kiện mẫu tiếp theo lúc 17 giờ 30 có đủ ba mốc nhắc di chuyển.
+    await page.clock.setFixedTime(new Date('2026-12-19T16:00:00+07:00'));
     await page.addInitScript((mode) => localStorage.setItem('groupsync-theme', mode), theme);
     const pageErrors: string[] = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));

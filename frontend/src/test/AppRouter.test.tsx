@@ -95,6 +95,41 @@ describe('GROUPSYNC Base Routing, RBAC & Theme Foundation', () => {
     expect(screen.queryByText('Điền nhanh tài khoản dùng thử:')).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['/login', 'Đăng nhập'],
+    ['/forgot-password', 'Gửi mã xác minh'],
+  ])('hiển thị lỗi email tiếng Việt tại %s', async (path, submit) => {
+    const user = userEvent.setup();
+    renderAt(path);
+    await user.type(screen.getByRole('textbox'), 'abc@');
+    await user.click(screen.getByRole('button', { name: submit }));
+    expect(await screen.findByText('Email không đúng định dạng')).toBeVisible();
+    if (path === '/login') {
+      expect(screen.getByText('Mật khẩu tối thiểu 6 ký tự')).toBeVisible();
+    }
+  });
+
+  it.each([
+    ['/register', 'Đăng ký tài khoản'],
+    ['/reset-password', 'Đặt lại mật khẩu'],
+  ])('kiểm tra giới hạn UTF-8 và xác nhận mật khẩu tại %s', async (path, submit) => {
+    const user = userEvent.setup();
+    renderAt(path, { resetToken: 'test-only' });
+    if (path === '/register') {
+      await user.type(screen.getByPlaceholderText('Nguyễn Văn Minh'), 'An');
+      await user.type(screen.getByPlaceholderText('minh@groupsync.vn'), 'an@example.test');
+    }
+    const password = screen.getByPlaceholderText('Tối thiểu 8 ký tự');
+    await user.type(password, 'ệ'.repeat(24) + 'a');
+    await user.type(screen.getByPlaceholderText(/^Nhập lại mật khẩu/), 'khác');
+    await user.click(screen.getByRole('button', { name: submit }));
+    expect(await screen.findByText('Mật khẩu tối đa 72 byte UTF-8')).toBeVisible();
+    expect(screen.getByText('Mật khẩu xác nhận không khớp')).toBeVisible();
+    await user.type(password, '{Backspace}');
+    expect(screen.queryByText('Mật khẩu tối đa 72 byte UTF-8')).not.toBeInTheDocument();
+    expect(screen.getByText('Mật khẩu xác nhận không khớp')).toBeVisible();
+  });
+
   it.each(['/register', '/reset-password'])('toggles each password field independently on %s', async (path) => {
     const user = userEvent.setup();
     renderAt(path, { resetToken: 'test-only' });
