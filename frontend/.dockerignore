@@ -1,0 +1,9 @@
+**
+!package*.json
+!tsconfig*.json
+!index.html
+!vite.config.ts
+!src/**
+!public/icon.svg
+!public/manifest.webmanifest
+!nginx.conf

@@ -25,6 +25,7 @@ jobs:
       - run: npm run lint
       - run: npm run test
       - run: npm run build
+      - run: npm run build -- --mode staging
 
   backend:
     name: Backend (Compile, Test, Package)
@@ -40,5 +41,5 @@ jobs:
           java-version: 21
           cache: maven
       - run: chmod +x mvnw
-      - run: ./mvnw test
+      - run: ./mvnw test -Dapi.version=1.44
       - run: ./mvnw package -DskipTests

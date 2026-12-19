@@ -1,0 +1,88 @@
+name: groupsync-staging
+x-runtime: &runtime
+  restart: unless-stopped
+  logging:
+    driver: local
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  mysql:
+    <<: *runtime
+    image: mysql:8.4
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--default-time-zone=+00:00"]
+    environment:
+      MYSQL_DATABASE: groupsync_staging
+      MYSQL_USER: groupsync_stage
+      MYSQL_PASSWORD: ${STAGING_MYSQL_PASSWORD:?}
+      MYSQL_ROOT_PASSWORD: ${STAGING_MYSQL_ROOT_PASSWORD:?}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -u $$MYSQL_USER $$MYSQL_DATABASE -e 'SELECT 1'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 45s
+  redis:
+    <<: *runtime
+    image: redis:7.4
+    environment:
+      REDISCLI_AUTH: ${STAGING_REDIS_PASSWORD:?}
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDISCLI_AUTH\""]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+  backend:
+    <<: *runtime
+    build: ./backend
+    image: groupsync-staging-backend:${RELEASE_TAG:-local}
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      SPRING_PROFILES_ACTIVE: staging
+      MYSQL_HOST: mysql
+      MYSQL_DATABASE: groupsync_staging
+      MYSQL_USER: groupsync_stage
+      MYSQL_PASSWORD: ${STAGING_MYSQL_PASSWORD:?}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${STAGING_REDIS_PASSWORD:?}
+      JWT_SECRET: ${STAGING_JWT_SECRET:?}
+      CORS_ALLOWED_ORIGINS: ${STAGING_ORIGIN:?}
+      GEMINI_API_KEY: ${STAGING_GEMINI_API_KEY:-}
+      MAIL_HOST: ${STAGING_MAIL_HOST:-localhost}
+      MAIL_PORT: ${STAGING_MAIL_PORT:-587}
+      MAIL_USERNAME: ${STAGING_MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${STAGING_MAIL_PASSWORD:-}
+      MAIL_FROM: ${STAGING_MAIL_FROM:-no-reply@groupsync.invalid}
+      MAIL_SMTP_AUTH: "true"
+      MAIL_SMTP_STARTTLS: "true"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 15s
+      timeout: 7s
+      retries: 4
+      start_period: 60s
+  web:
+    <<: *runtime
+    build: ./frontend
+    image: groupsync-staging-web:${RELEASE_TAG:-local}
+    depends_on:
+      backend: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${STAGING_PORT:-18080}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/v1/health"]
+      interval: 15s
+      timeout: 8s
+      retries: 3
+
+volumes:
+  mysql_data:
+  redis_data:
