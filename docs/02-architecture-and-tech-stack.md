@@ -1,13 +1,13 @@
 # 02. Kiến trúc Hệ thống, Công nghệ & Kế hoạch Base Frontend / Backend
 
-> **Nguồn tham chiếu:** `GROUPSYNC_Final_Admin.xlsx` (Sheet `Tài nguyên`, `Task theo tuần` — đặc biệt `T07`, `T10`, `T11`, `T12`, `T18`, `T82`).  
-> **Mục tiêu:** Kiến trúc **Modular Monolith** gọn, rõ ràng, dễ bảo trì, tối ưu cho MVP 5 tuần và hỗ trợ Frontend & Backend phát triển song song không xung đột.
+> **Nguồn tham chiếu:** `GROUPSYNC_Master_Production_Ready.xlsx` (Sheet `Tài nguyên`, `Task theo tuần` — đặc biệt `T07`, `T10`, `T11`, `T12`, `T18`, `T82`).
+> **Mục tiêu:** Kiến trúc **Modular Monolith** gọn, rõ ràng, dễ bảo trì, phù hợp với phạm vi hiện tại và hỗ trợ Frontend & Backend phát triển song song không xung đột.
 
 ---
 
 ## 1. Kiến trúc tổng thể đề xuất: Modular Monolith (Tách biệt FE / BE / DB)
 
-Không sử dụng Microservices (tránh overengineering, độ trễ mạng nội bộ, phân tán transaction và tốn thời gian DevOps trong 5 tuần). Thay vào đó áp dụng **Modular Monolith**:
+Không sử dụng Microservices (tránh overengineering, độ trễ mạng nội bộ, phân tán transaction và tốn thời gian DevOps). Thay vào đó áp dụng **Modular Monolith**:
 
 ```mermaid
 flowchart TB
@@ -52,7 +52,18 @@ flowchart TB
 1. **Tách biệt theo Domain Module (Package-by-Feature):** Mỗi module nghiệp vụ trong Backend chứa đủ `controller`, `service`, `repository`, `entity`, `dto`, `mapper` và chỉ giao tiếp với module khác qua Service/Facade public (không gọi chéo Repository của module khác).
 2. **Tách biệt hoàn toàn Public / Auth / User / Admin** ở cả Routing Frontend và Security Filter Backend (`/api/v1/public/**`, `/api/v1/auth/**`, `/api/v1/**`, `/api/v1/admin/**`).
 3. **Contract-First giữa FE và BE:** Mọi DTO & Endpoint được chốt trong `docs/05-api-contract-and-mock-strategy.md` và OpenAPI YAML để Frontend chạy trên Mock API tập trung trước khi Backend hoàn thành nghiệp vụ.
-4. **External Service Isolation (Adapter Pattern):** Gemini API, OpenStreetMap/OpenRouteService, OpenWeather và SMTP đều đứng sau Interface Adapter để dễ mock khi test/load test và có fallback khi lỗi/429.
+4. **Dịch vụ ngoài.** Hiện có SMTP, Gemini và OSM qua Overpass. ORS, thời tiết, Web Push và OAuth chưa tích hợp.
+
+### Phân tách môi trường
+
+| Môi trường | Frontend | Spring Boot và dữ liệu |
+|---|---|---|
+| DEV | Vite 5173, real hoặc MSW chuyển tiếp | dev, MySQL 3307 và Redis 6379 trên loopback |
+| Test | Vitest và MSW trong Node, E2E chọn URL riêng | test, H2 hoặc Testcontainers, HTTP kiểm soát |
+| Staging | Vite build staging, Nginx phục vụ SPA và API | staging, MySQL groupsync_staging và Redis riêng theo project Compose, không seed |
+| Production | Build cùng nguồn với API, HTTPS | prod, hạ tầng và khóa riêng, không dùng volume staging |
+
+Xem [hướng dẫn vận hành](../README.md#8-staging-alpha). Không nghiệm thu dịch vụ ngoài bằng mock.
 
 ---
 
@@ -165,7 +176,8 @@ GROUPSYNC/
 ├── .env.example
 ├── .gitignore
 ├── docker-compose.yml                  # MySQL 8.4 & Redis 7.4 (chỉ publish trên 127.0.0.1)
-├── GROUPSYNC_Final_Admin.xlsx          # Phạm vi MVP chính thức
+├── GROUPSYNC_Master_Production_Ready.xlsx         # Quản lý công việc chính thức
+├── GROUPSYNC_Final_Admin_Travel_PWA.xlsx          # Bản gốc để đối chiếu lịch sử
 └── README.md                           # Hướng dẫn cấu hình, chạy & kiểm thử bằng câu lệnh chuẩn
 ```
 
@@ -215,6 +227,6 @@ GROUPSYNC/
 | 11 | **Structured Logging** | SLF4J + Logback JSON/pattern có `traceId`, **masking filter cấm tuyệt đối ghi password, JWT, refresh token, prompt riêng tư vào log** |
 | 12 | **CORS & Rate Limiting** | Whitelist origin theo profile + Rate limit filter (Redis) cho nhóm `/api/v1/auth/**` và AI endpoints |
 | 13 | **OpenAPI / Swagger** | `springdoc-openapi` cấu hình sẵn Bearer JWT security scheme tại `/swagger-ui.html` |
-| 14 | **Health Check** | `GET /api/v1/health` (public minimal) & `GET /api/v1/admin/health` (chi tiết MySQL, Redis, External Adapters) |
+| 14 | **Health Check** | `/api/v1/health` tổng hợp, `/api/v1/admin/health/ping` kiểm tra quyền. Chi tiết dịch vụ thuộc T87 |
 | 15 | **Testing Configuration** | JUnit 5 + Mockito + MockMvc + **Testcontainers (MySQL 8.4)** base test class dùng chung |
-| 16 | **Integration Foundations** | Khai báo các Interface Adapter (`AiClient`, `EmailSender`, `PlacesClient`, `WeatherClient`, `NotificationPublisher`) kèm bản `Mock*` mặc định để test độc lập không tốn quota |
+| 16 | **Tích hợp** | Adapter theo nhu cầu. Mock chỉ trong kiểm thử và DEV. |

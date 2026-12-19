@@ -1,31 +1,33 @@
 # 01. Phân tích Phạm vi Chức năng & Bảng đối chiếu Task ID
 
-> **Nguồn chính thức:** `GROUPSYNC_Final_Admin.xlsx` (Sheet `Tính năng`, `Task theo tuần`, `Kế hoạch tuần`, `Lịch theo ngày`, `Nghiệm thu MVP`).  
-> **Nguyên tắc:** Không bỏ sót bất kỳ task nào trong 85 tasks bắt buộc; tách riêng 13 tính năng `Để sau` sang phần Post-MVP.
+> **Kế hoạch chính thức từ 19/12/2026** dùng [GROUPSYNC_Master_Production_Ready.xlsx](../GROUPSYNC_Master_Production_Ready.xlsx). Mục 4 giữ 99 mã gốc, mục 7 bổ sung T105–T115. Có 110 mã duy nhất, gồm 14 mã tuần 0 và 96 mã tính tiến độ.
+> **43/96 mã đủ bằng chứng L7 (44,79%)**, còn 53 mã. Giữ [bản gốc](../GROUPSYNC_Final_Admin_Travel_PWA.xlsx) và mốc lịch sử **46/85** để đối chiếu. Xem [quy tắc nghiệm thu](06-testing-and-progress-tracking.md). F21–F33 vẫn để sau.
 
 ---
 
 ## 1. Tổng quan Module & Phân nhóm chức năng MVP
 
-Hệ thống gồm **12 module nghiệp vụ cốt lõi (User & Core Platform)** + **1 phân hệ Admin Portal (`F34`)**, tổng cộng **21 tính năng Bắt buộc**:
+Hệ thống gồm **12 module nghiệp vụ và Admin Portal (F34)** với **23 tính năng bắt buộc**. Tuần 1 tập hợp bằng chứng L7 đến ngày chốt. Các tuần khác thể hiện hạn dự kiến của từng mã trong sheet `Task theo tuần`.
 
-| STT | Module | Tính năng MVP (Feature ID) | Số Task | Giờ ước tính | Tuần hoàn thành |
+| STT | Module | Tính năng MVP (Feature ID) | Số Task | Giờ ước tính | Tuần ghi trong kế hoạch |
 |---|---|---|---|---|---|
-| 1 | **Core Platform** | `F01` Thiết kế tổng thể, `F02` Nền tảng & xác thực, `F19` Kiểm thử & hiệu năng, `F20` Deploy & pilot | 30 | 100h | Tuần 0, 1, 5 |
-| 2 | **Personal Timeline** | `F03` Lịch cá nhân (CRUD, ngày/tuần/tháng, timezone) | 4 | 15h | Tuần 1 |
-| 3 | **Group Scheduling** | `F04` Nhóm & lời mời khách, `F05` Tìm giờ rảnh chung, `F06` Bình chọn nhóm | 9 | 35h | Tuần 2 |
-| 4 | **Conflict Detection** | `F07` Phát hiện xung đột & đề xuất khung giờ khác | 1 | 3h | Tuần 2 |
-| 5 | **Calendar Sharing** | `F08` Chia sẻ lịch (link có quyền, QR, xuất ICS) | 2 | 6h | Tuần 2 |
-| 6 | **Smart Recommendation** | `F09` AI Gateway & Quota, `F10` Đề xuất hoạt động (weighted ranking + nguồn) | 6 | 23h | Tuần 3 |
-| 7 | **Smart Planning & Itinerary** | `F11` Lịch trình AI có cấu trúc, `F12` Chỉnh sửa, khóa hoạt động & tái tạo từng phần | 7 | 27h | Tuần 3, 4 |
-| 8 | **Smart Budget Planner** | `F13` Ngân sách (tính tổng, chia đầu người, cảnh báo vượt mức) | 3 | 8h | Tuần 4 |
-| 9 | **Notification Center** | `F14` Thông báo in-app, nhắc lịch, chống gửi trùng (idempotency) | 3 | 8h | Tuần 4 |
-| 10 | **Recurring Scheduling** | `F15` Lịch lặp ngày/tuần có giới hạn khoảng sinh lịch | 2 | 5h | Tuần 4 |
-| 11 | **Activity Management** | `F16` Checklist, phân công việc (assignment) và RSVP | 2 | 6h | Tuần 4 |
-| 12 | **Time Analytics** | `F17` Thống kê tổng thời gian theo nhóm/danh mục & tỷ lệ hoàn thành | 2 | 4h | Tuần 4 |
-| 13 | **Context-aware Planning** | `F18` Ngữ cảnh thời tiết (dự báo, cache, cảnh báo, fallback) | 3 | 6h | Tuần 4 |
-| 14 | **Core Platform / Admin** | `F34` Admin Portal (RBAC, quản lý user, metadata nhóm, audit log, AI usage, healthcheck, phản hồi pilot) | 11 | 38h | Tuần 0–5 |
-| | **TỔNG CỘNG** | **21 tính năng Bắt buộc** | **85** | **284h** | **Tuần 0 – Tuần 5** |
+| 1 | **Core Platform** | `F01` Thiết kế tổng thể, `F02` Nền tảng & xác thực, `F19` Kiểm thử & hiệu năng, `F20` Deploy & pilot | 36 | 181h | Tuần 0, 1, 2, 3, 4, 5, 7, 8, 10, 11 |
+| 2 | **Personal Timeline** | `F03` Lịch cá nhân (CRUD, ngày/tuần/tháng, timezone) | 5 | 23h | Tuần 1, 4 |
+| 3 | **Group Scheduling** | `F04` Nhóm & lời mời khách, `F05` Tìm giờ rảnh chung, `F06` Bình chọn nhóm | 11 | 63h | Tuần 1, 4, 5 |
+| 4 | **Conflict Detection** | `F07` Phát hiện xung đột & đề xuất khung giờ khác | 1 | 3h | Tuần 1 |
+| 5 | **Calendar Sharing** | `F08` Chia sẻ lịch (link có quyền, QR, xuất ICS) | 2 | 6h | Tuần 1 |
+| 6 | **Smart Recommendation** | `F09` AI Gateway & Quota, `F10` Đề xuất hoạt động (weighted ranking + nguồn) | 8 | 67h | Tuần 1, 2, 5, 10 |
+| 7 | **Smart Planning & Itinerary** | `F11` Lịch trình AI có cấu trúc, `F12` Chỉnh sửa, khóa hoạt động & tái tạo từng phần | 7 | 27h | Tuần 1, 2 |
+| 8 | **Smart Budget Planner** | `F13` Ngân sách (tính tổng, chia đầu người, cảnh báo vượt mức) | 3 | 8h | Tuần 1 |
+| 9 | **Notification Center** | `F14` Thông báo in-app, nhắc lịch, chống gửi trùng (idempotency) | 3 | 8h | Tuần 1, 6 |
+| 10 | **Recurring Scheduling** | `F15` Lịch lặp ngày/tuần có giới hạn khoảng sinh lịch | 2 | 5h | Tuần 3 |
+| 11 | **Activity Management** | `F16` Checklist, phân công việc (assignment) và RSVP | 2 | 6h | Tuần 3 |
+| 12 | **Time Analytics** | `F17` Thống kê tổng thời gian theo nhóm/danh mục & tỷ lệ hoàn thành | 2 | 4h | Tuần 6 |
+| 13 | **Context-aware Planning** | `F18` Ngữ cảnh thời tiết (dự báo, cache, cảnh báo, fallback) | 3 | 6h | Tuần 6 |
+| 14 | **Core Platform / Admin** | `F34` Admin Portal (RBAC, quản lý user, metadata nhóm, audit log, AI usage, healthcheck, phản hồi pilot) | 11 | 38h | Tuần 0, 1, 2, 6 |
+| 15 | **Context-aware Planning** | `F35` Di chuyển thông minh | 7 | 22h | Tuần 0, 2, 3 |
+| 16 | **Notification Center** | `F36` PWA và Web Push cơ bản | 7 | 23h | Tuần 0, 3, 6, 7 |
+| | **TỔNG CỘNG** | **23 tính năng bắt buộc** | **110** | **490h** | Tuần 0–11 |
 
 ---
 
@@ -44,7 +46,7 @@ Hệ thống gồm **12 module nghiệp vụ cốt lõi (User & Core Platform)**
 ## 3. Luồng nghiệp vụ chính & phụ
 
 ### 3.1. Luồng nghiệp vụ chính (Core Flows)
-1. **Auth & Session Flow:** Đăng ký (BCrypt) → Đăng nhập (Access JWT + Refresh Token rotation) → Truy cập `/app/*` → Refresh tự động khi hết hạn → Logout (thu hồi Refresh Token). Luồng phụ: Quên mật khẩu → Gửi email SMTP sandbox (không lộ email có tồn tại hay không) → Token một lần có hạn → Đặt lại mật khẩu mới.
+1. **Auth & Session Flow:** Đăng ký (BCrypt) → Đăng nhập (Access JWT + Refresh Token rotation) → Truy cập `/app/*` → Refresh tự động khi hết hạn → Logout (thu hồi Refresh Token). Luồng quên mật khẩu gửi OTP qua SMTP, xác minh OTP để cấp quyền đặt lại một lần, đổi mật khẩu và thu hồi phiên cũ.
 2. **Personal Timeline & Recurring Flow:** Tạo/sửa/xóa sự kiện theo timezone người dùng → Chọn lịch lặp ngày/tuần có giới hạn số lần/ngày kết thúc → Kiểm tra xung đột (Conflict Detection) & gợi ý giờ thay thế → Xem chế độ Ngày/Tuần/Tháng trên FullCalendar.
 3. **Group Scheduling End-to-End Flow:** Owner tạo nhóm → Mời thành viên hoặc sinh link mời khách có hạn → Thành viên & khách nhập khung giờ rảnh (Availability) → Thuật toán Interval/BitSet tìm khung giờ chung + Heatmap + Xếp hạng → Mở phiên bình chọn (Poll) → Thành viên/khách vote hoặc đổi vote (unique constraint + transaction) → Owner chốt/hủy (xử lý luật đồng phiếu) → Đồng bộ sự kiện đã chốt sang lịch cá nhân thành viên (idempotent, tránh trùng khi retry).
 4. **AI Discovery → Itinerary → Budget → Execution Flow:** Nhập bộ lọc Discover (sở thích, khoảng cách, ngân sách) → Backend gọi adapter địa điểm miễn phí (OSM/ORS) + cache + weighted ranking có nguồn dữ liệu → Chọn hoạt động → Gọi Gemini API (hoặc Mock) sinh Timeline lịch trình theo JSON Schema + Validator kiểm tra overlap/dữ liệu thiếu → Xem dự báo thời tiết & phương án thay thế (fallback nếu lỗi) → Khóa hoạt động ưa thích & tái tạo phần chưa khóa → Tính ngân sách tổng, chia đầu người, cảnh báo vượt ngân sách → Tạo Checklist, phân công việc và xác nhận RSVP.
@@ -72,9 +74,344 @@ flowchart LR
   Group --> Admin
 ```
 
+### 3.3. T09 — Design review Tuần 1
+
+Tiêu chí T09 trong `GROUPSYNC_Master_Production_Ready.xlsx`, sheet `Task theo tuần`, ô `Q16`. Các sơ đồ dưới đây mô tả **thiết kế để duyệt**. Mục **Hiện trạng** của từng luồng chỉ ra phần đã có trong code hoặc MSW. Đường dẫn API trong sơ đồ dùng tiền tố `/api/v1`.
+
+#### 3.3.1. Xác thực và vòng đời phiên
+
+**Hiện trạng.** AuthController và AuthService xử lý đăng ký, đăng nhập, refresh, đăng xuất, hồ sơ, mật khẩu và xác minh OTP. `apiClient.ts` phối hợp refresh theo phiên khi gặp 401. `useLogout` đợi máy chủ xác nhận và xóa cache. SMTP bên ngoài cần nghiệm thu riêng.
+
+```mermaid
+sequenceDiagram
+    actor U as Public / USER / ADMIN
+    participant FE as Frontend
+    participant API as Auth API và Spring Security
+    participant DB as MySQL
+    participant Mail as SMTP sandbox
+
+    alt Public đăng ký
+        U->>FE: Nhập thông tin đăng ký
+        FE->>API: POST /auth/register
+        alt Đăng ký thành công
+            API->>DB: Tạo USER ACTIVE với hash BCrypt và lưu hash refresh token
+            API-->>FE: 201 Created, Access JWT, user và refresh cookie
+            FE-->>U: Mở phiên USER và vào dashboard ngay
+        else Đăng ký bị từ chối
+            API-->>FE: Trả lỗi, giữ màn hình đăng ký
+        end
+    else Tài khoản đã có đăng nhập
+        U->>FE: Đăng nhập
+        FE->>API: POST /auth/login
+        API->>DB: Kiểm tra thông tin và trạng thái tài khoản
+        alt Thông tin hợp lệ và tài khoản ACTIVE
+            API->>DB: Lưu hash refresh token và hạn dùng
+            API-->>FE: Access JWT, user và refresh cookie
+        else Sai thông tin hoặc tài khoản bị khóa
+            API-->>FE: 401 UNAUTHORIZED hoặc 403 ACCOUNT_LOCKED
+        end
+    end
+
+    opt Khi đã mở phiên
+        FE->>API: GET /users/me với Bearer JWT
+        API-->>FE: Hồ sơ của chủ thể JWT
+        Note over FE,API: ROLE_ADMIN bắt buộc cho API Admin
+        opt Access JWT hết hạn khi đang sử dụng
+            FE->>API: Gửi yêu cầu cần xác thực
+            API-->>FE: 401 cho yêu cầu cần xác thực
+            FE->>API: POST /auth/refresh với refresh cookie
+            alt Refresh token còn hiệu lực và tài khoản ACTIVE
+                API->>DB: Thu hồi token cũ và lưu hash token mới trong một transaction
+                API-->>FE: JWT và cookie mới
+                FE->>API: Gửi lại yêu cầu ban đầu một lần
+            else Refresh token hết hạn, đã thu hồi hoặc tài khoản bị khóa
+                API-->>FE: 401 hoặc 403 ACCOUNT_LOCKED
+                FE-->>U: Xóa phiên và yêu cầu đăng nhập lại
+            end
+        end
+        opt Đăng xuất khi còn phiên
+            FE->>API: POST /auth/logout
+            API->>DB: Thu hồi refresh token hiện tại
+            API-->>FE: Xóa refresh cookie
+            FE-->>U: Xóa phiên phía trình duyệt
+        end
+    end
+
+    opt Quên và đặt lại mật khẩu
+        U->>FE: Gửi yêu cầu đặt lại mật khẩu
+        FE->>API: POST /auth/forgot-password
+        API-->>FE: Phản hồi chung và thời gian chờ
+        opt Email thuộc tài khoản có thể đặt lại
+            API->>Mail: Gửi OTP 6 chữ số hiệu lực 10 phút
+        end
+        U->>FE: Nhập mã xác minh
+        FE->>API: POST /auth/verify-reset-code
+        API->>DB: Lưu hash quyền đặt lại một lần sau khi tiêu thụ OTP
+        API-->>FE: Trả quyền đặt lại mật khẩu
+        U->>FE: Nhập mật khẩu mới
+        FE->>API: POST /auth/reset-password
+        alt Token hợp lệ và chưa dùng
+            API->>DB: Đổi hash BCrypt và thu hồi quyền đặt lại cùng phiên cũ trong một transaction
+            API->>Mail: Gửi thông báo đã đổi mật khẩu
+            API-->>FE: Đặt lại thành công, có thể đăng nhập bằng mật khẩu mới
+        else Token sai, hết hạn hoặc đã dùng
+            API-->>FE: Từ chối, giữ mật khẩu hiện tại
+        end
+    end
+```
+
+```mermaid
+stateDiagram-v2
+    state "Chưa đăng nhập" as SignedOut
+    state "Đã xác thực" as Authenticated
+    state "Đang làm mới phiên" as Refreshing
+
+    [*] --> SignedOut
+    SignedOut --> Authenticated: Đăng ký thành công, mở phiên USER và vào dashboard
+    SignedOut --> Authenticated: Đăng nhập thành công
+    SignedOut --> SignedOut: Sai thông tin hoặc ACCOUNT_LOCKED
+    SignedOut --> SignedOut: Đặt lại mật khẩu thành công
+    Authenticated --> Refreshing: Access JWT hết hạn
+    Refreshing --> Authenticated: Refresh thành công và rotate token
+    Refreshing --> SignedOut: Refresh bị từ chối
+    Authenticated --> SignedOut: Logout và thu hồi refresh token hiện tại
+    Authenticated --> SignedOut: Khóa tài khoản và vô hiệu phiên
+```
+
+Sơ đồ trạng thái trên mô tả phiên. `ACTIVE` và `LOCKED` là trạng thái **tài khoản**. Hiệu lực của refresh token dựa trên `expires_at` và `revoked_at`. Reset token dùng `expires_at` và `used_at`. Thiết kế yêu cầu khóa tài khoản làm mất hiệu lực cả phiên đang dùng, kể cả Access JWT chưa hết hạn. Kiểm tra JWT hiện tại chỉ dựng principal từ token hợp lệ. Tài khoản Admin được cấp qua bootstrap an toàn theo [docs/03 mục 4](./03-database-design-mysql.md#4-chiến-lược-transaction-concurrency-migration--seed-data). Ca thiếu thông tin xác thực kiểm tra 401, ca đã xác thực bằng `ROLE_USER` gọi API Admin kiểm tra 403, và token Guest chỉ có quyền theo nhóm.
+
+#### 3.3.2. Giờ rảnh và bình chọn nhóm
+
+**Hiện trạng.** GroupController và PollController lưu giờ rảnh, thành viên, lời mời, bình chọn, phiên khách và đồng bộ khi chốt. GuestPollPage dùng `X-Guest-Token` cho khách. Danh sách tham gia gần đây dùng `joinedAt`, chưa có nhật ký hoạt động đầy đủ.
+
+```mermaid
+sequenceDiagram
+    actor O as OWNER
+    actor V as OWNER / MEMBER
+    actor G as Khách chưa có tài khoản
+    participant API as Group Scheduling API
+    participant DB as MySQL
+
+    O->>API: Tạo nhóm
+    API->>DB: Tạo nhóm và membership OWNER
+    O->>API: Tạo lời mời vào nhóm
+    V->>API: Lưu giờ rảnh với quyền theo nhóm
+    V->>API: GET /groups/{groupId}/common-slots
+    API-->>V: Heatmap và khung giờ xếp hạng, hoặc kết quả rỗng
+
+    O->>API: POST /groups/{groupId}/polls
+    API->>DB: Tạo poll OPEN với các lựa chọn
+    opt Thành viên nhóm bình chọn hoặc đổi phiếu
+        V->>API: PUT /polls/{pollId}/votes với Bearer JWT và optionIds
+        API->>DB: Kiểm tra membership và closesAt, cập nhật phiếu nếu hợp lệ
+        API-->>V: Xác nhận đã lưu hoặc trả lý do từ chối
+    end
+    O->>API: Tạo lời mời GUEST_ACCESS cho đúng poll
+    API-->>O: Một link có hạn để chia sẻ trực tiếp hoặc mã hóa thành QR
+    O-->>G: Chia sẻ link hoặc QR
+    G->>API: Mở link hoặc quét QR
+    API->>DB: Kiểm tra lời mời, phạm vi poll, hạn và thu hồi
+    alt Lời mời hợp lệ và poll còn nhận phiếu
+        API-->>G: Hiển thị đúng poll và form nhập tên, chọn giờ
+        G->>API: Nhập tên hiển thị để mở phiên khách
+        API-->>G: Cấp hoặc dùng lại cookie phiên khách riêng cho poll
+        G->>API: PUT /polls/{pollId}/votes với optionIds và phiên khách
+        alt Cả lời mời và phiên còn hợp lệ, chưa đến closesAt
+            API->>DB: Cập nhật tập lựa chọn theo voter_key của phiên trong transaction
+            API-->>G: Xác nhận ngay sau khi lưu, hiện lựa chọn vừa gửi
+            Note over G,API: Nếu mời đăng ký, chỉ hiện sau xác nhận
+            opt Khách sửa phiếu khi cả hai hạn còn hiệu lực
+                G->>API: Gửi lại optionIds bằng cùng phiên khách
+                API->>DB: Thay tập lựa chọn của chính voter_key đó
+                API-->>G: Xác nhận đã cập nhật phiếu
+            end
+        else Không còn quyền hoặc poll đã ngừng nhận phiếu
+            API-->>G: Từ chối ghi phiếu và hiển thị lý do
+        end
+    else Lời mời hợp lệ và poll OPEN đã đến closesAt
+        API-->>G: Đã hết hạn bình chọn · Chờ chủ nhóm chốt
+    else Lời mời hết hạn, bị thu hồi, sai poll hoặc poll đã chốt/hủy
+        API-->>G: Từ chối truy cập theo lời mời hoặc hiển thị trạng thái đã đóng
+    end
+
+    alt OWNER chốt giờ
+        O->>API: POST /polls/{pollId}/finalize
+        alt Poll OPEN và winningOptionId thuộc nhóm dẫn đầu có phiếu
+            API->>DB: Chốt FINALIZED và đồng bộ một sự kiện SCHEDULED mỗi thành viên
+            API-->>O: Khung giờ đã chốt, gửi lại không tạo sự kiện trùng
+        else Không đủ điều kiện chốt
+            API-->>O: Từ chối, giữ kết quả bình chọn
+        end
+    else OWNER hủy phiên OPEN
+        O->>API: POST /polls/{pollId}/cancel
+        API->>DB: Chuyển CANCELLED, không tạo sự kiện
+        API-->>O: Phiên đã hủy
+    end
+```
+
+```mermaid
+stateDiagram-v2
+    state "OPEN · Đang nhận phiếu" as ReceivingVotes
+    state "OPEN · Đã hết hạn bình chọn · Chờ chủ nhóm chốt" as AwaitingOwner
+
+    [*] --> ReceivingVotes: OWNER tạo phiên
+    ReceivingVotes --> ReceivingVotes: Nhận hoặc đổi phiếu hợp lệ trước closesAt
+    ReceivingVotes --> AwaitingOwner: Thời gian máy chủ đạt closesAt
+    ReceivingVotes --> FINALIZED: OWNER chốt một khung giờ dẫn đầu có phiếu
+    AwaitingOwner --> FINALIZED: OWNER chốt một khung giờ dẫn đầu có phiếu
+    ReceivingVotes --> CANCELLED: OWNER hủy
+    AwaitingOwner --> CANCELLED: OWNER hủy
+    FINALIZED --> [*]
+    CANCELLED --> [*]
+```
+
+**Quyền và phiên khách.** `OWNER` và `MEMBER` là vai trò trong nhóm. Link và QR mang cùng URL lời mời `GUEST_ACCESS` cho đúng poll, dùng chung quyền, hạn và điều kiện thu hồi. Máy chủ xác thực lời mời theo `X-Guest-Token` trước khi cấp quyền cho khách. Khi khách nhập tên, máy chủ cấp định danh người bỏ phiếu ngẫu nhiên cho phiên trình duyệt, ràng buộc với poll và lời mời, rồi giữ phiên bằng cookie `HttpOnly` để nhận lại qua tải lại trang. Hai khách dùng cùng QR ở hai phiên trình duyệt riêng có hai `voter_key` khác nhau dù nhập trùng tên. `guest_name` là tên hiển thị. Khi sửa phiếu, máy chủ lấy `voter_key` từ phiên và chỉ thay tập `optionIds` của phiên đó. Quyền sửa phiếu đi theo phiên đang giữ cookie. Nếu mất cookie hoặc đổi sang trình duyệt khác, khách không có quyền sửa phiếu cũ từ phiên mới.
+
+**Hai mốc hết hạn.** Hạn lời mời `expiresAt` và thời điểm thu hồi quyết định khách còn quyền mở poll, gửi hoặc sửa phiếu qua link/QR. Hạn poll `closesAt` quyết định thời điểm dừng nhận phiếu mới và đổi phiếu đối với **mọi** người bình chọn. Máy chủ so sánh thời gian UTC tại thời điểm ghi. Khi `now >= closesAt` và poll vẫn `OPEN`, người còn quyền xem thấy **Đã hết hạn bình chọn · Chờ chủ nhóm chốt**. Hai nhãn `OPEN` trong sơ đồ là hai giai đoạn của cùng trạng thái lưu trữ. Hết hạn giữ nguyên kết quả và không tự hủy poll.
+
+**Chốt và hủy.** Máy chủ chỉ cho `OWNER` chốt một khung giờ có số phiếu cao nhất và lớn hơn 0. Khi nhiều khung giờ đồng hạng cao nhất, chủ nhóm chọn trong số đó. Poll chưa có phiếu chỉ có thể chờ hoặc hủy khi còn hạn, và chỉ có thể hủy khi đã hết hạn. Vote, chốt và hủy kiểm tra lại quyền, thời hạn liên quan và trạng thái trong transaction. Thiết kế dựa trên `UNIQUE (poll_id, option_id, voter_key)` và `UNIQUE (user_id, source_poll_id)`. [docs/03 mục 4](./03-database-design-mysql.md#4-chiến-lược-transaction-concurrency-migration--seed-data), [docs/05 mục 2.4](./05-api-contract-and-mock-strategy.md#24-group-scheduling-invites-availability--polls-f04-f05-f06), [OpenAPI](./openapi/openapi.yaml)
+
+**Contract triển khai.** OpenAPI và Axios dùng `PUT /polls/{pollId}/votes` để thay tập phiếu. `POST /polls/{pollId}/cancel` dùng để hủy phiên. API trả `409 POLL_CLOSED` khi phiên ngừng nhận phiếu. Chủ nhóm tạo link cho đúng poll, giao diện tạo QR từ cùng URL và API khách cấp cookie phiên sau khi xác thực lời mời.
+
+#### 3.3.3. Discover và lịch trình AI
+
+**Hiện trạng.** Discover gọi RecommendationController. PlaceDiscovery dùng OSM và Redis. ItineraryController hỗ trợ lưu bản nháp, chỉnh sửa, khóa và tạo lại. Gemini có adapter và kiểm tra kết quả. Mock và danh mục dự phòng chỉ để phát triển và kiểm thử. Chưa có ETA định tuyến hoặc dự báo thật.
+
+```mermaid
+sequenceDiagram
+    actor U as USER / OWNER / MEMBER được phép
+    participant FE as Discover và Itinerary
+    participant API as API nghiệp vụ
+    participant Places as Adapter địa điểm và cache
+    participant AI as AI Gateway
+    participant G as Gemini hoặc Mock khi kiểm thử
+    participant DB as MySQL
+
+    U->>FE: Nhập sở thích, khoảng cách, ngân sách
+    FE->>API: POST /recommendations/search
+    API->>Places: Tìm địa điểm theo bộ lọc
+    alt Nguồn địa điểm khả dụng
+        Places-->>API: Dữ liệu có nguồn
+    else Nguồn địa điểm lỗi
+        Places-->>API: Dữ liệu dự phòng có nguồn nếu có
+    end
+    API-->>FE: Xếp hạng với dataSource và nhãn ước tính, hoặc lỗi nếu hết nguồn
+    U->>FE: Chọn hoạt động và yêu cầu tạo lịch trình
+    FE->>API: POST /itineraries/generate
+    API->>AI: Kiểm tra quota, chuẩn bị prompt có phiên bản
+    alt Còn quota
+        AI->>G: Yêu cầu timeline theo JSON schema với timeout
+        G-->>AI: JSON hoặc lỗi nhà cung cấp
+    else Hết quota
+        Note over AI,G: Bỏ qua lượt gọi Gemini
+    end
+    AI-->>API: Ứng viên chính hoặc lý do lỗi
+    API->>API: Kiểm tra schema, trường bắt buộc, thứ tự giờ và overlap nếu có ứng viên chính
+    opt Hết quota, lỗi nhà cung cấp hoặc ứng viên chính không hợp lệ
+        API->>AI: Lấy ứng viên dự phòng nếu có
+        AI-->>API: Ứng viên có thông tin nguồn hoặc lý do không có kết quả
+        API->>API: Kiểm tra ứng viên dự phòng bằng cùng validator
+    end
+    alt Timeline chính hoặc dự phòng hợp lệ
+        API->>DB: Lưu itinerary DRAFT và các hoạt động
+        API-->>FE: 201 Created, ghi rõ nguồn nếu dùng bản dự phòng
+    else Không có ứng viên hợp lệ
+        API-->>FE: Trả đúng lý do lỗi và giữ dữ liệu hiện có
+    end
+
+    opt Chỉnh sửa hoặc tái tạo lịch trình đã lưu
+        U->>FE: Sửa, khóa hoặc tái tạo hoạt động
+        FE->>API: PUT item, PATCH lock hoặc POST regenerate
+        API->>DB: Kiểm quyền Owner/Member và đọc danh sách item
+        opt Tái tạo
+            API->>AI: Chỉ tái tạo mục chưa khóa với cùng cơ chế quota/fallback
+            AI-->>API: Ứng viên cho phần chưa khóa hoặc lỗi
+        end
+        API->>API: Kiểm tra timeline sau thao tác, giữ nguyên mục đã khóa khi tái tạo
+        alt Timeline hợp lệ
+            API->>DB: Lưu thay đổi
+            API-->>FE: Lịch trình cập nhật, ghi rõ nguồn nếu dùng bản dự phòng
+        else Không có kết quả hợp lệ
+            API-->>FE: Trả đúng lý do lỗi và giữ bản đã lưu
+        end
+    end
+```
+
+```mermaid
+stateDiagram-v2
+    state "Kiểm tra quyền, đầu vào và quota" as Checking
+    state "Đợi đầu ra AI" as Generating
+    state "Xét phương án dự phòng" as Fallback
+    state "Kiểm tra timeline chính" as Validating
+    state "Kiểm tra timeline dự phòng" as ValidatingFallback
+    state "Giữ dữ liệu đã lưu, trả lỗi" as Failed
+
+    [*] --> Checking
+    Checking --> Generating: Hợp lệ và còn quota
+    Checking --> Fallback: Hết quota
+    Checking --> Failed: Sai đầu vào hoặc thiếu quyền
+    Generating --> Validating: Nhận JSON
+    Generating --> Fallback: Nhà cung cấp lỗi hoặc timeout
+    Validating --> DRAFT: Tạo mới với timeline hợp lệ
+    Validating --> Fallback: Đầu ra chính sai schema hoặc overlap
+    Fallback --> ValidatingFallback: Có ứng viên dự phòng
+    Fallback --> Failed: Không có ứng viên dự phòng
+    ValidatingFallback --> DRAFT: Lưu bản hợp lệ và công bố nguồn dự phòng
+    ValidatingFallback --> Failed: Ứng viên dự phòng không hợp lệ
+    DRAFT --> DRAFT: Sửa, khóa hoặc tái tạo hợp lệ và lưu
+    DRAFT --> DRAFT: Thao tác thất bại thì giữ bản cũ
+    Failed --> [*]
+```
+
+`DRAFT` là trạng thái itinerary có trong code. Các nhãn kiểm tra, gọi AI và fallback là bước xử lý yêu cầu. Nhánh regenerate kiểm tra lại toàn bộ timeline sau khi ghép với hoạt động đã khóa, đồng thời giữ trạng thái itinerary hiện có. Log AI ghi metadata phục vụ quota và vận hành, bỏ nội dung prompt riêng. [docs/05 mục 2.5](./05-api-contract-and-mock-strategy.md#25-smart-recommendation-itinerary-weather-budget--activity-f09f13-f16-f18), [docs/06 mục 1](./06-testing-and-progress-tracking.md#1-chiến-lược-kiểm-thử-theo-tầng-testing-pyramid--coverage), [V5](../backend/src/main/resources/db/migration/V5__init_notifications_ai_admin.sql)
+
+**Điểm lệch contract.** `docs/05` ghi trường khóa `isLocked`, còn TypeScript và MSW gửi `locked`. OpenAPI hiện khai báo thao tác khóa nhưng chưa mô tả payload. Sơ đồ dùng tên thao tác và để việc chốt payload cùng contract.
+
+#### 3.3.4. Quyết định thiết kế đã chốt
+
+| Mã | Quy tắc đã xác nhận | Ảnh hưởng nghiệm thu |
+|---|---|---|
+| A1 | Đăng ký thành công mở phiên USER và vào dashboard ngay. | `POST /auth/register` trả thông tin phiên và UI chuyển thẳng đến dashboard. |
+| P1 | Chủ nhóm chốt khung giờ có nhiều phiếu nhất. Khi đồng hạng cao nhất, chọn trong các khung giờ đồng hạng. Khi chưa có phiếu, chỉ được chờ hoặc hủy nếu còn hạn, và chỉ được hủy nếu đã hết hạn. | API và UI áp dụng cùng quy tắc cho `winningOptionId` và quyền chốt/hủy. |
+| P2 | Từ `closesAt`, dừng nhận phiếu mới và đổi phiếu. Hiển thị “Đã hết hạn bình chọn · Chờ chủ nhóm chốt”. Giữ kết quả để chủ nhóm chốt hoặc hủy theo P1. | Kiểm tra trước, đúng và sau hạn nhận phiếu. Hạn của lời mời được kiểm tra riêng. |
+| AI1 | Dùng bản nháp dự phòng nếu hợp lệ và ghi rõ nguồn dự phòng. Nếu không có kết quả hợp lệ, báo đúng lý do và giữ dữ liệu đang có. | Chỉ lưu bản hợp lệ. Thông báo phân biệt hết quota, lỗi nhà cung cấp và dữ liệu AI không hợp lệ. |
+
+#### 3.3.5. Đối chiếu tiêu chí và bảng nghiệm thu
+
+| Tiêu chí từ Q16 | Bằng chứng để duyệt | Trạng thái |
+|---|---|---|
+| Design review | Mục 3.3.1–3.3.3 đối chiếu code, SQL và contract. Mục 3.3.4 ghi các quyết định đã xác nhận. | Người phụ trách đã duyệt thiết kế, gồm Vote qua link/QR và phiên riêng cho hai khách trùng tên. |
+| Sequence/state diagram cho auth, vote và AI | Mỗi luồng có một sơ đồ trình tự và một sơ đồ trạng thái ở mục 3.3.1–3.3.3. | Đã cập nhật tài liệu. |
+| Chốt nghiệm thu | Bảng dưới đối chiếu sheet `Nghiệm thu MVP` và có ca Vote riêng theo yêu cầu bổ sung. | Người phụ trách đã duyệt bảng ca nghiệm thu thiết kế ở mục 3.3.5. |
+| Có kết quả kiểm tra hoặc tài liệu/PR minh chứng | Mục 3.3 là bằng chứng thiết kế, có liên kết tới hiện trạng và contract. | Có tài liệu để duyệt. Kết quả kiểm thử nghiệp vụ sẽ ghi ở các task triển khai tương ứng. |
+
+| Nguồn | Ca nghiệm thu thiết kế |
+|---|---|
+| `Nghiệm thu MVP`, dòng 2 — Auth | Đăng ký thành công mở phiên USER và vào dashboard ngay. Kiểm tra đăng nhập, refresh xoay vòng và logout. Yêu cầu reset trả phản hồi chung, từ chối token hết hạn hoặc đã dùng và cho phép đăng nhập bằng mật khẩu mới. Kiểm tra route và API theo quyền. |
+| `Nghiệm thu MVP`, dòng 4 — Group Scheduling | Tạo nhóm và OWNER, mời khách có quyền đúng nhóm. Tìm giờ chung kể cả kết quả rỗng. Với một khung giờ dẫn đầu, chỉ khung giờ đó được chốt. Khi đồng hạng cao nhất, OWNER chỉ được chọn trong nhóm dẫn đầu. Với 0 phiếu, trước hạn được chờ hoặc hủy và từ thời điểm hết hạn chỉ được hủy. Thử lại thao tác chốt không sinh sự kiện trùng. |
+| **Ca bổ sung T09 — Vote qua link/QR** | OWNER tạo poll rồi chia sẻ cùng một lời mời bằng link và QR. Chạy ca với từng cách mở. Khách chưa có tài khoản vào đúng poll, nhập tên hiển thị, chọn giờ, gửi phiếu và thấy xác nhận ngay với giờ vừa chọn. Nếu có lời mời đăng ký, lời mời chỉ hiện sau xác nhận. Cả hai cách có cùng quyền, phạm vi poll, hạn và điều kiện thu hồi. Khi dùng lời mời cho poll khác, máy chủ từ chối. |
+| **Ca bổ sung T09 — Hai khách và hai mốc hết hạn** | Hai phiên trình duyệt mở cùng một QR và nhập trùng tên. Mỗi khách được tính riêng và sửa được phiếu của mình trước hạn, kể cả sau khi tải lại trang. Việc một khách sửa phiếu giữ nguyên phiếu của khách kia. Thử lời mời hết hạn trước `closesAt` và lời mời còn hiệu lực đúng/sau `closesAt`. Khi tới hạn poll, mọi phiếu mới và đổi phiếu đều bị chặn, người còn quyền xem thấy “Đã hết hạn bình chọn · Chờ chủ nhóm chốt”, kết quả giữ nguyên để OWNER chốt hoặc hủy theo P1. |
+| `Nghiệm thu MVP`, dòng 5 — Smart Recommendation | Xếp hạng theo bộ lọc và hiển thị nguồn. Khi nguồn ngoài lỗi, dùng dữ liệu dự phòng có nguồn nếu khả dụng và hiện lý do nếu hết nguồn. |
+| `Nghiệm thu MVP`, dòng 11 — Smart Planning & Itinerary | Timeline đúng JSON schema. Phát hiện trường thiếu, sai thứ tự giờ và overlap. Khi hết quota, lỗi nguồn hoặc timeline chính không hợp lệ, chỉ lưu bản dự phòng hợp lệ và ghi rõ nguồn. Nếu không có kết quả hợp lệ, báo đúng nguyên nhân và giữ dữ liệu đang có. Khi tái tạo, chỉ thay phần chưa khóa và kiểm tra toàn bộ timeline sau khi ghép. |
+| `Nghiệm thu MVP`, dòng 18 — Admin RBAC | USER đã xác thực bị từ chối ở API Admin. Guest bị chặn ngoài quyền theo nhóm. Kiểm tra bootstrap Admin an toàn và khóa tài khoản vô hiệu phiên. |
+
+**Trạng thái T09** — Hoàn thành. Người phụ trách đã duyệt thiết kế và bảng ca nghiệm thu tại mục 3.3, gồm luồng khách Vote qua link/QR và hai khách trùng tên sửa phiếu độc lập theo phiên trình duyệt.
+
+#### 3.3.6. Rà soát kỹ thuật ngày 19/12/2026
+
+Đối chiếu các sơ đồ và bảng ca ở trên với mã đang chạy. Ghi nhận duyệt ở mục 3.3.5 thuộc hồ sơ cũ. Lần này chỉ xác minh kỹ thuật, không có chữ ký hay xác nhận mới của người phụ trách.
+
+| Luồng | Thành công và chuyển trạng thái | Từ chối, quyền và điều kiện nghiệm thu |
+|---|---|---|
+| Auth | `AuthService.register/login` cấp phiên cho tài khoản hoạt động. `refresh` kiểm tra hạn, thu hồi token cũ và phát phiên mới. `logout` kiểm tra chủ phiên. | Từ chối mật khẩu sai, tài khoản khóa, refresh đã dùng hoặc hết hạn và logout thay người khác. Xác minh bằng `AuthControllerTest`, `AdminRbacAndSessionTest` và `auth-rate-limit-real`. Đổi mật khẩu trong cài đặt vẫn giữ phiên hiện tại. Quản lý từng phiên thuộc T105. |
+| Vote | `PollService` kiểm tra thành viên hoặc lời mời đúng poll kèm phiên khách. Khách trùng tên có phiên riêng. OWNER có thể chốt phương án đồng hạng cao nhất có phiếu hoặc hủy. Chốt lại cùng phương án trả kết quả đã có. | Từ chối phương án ngoài poll, link hết hạn hoặc bị thu hồi, thiếu phiên khách và người không có quyền chốt. Đến hạn nhận phiếu thì dừng sửa, không tự chọn người thắng. Đối chiếu `polls-real` và các ca MySQL về bỏ phiếu, chốt đồng thời. |
+| Discover và AI | `RecommendationService.search` kiểm tra danh sách ứng viên. `ItineraryController.generate` kiểm tra quyền nhóm trước khi tạo lịch. `ItineraryGenerator` kiểm tra thời gian và ngân sách trước khi lưu nháp. | Từ chối truy cập nhóm trái phép, giới hạn quota, kết quả sai cấu trúc hoặc lịch chồng giờ. Không báo lưu thành công khi nguồn lỗi. Xem `PlaceDiscoveryTest`, `AiQuotaRedisTest`, `ItineraryHttpTest`, `ItineraryMySqlTest` và T38 trong docs/06. Các ca giả lập chỉ kiểm tra cách xử lý của hệ thống. |
+
 ---
 
-## 4. Bảng đối chiếu đầy đủ 85 Task ID (`T01` – `T90`)
+## 4. Đối chiếu 99 mã gốc trong T01–T104
+
+Cột tuần giữ lịch gốc để truy vết. Xem hạn hiện tại trong sheet `Task theo tuần` và 11 mã mới ở mục 7. Các cột API và dữ liệu mô tả mục tiêu thiết kế. [API hiện có](openapi/openapi.yaml) và [bằng chứng từng mã](06-testing-and-progress-tracking.md) được theo dõi riêng.
 
 > **Quy ước cột:**  
 > - **Đối tượng:** `All` (Team/Dev), `Public`, `Guest`, `User`, `Owner`, `Admin`.  
@@ -94,12 +431,12 @@ flowchart LR
 | **T65** | 0 | Core Platform | Design System, high-fidelity UI toàn bộ 12 module (`F01`) | User, Public | Toàn bộ User & Public UI | Hệ thống Modal/Toast/Drawer | N/A | N/A | Kiểm tra token & contrast | Cần đối chiếu Figma |
 | **T66** | 0 | Core Platform | Prototype HTML/Tailwind, responsive, modal & UI states (`F01`) | User, Public | Prototype Desktop/Tablet/Mobile | Loading, Empty, Error, Modals | Mock API | N/A | Kiểm tra 3 breakpoint | Làm nền cho FE |
 | **T81** | 0 | Admin Portal | Admin: UI/UX dashboard, user, nhóm, audit, modal; light/dark & responsive (`F34`) | Admin | Admin Dashboard, Users, Groups, Audit, AI/Health, Feedback | Modal khóa/mở khóa user, Confirm Dialog | N/A | N/A | Kiểm tra Light/Dark & responsive | Cần đối chiếu Figma |
-| **T09** | 1 | Core Platform | Design review, sequence/state diagram cho auth, vote & AI; chốt nghiệm thu (`F01`) | All | N/A (Review) | N/A | Chốt API Contract | Chốt ERD | Sign-off trước khi code | Cổng kiểm soát trước code |
+| **T09** | 1 | Core Platform | Design review, sequence/state diagram cho auth, vote & AI; chốt nghiệm thu (`F01`) | All | N/A (Review) | N/A | Chốt API Contract | Chốt ERD | Sign-off trước khi code | Đã duyệt thiết kế và bảng ca nghiệm thu tại [mục 3.3](#33-t09--design-review-tuần-1) |
 | **T10** | 1 | Core Platform | Khởi tạo Spring Boot, Flyway, MySQL, chuẩn REST & lỗi (`F02`) | All | N/A | N/A | `/api/v1/health`, Global Error | `flyway_schema_history` | Boot test & Flyway validate | Base Backend |
 | **T18** | 1 | Core Platform | Docker Compose local & CI cơ bản (`F02`) | All | N/A | N/A | N/A | MySQL 8.4 + Redis containers | CI lint/build/test pass | GitHub Actions |
 | **T11** | 1 | Core Platform | API đăng ký, đăng nhập, logout, JWT/refresh, BCrypt & quyền sở hữu (`F02`) | Public, User | N/A | N/A | `POST /auth/register,login,refresh,logout`, `GET /auth/me` | `users`, `refresh_tokens` | Unit + Integration auth & ownership | Token hash lưu DB |
 | **T12** | 1 | Core Platform | React TS, router, Axios, đăng ký/đăng nhập/đăng xuất & bảo vệ route (`F02`) | Public, User | Login, Register, 403, 404 | Session Expired Modal, Toast | Auth APIs | N/A | ProtectedRoute, auto-refresh, logout | Base Frontend |
-| **T67** | 1 | Core Platform | API quên mật khẩu, email reset, token một lần có hạn (`F02`) | Public | N/A | N/A | `POST /auth/forgot-password`, `POST /auth/reset-password` | `password_reset_tokens`, `users` | Không lộ email, token hết hạn/đã dùng bị chặn | SMTP Sandbox (Mailpit) |
+| **T67** | 1 | Core Platform | API quên mật khẩu, OTP email, quyền đặt lại một lần có hạn (`F02`) | Public | N/A | N/A | `POST /auth/forgot-password`, `POST /auth/verify-reset-code`, `POST /auth/reset-password` | Redis, `password_reset_tokens`, `users`, `refresh_tokens` | Phản hồi chung, giới hạn gửi/thử, chặn dùng lại và thu hồi phiên | SMTP Sandbox (Mailpit) |
 | **T68** | 1 | Core Platform | UI quên mật khẩu, đặt lại mật khẩu, profile cơ bản (`F02`) | Public, User | Forgot Password, Reset Password, Profile/Settings | Change Password Modal, Toast | Auth & Profile APIs | `users` | Validation form, token lỗi/hết hạn | Tích hợp Profile |
 | **T70** | 1 | Core Platform | Rate limit auth, CORS, cấu hình secrets & test reset (`F02`) | All | N/A | N/A | `/api/v1/auth/*` | Redis rate limit | Test brute force, token replay, CORS, log hygiene | Security baseline |
 | **T13** | 1 | Personal Timeline | API sự kiện, timezone, validation, truy vấn khoảng ngày (`F03`) | User | N/A | N/A | `CRUD /api/v1/events` | `events` | CRUD, timezone UTC↔Local, boundary test | Hỗ trợ range query |
@@ -114,7 +451,7 @@ flowchart LR
 | **T21** | 2 | Group Scheduling | Availability interval/BitSet, tìm khung giờ chung (`F05`) | User, Guest | N/A | N/A | `PUT /groups/:id/availability`, `GET /groups/:id/common-slots` | `availability_slots`, `events` | BitSet/Interval intersection & ranking score | Thuật toán cốt lõi |
 | **T22** | 2 | Group Scheduling | Test thuật toán, biên thời gian & nhóm không có giờ chung (`F05`) | All | N/A | N/A | Common-slots service | `availability_slots` | Edge cases: 0 overlap, 1-min boundary, timezone mix | Unit + Property test |
 | **T23** | 2 | Group Scheduling | Nhập giờ rảnh, heatmap & kết quả xếp hạng (`F05`) | User, Guest | Group Availability & Heatmap Tab | Slot Detail Popover | Availability & Common-slots APIs | `availability_slots` | Drag/select free slots, render heatmap & top slots | Tối ưu mobile |
-| **T24** | 2 | Group Scheduling | API vote, unique constraint & transaction (`F06`) | User, Guest | N/A | N/A | `POST /polls`, `POST /polls/:id/votes` | `polls`, `poll_options`, `poll_votes` | Unique `(poll_id, voter_key)`, atomic tx | Chống vote trùng |
+| **T24** | 2 | Group Scheduling | API vote, unique constraint & transaction (`F06`) | User, Guest | N/A | N/A | `POST /groups/:groupId/polls`, `PUT /polls/:pollId/votes` | `polls`, `poll_options`, `poll_votes` | Unique `(poll_id, option_id, voter_key)`, atomic tx | Chống vote trùng |
 | **T26** | 2 | Conflict Detection | Phát hiện overlap & đề xuất khung giờ khác (`F07`) | User | N/A | N/A | `POST /events/check-conflicts` | `events` | Overlap detection + top-N alternative slots | Dùng chung Personal & Group |
 | **T71** | 2 | Group Scheduling | Vòng đời sự kiện: đổi vote, đồng phiếu, hủy/chốt & đồng bộ lịch cá nhân (`F06`) | User, Owner | N/A | N/A | `PUT /polls/:id/votes`, `POST /polls/:id/finalize`, `POST /polls/:id/cancel` | `polls`, `poll_votes`, `events` | Tie-breaker rule, idempotent sync, reject vote after finalize | Pessimistic/Optimistic lock |
 | **T25** | 2 | Group Scheduling | UI bình chọn, đổi vote, chốt/hủy & đồng bộ lịch (`F06`) | User, Owner, Guest | Group Poll Tab | Create Poll Modal, Finalize/Cancel Confirm Dialog | Poll APIs | `polls`, `poll_options`, `poll_votes` | Vote, đổi vote, chốt lịch & kiểm tra đồng bộ | Hiển thị trạng thái poll |
@@ -166,19 +503,33 @@ flowchart LR
 | **T61** | 5 | Core Platform | Mời nhóm dùng thử, ghi phản hồi & số liệu thực tế (`F20`) | User, Admin | Production + Feedback Modal | Pilot Feedback Modal | `POST /api/v1/feedback` | `pilot_feedbacks` | Thu thập phản hồi thật từ nhóm pilot | Rủi ro R07, R11 |
 | **T62** | 5 | Core Platform | Sửa lỗi pilot ưu tiên cao (`F20`) | All | Affected screens | N/A | Affected APIs | N/A | Fix P0/P1 từ phản hồi pilot + regression test | Post-pilot fix |
 | **T63** | 5 | Core Platform | README, Swagger, demo, báo cáo benchmark & CV có bằng chứng (`F20`) | All | Swagger UI (`/swagger-ui`) | N/A | OpenAPI spec | N/A | Tài liệu đầy đủ, số liệu thật không tự bịa | Deliverable cuối |
-| **T64** | 5 | Core Platform | Nghiệm thu MVP & backlog giai đoạn sau (`F20`) | All | Toàn hệ thống | N/A | Toàn hệ thống | Toàn hệ thống | Đối chiếu đủ 19 tiêu chí sheet `Nghiệm thu MVP` | Đóng giai đoạn 1 |
+| **T64** | 5 | Core Platform | Nghiệm thu MVP & backlog giai đoạn sau (`F20`) | All | Toàn hệ thống | N/A | Toàn hệ thống | Toàn hệ thống | Đối chiếu đủ 21 tiêu chí sheet `Nghiệm thu MVP` | Đóng giai đoạn 1 |
+| **T91** | 0 | Context-aware Planning | Bổ sung Figma modal di chuyển, timeline, cảnh báo; ERD/API contract (`F35`) | User | Lịch và lịch trình | Theo T91 | Chờ chốt | Chưa có migration riêng | Review UI và contract trước code | T65,T66 · 2h |
+| **T92** | 0 | Notification Center | Bổ sung Figma PWA, quyền push, cài đặt nhắc nhở (`F36`) | User | PWA và thông báo | Theo T92 | Chờ chốt | Chưa có migration riêng | Đủ trạng thái quyền và hướng dẫn iOS | T65,T66 · 2h |
+| **T93** | 1 | Context-aware Planning | Migration địa điểm, phương tiện, thời gian dự phòng và ETA thủ công (`F35`) | User | Lịch và lịch trình | Theo T91 | Chờ chốt | Chưa có migration riêng | CRUD có quyền, timezone và validation | T13,T91 · 3h |
+| **T94** | 2 | Context-aware Planning | Adapter định tuyến, cache, timeout, quota và tính giờ xuất phát (`F35`) | User | Lịch và lịch trình | Theo T91 | Chờ chốt | Chưa có migration riêng | ETA có nguồn, lỗi API cho nhập thủ công | T93 · 4h |
+| **T95** | 2 | Context-aware Planning | Phát hiện xung đột di chuyển giữa lịch liền kề (`F35`) | User | Lịch và lịch trình | Theo T91 | Chờ chốt | Chưa có migration riêng | Kiểm tra cả trước và sau, đề xuất giờ hợp lệ | T94,T26 · 3h |
+| **T96** | 2 | Context-aware Planning | Form địa điểm, phương tiện, ETA, giờ xuất phát và cảnh báo (`F35`) | User | Lịch và lịch trình | Theo T91 | Chờ chốt | Chưa có migration riêng | Responsive, loading/error, không bắt buộc vị trí | T94,T95 · 4h |
+| **T97** | 3 | Context-aware Planning | Hiển thị chặng di chuyển trong lịch cá nhân và itinerary (`F35`) | User | Lịch và lịch trình | Theo T91 | Chờ chốt | Chưa có migration riêng | Timeline có ETA và cảnh báo, không tự đổi lịch | T96,T37 · 3h |
+| **T98** | 3 | Context-aware Planning | Test ETA, xung đột, fallback, lịch qua ngày và quyền (`F35`) | User | Lịch và lịch trình | Theo T91 | Chờ chốt | Chưa có migration riêng | Test biên và API mock đạt | T97 · 3h |
+| **T99** | 4 | Notification Center | Web Push VAPID, subscription nhiều thiết bị, hủy đăng ký (`F36`) | User | PWA và thông báo | Theo T92 | Chờ chốt | Chưa có migration riêng | Bảo vệ endpoint, xử lý 404/410 và secrets | T45,T92 · 4h |
+| **T100** | 4 | Notification Center | Manifest, Service Worker, cài PWA, xin quyền push và hướng dẫn iOS (`F36`) | User | PWA và thông báo | Theo T92 | Chờ chốt | Chưa có migration riêng | Cài đặt và quyền từ thao tác người dùng, không cache dữ liệu riêng | T99 · 4h |
+| **T101** | 4 | Notification Center | Job nhắc sự kiện và giờ xuất phát, lịch lặp, đổi/hủy lịch (`F36`) | User | PWA và thông báo | Theo T92 | Chờ chốt | Chưa có migration riêng | Chống gửi trùng, retry có giới hạn, timezone | T99,T98,T47 · 4h |
+| **T102** | 4 | Notification Center | Cài đặt nhắc trước 5/10/15/30/60 phút, push và mở chi tiết (`F36`) | User | PWA và thông báo | Theo T92 | Chờ chốt | Chưa có migration riêng | Có trạng thái từ chối, tắt và gửi thử | T100,T101 · 3h |
+| **T103** | 5 | Notification Center | Test push khi đóng tab, lịch lặp, đổi/hủy, nhiều thiết bị (`F36`) | User | PWA và thông báo | Theo T92 | Chờ chốt | Chưa có migration riêng | Android/desktop, iOS PWA nếu có thiết bị, ghi hạn chế | T102 · 4h |
+| **T104** | 5 | Notification Center | Cấu hình HTTPS, VAPID, giám sát job và smoke test push (`F36`) | User | PWA và thông báo | Theo T92 | Chờ chốt | Chưa có migration riêng | Không lộ khóa, kiểm thử môi trường HTTPS | T59,T103 · 2h |
 
 ---
 
 ## 5. Phạm vi NGOÀI MVP (Post-MVP Backlog — `Để sau`)
 
-Tuyệt đối **không đưa vào code giai đoạn 5 tuần** (chỉ thiết kế kiến trúc mở để dễ gắn thêm sau này):
+F21–F33 nằm ngoài phạm vi hiện tại. Chỉ bổ sung khi chủ dự án duyệt thay đổi.
 - `F21`: Đồng bộ Google Calendar / Outlook.
 - `F22`: Xu hướng có nguồn dữ liệu.
 - `F23`: Tối ưu tuyến đường nâng cao.
 - `F24`: Phiên bản và so sánh kế hoạch.
 - `F25`: Plan A/B tự động.
-- `F26`: Thông báo Email & Web Push (lưu ý: Email trong MVP chỉ phục vụ **Quên mật khẩu `F02/T67`**).
+- `F26` dành cho email nhắc lịch và Web Push nâng cao. OTP thuộc T67 và push cơ bản thuộc F36.
 - `F27`: Lịch lặp ngoại lệ nâng cao (RRULE phức tạp / sửa 1 instance ngoại lệ nâng cao).
 - `F28`: AI phân tích thời gian.
 - `F29`: Cá nhân hóa dài hạn.
@@ -191,12 +542,43 @@ Tuyệt đối **không đưa vào code giai đoạn 5 tuần** (chỉ thiết k
 
 ## 6. Yêu cầu chưa rõ & Sai khác thực tế giữa Excel và Figma
 
-1. **Sai khác màu thương hiệu (Figma vs Yêu cầu thiết kế):** Figma dùng **Teal/Xanh lục đậm (`~#0F6B5B`)** làm màu chính, còn định hướng sản phẩm yêu cầu **Indigo `#4F46E5`** (cả hai đều dùng Violet `#7C3AED` cho AI). Cần chốt trước khi tạo `tokens.css`.
-2. **Thành phần có trong Figma nhưng KHÔNG thuộc MVP Excel:**
+1. **Sai khác màu thương hiệu (Figma vs Yêu cầu thiết kế):** Figma dùng **Teal/Xanh lục đậm (`~#0F6B5B`)** làm màu chính, còn định hướng sản phẩm yêu cầu **Indigo `#4F46E5`** (cả hai đều dùng Violet `#7C3AED` cho AI). Dùng màu trong `tokens.css` của sản phẩm.
+2. **Đối chiếu các thành phần Figma với kế hoạch hiện tại**
    - Màn hình `108. Tính năng sắp ra mắt` (giới thiệu tính năng Post-MVP `F21`–`F33`) → Có thể giữ thành trang `/app/roadmap` gọn hoặc ẩn khỏi menu chính để không làm loãng MVP.
-   - Nút **Chatbot tròn nổi ở góc phải dưới** trên `07. Dashboard` và `09. Lịch cá nhân` → Không có trong 85 tasks Excel, đề xuất **bỏ khỏi MVP** (hoặc chuyển thành nút **"Gửi phản hồi Pilot"** nối vào `T61`/`T87`).
-   - Nút đăng nhập **Google / Facebook** (ghi chú *"Sắp ra mắt"*) trên `02. Đăng nhập` → Giữ disabled hoặc ẩn trong MVP.
+   - Hội thoại Syncy thuộc T114. Widget điều hướng hiện tại chưa đáp ứng yêu cầu phân quyền và giới hạn ngữ cảnh.
+   - Đăng nhập Google và Facebook thuộc T113. Cần kiểm chứng cả hai nhà cung cấp, liên kết và hủy liên kết tài khoản.
    - Card AI trên `07. Dashboard` ghi *"Sắp ra mắt"* → Mâu thuẫn với Excel vì `F11` (Lịch trình AI) là tính năng **Bắt buộc trong MVP** → Đổi thành nút CTA dẫn trực tiếp sang `/app/itineraries/new`.
 3. **Màn hình bổ sung có lợi trong Figma (giữ lại):** `04. Kiểm tra email` (trạng thái sau khi gửi quên mật khẩu) và `98. Trang lỗi 503` (bảo trì / quá tải dịch vụ).
-4. **Quỹ giờ bổ sung cuối tuần & Admin (Rủi ro `R09`, `R12`):** Tổng ước tính 284h (Tuần 0: 36h, Tuần 1–5: 44–52h/tuần). Triển khai song song Frontend và Backend giúp tối ưu tiến độ.
-5. **Luật đồng phiếu (`T71`) & Trần lịch lặp (`T47`):** Cần chốt luật đồng phiếu (Owner chọn trong các khung giờ bằng phiếu cao nhất) và trần lịch lặp (tối đa 90 ngày hoặc 52 lần).
+4. **Quỹ giờ và rủi ro R09, R12**. Tổng 490 giờ gồm 40 giờ chuẩn bị, 158 giờ ước tính cho các mã đủ L7 và 292 giờ dự kiến còn lại. Không suy ra giờ thực tế từ ước tính.
+5. **Đồng phiếu (`T71`) và trần lịch lặp (`T47`)**. Khi đồng phiếu, Owner chọn trong các khung giờ có số phiếu cao nhất. Trần lịch lặp vẫn cần thống nhất (đề xuất tối đa 90 ngày hoặc 52 lần).
+
+## 7. Phạm vi bổ sung đã duyệt T105–T115
+
+Chủ dự án đã duyệt cả 11 mã ngày 19/12/2026. Tám mã P0/P1 thêm 89 giờ và ba mã P2 thêm 72 giờ vào 329 giờ gốc. Tất cả đã có trong mẫu số 96 và chưa đạt L7. Khi phát hiện nghiệp vụ thiếu, kiểm tra trùng lặp, ghi mã riêng, phụ thuộc, phạm vi, ưu tiên, thời lượng và cách nghiệm thu. Chỉ cập nhật phạm vi, mẫu số và các tài liệu liên quan sau khi chủ dự án duyệt.
+
+P0 ưu tiên vận hành và chức năng cốt lõi, P1 hoàn thiện nghiệp vụ, P2 làm sau các phụ thuộc. Giữ mốc 5 tuần từ 14/12/2026 để so sánh. Tuần 1 trong kế hoạch chính thức tập hợp các mã đã đủ bằng chứng đến 19/12, không suy diễn ngày hay giờ làm thực tế. Phần còn lại dùng nguyên ước lượng cho từng mã chưa đạt, kể cả mã đang làm. Từ 21/12 xếp tối đa 7 giờ mỗi ngày thứ Hai đến thứ Sáu, giữ 1 giờ đệm, để trống cuối tuần, 01/01 và tuần 08–12/02 theo giả định dự phòng. Ngày ở bảng task là hạn cuối. Khi CI, staging, tài khoản, phê duyệt nhà cung cấp hoặc pilot bị chậm, phải dời các mốc phụ thuộc.
+
+| Mã | Tên | Mục | Phụ thuộc | Ưu tiên | Giờ | Chính | Module | Phần việc | Lý do tách | Phạm vi và tiêu chí đạt | Cách thử | Điều kiện vận hành |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| T105 | Thu hồi từng phiên đăng nhập | F02 | T11,T70,T82 | P1 | 12 | BE | Tài khoản | BE, FE, DB, Test | T11 xoay token nhưng người dùng chưa xem và thu hồi từng thiết bị. | Liệt kê phiên của chủ tài khoản, kết thúc một hoặc mọi phiên khác. Không trả token. | Hai trình duyệt A và B, thu hồi B, thử API và refresh từ B và tài khoản thứ ba. | B bị từ chối theo thời hạn đã công bố, A vẫn hoạt động sau restart. Ghi nhận thao tác không chứa token. |
+| T106 | Kiểm tra OTP tại hộp thư thật | F02 | T67,T68,T70,T39 | P0 | 5 | TEST | Xác thực | BE, Test, DevOps | T67 kiểm logic và Mailpit. Khả năng nhận thư ngoài cần xác nhận riêng từng môi trường. | Kiểm tra gửi lại, hết hạn, chống dò tài khoản, dùng lại và thông báo đổi mật khẩu. | Dùng hộp thư được phép, thử inbox, spam, lỗi SMTP và kiểm tra log. | Thư đến trong hạn, dùng một lần. Ghi nhà cung cấp, độ trễ, hạn mức và quy trình xử lý sự cố, không lưu OTP. |
+| T107 | Tổng quan cá nhân theo múi giờ | F03 | T15,T20,T37,T43,T46 | P1 | 8 | FE | Dashboard | FE, BE, Test | T51 tổng hợp thống kê theo kỳ. Trang tổng quan cần dữ liệu theo tài khoản và ngày hiện tại. | Hiển thị lịch, nhóm, ngân sách và điều hướng đúng mã. Tách lỗi tải từng khối. | Đối chiếu hai tài khoản, qua nửa đêm khi hồ sơ và máy khác múi giờ, thử lỗi một API. | Số liệu khớp màn hình nguồn sau đăng nhập lại, không lộ cache của người trước. |
+| T108 | Lịch sử hoạt động nhóm | F04 | T19,T20,T71 | P1 | 12 | BE | Nhóm | BE, FE, DB, Test | Audit quản trị T85 có đối tượng và quyền khác lịch sử dành cho thành viên. | Ghi tác nhân, thời điểm và hành động nhóm được phép, phân trang, giới hạn quyền sau khi rời. | Tạo nhóm, mời, chốt và rời bằng hai tài khoản. Thử đọc trực tiếp sau khi bị loại. | Lịch sử bền vững, đúng thứ tự, không lộ lịch riêng hoặc liên kết bí mật. |
+| T109 | Xác minh địa điểm, ảnh và chi phí | F10 | T32,T34,T35,T74 | P1 | 16 | BE | Địa điểm | BE, FE, Test | T32 xếp hạng. Cần kiểm chứng phạm vi địa lý, quyền ảnh và phân biệt giá thiếu. | Kiểm tra vùng hỗ trợ, nguồn và thời điểm cập nhật. Không biến giá thiếu thành miễn phí. | Tra hai khu vực với nguồn đã duyệt, kiểm tra tọa độ, ghi công, ảnh thiếu và mất kết nối. | Đối chiếu mẫu với nguồn gốc trên máy triển khai. Có hạn mức và phương án khi nguồn ngừng phục vụ. |
+| T110 | Đổi và hủy sự kiện nhóm sau chốt | F06 | T71,T45,T46 | P1 | 16 | BE | Bình chọn | BE, FE, DB, Test | Hủy poll trước chốt ở T71 khác thay đổi sự kiện đã tạo cho nhiều thành viên. | Chủ nhóm đổi hoặc hủy sau chốt, kiểm tra xung đột và đồng bộ lịch, thông báo, nhắc lịch. | Hai thành viên, một người ngoài, yêu cầu lặp, thay đổi đồng thời và lỗi giữa giao dịch. | Lịch và nhắc khớp sau tải lại, không gửi trùng hoặc để sót sự kiện. |
+| T111 | Diễn tập cảnh báo và phục hồi | F20 | T39,T45,T79,T87 | P0 | 8 | DEVOPS | Vận hành | DevOps, BE, Test | T79 thử restore. Cần đo khả năng phát hiện và xử lý sự cố toàn hệ thống. | Chốt ngưỡng mất dữ liệu và thời gian phục hồi, phân công nhận cảnh báo, diễn tập khôi phục dịch vụ. | Trên bản sao cách ly, lần lượt dừng DB, Redis, job. Đo 503, cảnh báo, thời gian và bản ghi bị ảnh hưởng. | Có người nhận cảnh báo, số đo đạt ngưỡng đã duyệt, job chạy lại không nhân đôi. Không thử phá hỏng production. |
+| T112 | Ảnh đại diện riêng tư | F02 | T68,T115 | P2 | 12 | FE | Hồ sơ | FE, BE, DB, Test | Hồ sơ chưa quản lý ảnh. Không đưa CDN F32 vào phạm vi. | Thay và xóa ảnh với quyền sở hữu, kiểm tra định dạng, dung lượng và loại bỏ siêu dữ liệu riêng. | Thử tệp quá lớn, sai loại, ảnh hợp lệ, thay thế, xóa và truy cập chéo tài khoản. | Ảnh cũ được xử lý đúng chính sách lưu trữ, có giới hạn dung lượng và chi phí đã duyệt. |
+| T113 | Đăng nhập Google và Facebook | F02 | T11,T39,T70,T105 | P2 | 32 | BE | Xác thực | BE, FE, DB, Test, DevOps | T11 chỉ có tài khoản nội bộ. Đăng nhập khác đồng bộ lịch F21. | Hai phần Google và Facebook, mỗi phần 16h. Liên kết có xác thực lại, hủy liên kết an toàn, xử lý trùng email. | Thử riêng từng bên với ứng dụng thử, callback sai, từ chối quyền, email trùng và đăng xuất. | Cả hai bên được duyệt, redirect HTTPS đúng miền. Không chiếm tài khoản hoặc mất phương thức đăng nhập cuối. |
+| T114 | Hội thoại Syncy có phân quyền | F09 | T30,T31,T39,T74,T115 | P2 | 28 | BE | Syncy | BE, FE, DB, Test | Widget hiện điều hướng. T30 cung cấp adapter, chưa có quản lý ngữ cảnh riêng tư. | Giới hạn dữ liệu theo người dùng, xác nhận trước thao tác ghi, quota riêng và lỗi rõ ràng. | Dùng hai phiên có dữ liệu khác nhau, thử hết quota, yêu cầu vượt quyền, lỗi nguồn và xóa lịch sử. | Kiểm chứng nhà cung cấp đã duyệt trên dữ liệu thử, có giới hạn chi phí, không log prompt hoặc lộ ngữ cảnh. |
+| T115 | Vòng đời dữ liệu xác thực và liên kết hết hạn | F02 | T11,T28,T67,T71,T82 | P0 | 12 | BE | Bảo mật | BE, DB, DevOps, Test | T67 và T71 từ chối token hết hạn nhưng chưa có tiêu chí lưu giữ, dọn dữ liệu và phục hồi an toàn. | Chốt thời hạn lưu từng loại. Dọn theo lô có thể thử trước, giữ audit được phép và không ảnh hưởng phiên còn hiệu lực. | Trên DB thử tạo dữ liệu trước và sau hạn, chạy hai lần và khôi phục bản sao. Đối chiếu số lượng và quyền. | Có quy tắc lưu giữ được duyệt, số liệu theo dõi và kiểm chứng token hết hạn không hoạt động lại sau restore. |
+
+T106 và T111 là hai đợt kiểm chứng độc lập, chỉ ghi nhận một lần. Không cộng lại giờ kiểm thử logic của T67 hoặc giờ restore của T79. T107 kế thừa phần tổng quan đã làm. T109 chỉ tính chọn nguồn, kiểm tra quyền sử dụng và độ đúng dữ liệu. T113 tách hai nhà cung cấp khi thực hiện. Ước tính tăng cho T105, T108–T110, T112–T114 vì cần kiểm thử nhiều tài khoản, phiên, lỗi một phần và quyền truy cập.
+
+Các việc giữ trong mã cũ gồm kiểm tra rò cache sau đổi tài khoản (T12, T58), nguồn và độ mới của dữ liệu thời tiết (T53), kiểm soát chi phí và khóa khẩn cấp (T74, T87), loại bỏ subscription vô hiệu (T99), kiểm tra gia hạn TLS và ngưỡng đĩa (T59, T79). T115 tách riêng vì chưa có chủ sở hữu xuyên suốt cho chính sách lưu giữ và phục hồi dữ liệu xác thực.
+
+### Phân rã và bổ sung tiêu chí trong task cũ
+
+- **Bắt buộc còn thiếu** gồm F35, F36, T47–T54, T85–T88 và các bước vận hành trong bảng theo dõi. Không tạo mã mới cho phần đã có task.
+- **Trong task cũ** tách kiểm thử T13–T16 cho cả ngày, qua ngày, múi giờ và đổi trạng thái. T37 cần thêm hoạt động tùy ý, sắp xếp, lưu lại. T42–T44 cần thử sửa cùng khoản chi từ hai tài khoản, kiểm tra xung đột và số tiền nguyên. T47–T48 cần quyết định sửa một lần hay cả chuỗi, đồng bộ job khi đổi/hủy.
+- **Phụ thuộc đề xuất** chia T39 thành dựng máy, kiểm tra dữ liệu và smoke trên HTTPS sau T18, T38. Chia T74 thành điều khoản/quota trước khi mở tích hợp và tuyển pilot trước T61. T85 tách thống kê, metadata và audit. T87 tách quota, sức khỏe, phản hồi. T55 cần thêm T89, T98 và T103. T103 cần HTTPS thử của T39, T104 xác minh lại trên production trước T60, tránh đợi T59 mới có HTTPS để thử thiết bị.
+- **Bảo mật và vận hành** kiểm thử quyền truy cập trực tiếp API, cache theo phiên, phục hồi dữ liệu và chi phí trước khi mở pilot. **Cải tiến** theo dõi dung lượng bundle và kiểm thử bàn phím trong T58.

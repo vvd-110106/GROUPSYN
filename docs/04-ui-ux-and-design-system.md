@@ -1,6 +1,10 @@
 # 04. Báo cáo Đánh giá Thực tế Figma, Tối ưu UI/UX, Design System & Modal/Popup
 
-> **Link Figma chính thức:** `https://www.figma.com/design/JgyV6HAnloj3al1ICyFBPT/UI%5CUX_Chinh?node-id=1-3&p=f&t=J6z03ZckPPUqP18z-0`  
+> Nhận xét Figma mô tả thiết kế. Kiểm chứng bản chạy riêng theo docs/06. F35 (T91, T93–T98) chỉ hiện ETA khi có nguồn hoặc người dùng nhập, phân biệt khoảng trống với thời gian đi đường. F36 (T92, T99–T104) tách quyền trình duyệt, đăng ký push và trạng thái cài đặt. Chỉ báo đã cài sau tín hiệu từ thiết bị.
+>
+> Kiểm tra hai giao diện trên ba kích thước. Khi tải lỗi không hiện số 0 hoặc tên mẫu. Phân biệt chưa có dữ liệu và chưa khả dụng. Xác nhận khi đăng xuất, xóa, rời nhóm, hủy hoặc thu hồi. Đổi mật khẩu xác minh bằng mật khẩu hiện tại, đặt lại cần OTP và nhập hai lần.
+
+> **Link Figma chính thức:** `https://www.figma.com/design/JgyV6HAnloj3al1ICyFBPT/UI%5CUX_Chinh?node-id=1-3&p=f`
 > **Trạng thái truy cập Figma:** **ĐÃ TRUY CẬP & QUÉT ĐẦY ĐỦ 100% QUA FIGMA MCP** (`fileKey: JgyV6HAnloj3al1ICyFBPT`, file `UI\UX_Chinh`).  
 > **Phạm vi đã kiểm tra:** Toàn bộ `Page (1:3)` gồm **37,788 nodes**, **46 top-level screen frames** (mỗi frame chứa **2 bản Light/Dark × 3 kích thước Desktop `1440×900`, Tablet `768×1024`, Mobile `390×844`**), kèm kiểm tra trực quan bằng ảnh render thực tế từ Figma.
 
@@ -34,15 +38,15 @@
 
 | Phân vùng | Mã & Tên Frame trong Figma | Chiều cao D / T / M | Task / Feature Excel | Đánh giá & Hướng triển khai |
 |---|---|---|---|---|
-| **Auth (5)** | `01. Đăng ký`, `02. Đăng nhập`, `03. Quên mật khẩu`, `04. Kiểm tra email`, `05. Đặt lại mật khẩu` | `932 / 1056 / 876px` | `F02` (`T12`, `T68`) | **Đầy đủ & đẹp.** Ẩn/disable nút Google/Facebook (*"Sắp ra mắt"*) trong MVP. Giữ `04. Kiểm tra email` làm trạng thái sau khi gửi reset. |
+| **Auth (5)** | `01. Đăng ký`, `02. Đăng nhập`, `03. Quên mật khẩu`, `04. Kiểm tra email`, `05. Đặt lại mật khẩu` | `932 / 1056 / 876px` | `F02` (`T12`, `T68`) | **Đầy đủ & đẹp.** T113 yêu cầu nghiệm thu đăng nhập Google và Facebook riêng cho từng nhà cung cấp. Giữ `04. Kiểm tra email` làm trạng thái sau khi gửi reset. |
 | **Public (3)** | `06. Trang giới thiệu`, `32. Lịch công khai`, `29. Khách tham gia`, `30. Không gian khách` | `944–1448px` | `F01`, `F04/T20`, `F08/T29` | **Đầy đủ!** Fix wrap nút Mobile ở `06`. Gộp `29` → `30` thành luồng 2 bước trên `/guest/invite/:token` (nhập tên khách → vào không gian chọn giờ & vote). |
-| **User Core (5)** | `07. Dashboard`, `09. Lịch – Tháng`, `10. Lịch – Tuần`, `11. Lịch – Ngày`, `16. Hồ sơ và cài đặt` | `944–1787px` | `F02/T68`, `F03/T14–15` | **Có đủ view.** Tối ưu mạnh `07. Dashboard` (xóa lặp 4 khối lịch & chatbot). Gộp `09/10/11` thành 1 trang `/app/calendar` (FullCalendar switch Tháng/Tuần/Ngày) + nút nhanh Chia sẻ & Lịch lặp. |
+| **User Core (5)** | `07. Dashboard`, `09. Lịch – Tháng`, `10. Lịch – Tuần`, `11. Lịch – Ngày`, `16. Hồ sơ và cài đặt` | `944–1787px` | `F02/T68`, `F03/T14–15` | **Có đủ view.** Tối ưu mạnh `07. Dashboard` theo T107, bỏ các khối lịch lặp. T114 yêu cầu kiểm tra phân quyền hội thoại Syncy. Gộp `09/10/11` thành 1 trang `/app/calendar` (FullCalendar switch Tháng/Tuần/Ngày) + nút nhanh Chia sẻ & Lịch lặp. |
 | **Group (5)** | `25. Nhóm của tôi`, `26. Không gian nhóm`, `27. Giờ rảnh và heatmap`, `28. Bình chọn`, `31. Chia sẻ lịch` | `944–1881px` | `F04`, `F05`, `F06`, `F07`, `F08` | **Đầy đủ chức năng.** Gộp `26/27/28` thành **1 Workspace nhóm có Tabs** (`/app/groups/:id`), xóa lặp 3 lần khối Hoạt động ở `26`. `31. Chia sẻ lịch` có thể vừa là trang `/app/calendar/share` vừa là Modal gọi nhanh từ Calendar. |
 | **Discover & AI Plan (9)** | `52. Khám phá`, `53. Kết quả đề xuất`, `54. Kế hoạch của tôi`, `55. Tạo kế hoạch AI`, `56. Chi tiết lịch trình`, `73. Lịch trình và khóa hoạt động`, `74. Ngân sách`, `75. Checklist`, `76. Xác nhận tham gia`, `77. Dự báo thời tiết` | `960–1510px` | `F09`, `F10`, `F11`, `F12`, `F13`, `F16`, `F18` | **Phân mảnh nhẹ — cần gom hợp lý:**<br>• Gộp `52 + 53` thành 1 trang `/app/discover` (Bộ lọc + Kết quả ngay bên dưới/bên phải).<br>• Gộp `56 + 73 + 74 + 75 + 76 + 77` thành **1 Workspace Chi tiết Lịch trình** (`/app/itineraries/:id`) với 5 Tabs đúng như thanh tab Figma đã vẽ (`Lịch trình`, `Ngân sách`, `Checklist`, `RSVP`, `Thời tiết`).<br>• Giữ `54` (`/app/itineraries`) và `55` (trang hoặc Modal `/app/itineraries/new`). |
 | **Notif / Analytics / Recurring (3)** | `78. Thông báo`, `79. Thống kê thời gian`, `80. Lịch lặp và nhắc lịch` | `1019–1681px` | `F14`, `F15`, `F17` | **Đầy đủ!** Rút gọn mật độ thẻ của `78. Thông báo` (`1681px` → dùng Filter Tabs + Load More 20 mục). Gắn form `80. Lịch lặp` cả trong Event Modal lẫn trang quản lý chuỗi lặp. |
 | **Errors (4)** | `95. 403`, `96. 404`, `97. 500`, `98. 503` | `932px` | Base FE | **Đầy đủ cả 4 trạng thái lỗi** (tách khỏi sidebar cứng để dùng được cả Public & Auth). |
 | **Admin Portal (9)** | `A01. Tổng quan`, `A02. Quản lý người dùng`, `A03. Chi tiết người dùng`, `A04. Quản lý nhóm`, `A05. Chi tiết nhóm`, `A06. Nhật ký quản trị`, `A07. AI Usage`, `A08. Trạng thái dịch vụ`, `A09. Phản hồi pilot` | `968–1031px` | `F34` (`T81`–`T90`) | **Đầy đủ 100% màn hình Admin!** Fix KPI Tablet overlap, thêm Hamburger Mobile, thêm Search/Filter/Pagination thật & xóa chữ dev `T83–T88`. |
-| **Ngoài MVP (1)** | `108. Tính năng sắp ra mắt` | `1475px` | Post-MVP (`F21`–`F33`) | Không thuộc 21 tính năng bắt buộc; đề xuất ẩn khỏi menu chính hoặc chỉ giữ link phụ trong Settings/Footer. |
+| **Ngoài MVP (1)** | `108. Tính năng sắp ra mắt` | `1475px` | Post-MVP (`F21`–`F33`) | Không thuộc 23 tính năng bắt buộc; đề xuất ẩn khỏi menu chính hoặc chỉ giữ link phụ trong Settings/Footer. |
 | **CÒN THIẾU (0% trong Figma)** | **Toàn bộ Modal, Popup, Drawer, Confirm Dialog, Toast, Loading Skeleton, Empty State, Error State, Session Expired, Pilot Feedback Form (User side)** | `0 frames` | Toàn bộ 12 module + Admin | **Bắt buộc tự thiết kế & triển khai đồng bộ theo Design System** (chi tiết ở Mục 4 bên dưới). |
 
 ---

@@ -1,6 +1,10 @@
 # 05. API Contract & Chiến lược Mock API Tập trung
 
-> **Mục tiêu:** Chốt hợp đồng giao tiếp REST API cho toàn bộ 12 module User + Admin Portal để **Frontend** có thể triển khai và kiểm thử 100% giao diện trên Mock API trước khi **Backend** hoàn thành nghiệp vụ thật, và sau đó chuyển sang API thật chỉ bằng cách đổi 1 biến môi trường (`VITE_API_MODE=real`).
+> Hợp đồng REST cho 12 module và Admin Portal. MSW hỗ trợ phát triển và kiểm thử giao diện. Chỉ nghiệm thu kết nối khi có bằng chứng từ backend và kho dữ liệu tương ứng.
+
+> [OpenAPI](openapi/openapi.yaml) liệt kê phương thức và đường dẫn đã có controller. Các dòng chưa có controller là thiết kế. Đối chiếu DTO chi tiết với Springdoc dev trước khi sinh client.
+>
+> Chưa thống nhất phản hồi (FE và MSW dùng POST /feedbacks, thiết kế cũ /feedback) và thời tiết (FE dùng GET /itineraries/:id/weather, thiết kế /weather/forecast). T87 và T53 phải chốt trước khi triển khai. /travel/estimate, /users/me/places và /users/me/notification-preferences chỉ thuộc giao diện thử. Chưa có API Web Push. T99 phải duyệt quyền đăng ký, xóa và xử lý thiết bị hết hạn. F26 nâng cao tách khỏi F36 cơ bản.
 
 ---
 
@@ -59,8 +63,9 @@
 | `POST` | `/auth/login` | Public | Đăng nhập, trả `accessToken` + user info + set Refresh Cookie |
 | `POST` | `/auth/refresh` | Public (Cookie) | Cấp mới Access Token (rotate Refresh Token) |
 | `POST` | `/auth/logout` | User/Admin | Thu hồi Refresh Token hiện tại |
-| `POST` | `/auth/forgot-password` | Public | Gửi email reset (luôn trả 200 giống nhau để không lộ email tồn tại) |
-| `POST` | `/auth/reset-password` | Public | Đặt lại mật khẩu với `token` một lần + `newPassword` |
+| `POST` | `/auth/forgot-password` | Public | Nhận `email`, trả 200 với thông báo chung và `retryAfterSeconds`. Trả 429 với `Retry-After` khi quá giới hạn, áp dụng cho mọi email. |
+| `POST` | `/auth/verify-reset-code` | Public | Nhận `email` và `code` gồm 6 chữ số. Khi hợp lệ, tiêu thụ OTP và trả `data.token`. Trả 429 với `Retry-After` khi IP quá giới hạn. |
+| `POST` | `/auth/reset-password` | Public | Nhận `token` từ bước xác minh và `newPassword`. Tiêu thụ quyền đặt lại, thu hồi phiên cũ và gửi email thông báo. |
 | `GET` | `/users/me` | User/Admin | Lấy thông tin hồ sơ hiện tại |
 | `PUT` | `/users/me` | User/Admin | Cập nhật `fullName`, `timezone`, `themePreference` |
 | `PUT` | `/users/me/password` | User/Admin | Đổi mật khẩu (`currentPassword`, `newPassword`) |
@@ -69,11 +74,11 @@
 | Method | Endpoint | Quyền | Mô tả |
 |---|---|---|---|
 | `GET` | `/events?from=...&to=...` | User | Lấy danh sách sự kiện cá nhân trong khoảng ngày |
-| `POST` | `/events` | User | Tạo sự kiện (hỗ trợ `recurrenceRule` lặp ngày/tuần có trần giới hạn) |
+| `POST` | `/events` | User | Tạo sự kiện đơn. Lịch lặp, di chuyển và nhắc xuất phát chưa được hỗ trợ |
 | `GET` | `/events/:id` | Owner | Chi tiết sự kiện |
 | `PUT` | `/events/:id` | Owner | Cập nhật sự kiện |
-| `DELETE` | `/events/:id` | Owner | Xóa sự kiện (hoặc cả chuỗi lặp nếu truyền `?scope=SERIES`) |
-| `POST` | `/events/check-conflicts` | User | Kiểm tra giao nhau (`startTimeUtc`, `endTimeUtc`) + trả danh sách `conflicts` & `suggestedSlots` |
+| `DELETE` | `/events/:id` | Owner | Xóa một sự kiện |
+| `POST` | `/events/check-conflicts` | User | Kiểm tra lịch của người đăng nhập, bỏ qua sự kiện đã hủy và `excludeEventId` khi sửa. Nếu có giao nhau, trả tối đa 2 khung trống sớm nhất cùng thời lượng, bắt đầu trong 24 giờ kể từ giờ yêu cầu. Hai khoảng chỉ chạm đầu mút không xung đột. |
 
 ### 2.3. Calendar Sharing (`F08`)
 | Method | Endpoint | Quyền | Mô tả |
@@ -90,6 +95,7 @@
 | `GET` | `/groups` | User | Danh sách nhóm tôi tham gia (search, filter role) |
 | `POST` | `/groups` | User | Tạo nhóm mới (người tạo là `OWNER`) |
 | `GET` | `/groups/:groupId` | Member | Chi tiết nhóm & danh sách thành viên |
+| `GET` | `/groups/:groupId/members` | Member | Danh sách thành viên, vai trò và `joinedAt` |
 | `PUT` / `DELETE` | `/groups/:groupId` | Group Owner | Cập nhật / Giải tán nhóm |
 | `POST` | `/groups/:groupId/leave` | Member | Rời nhóm |
 | `DELETE` | `/groups/:groupId/members/:userId` | Group Owner | Xóa thành viên khỏi nhóm |
@@ -101,26 +107,46 @@
 | `PUT` | `/groups/:groupId/availability` | Member / Guest | Lưu khung giờ rảnh của tôi (hoặc khách) |
 | `GET` | `/groups/:groupId/common-slots` | Member / Guest | Tính & trả Heatmap + Top khung giờ rảnh chung đã xếp hạng |
 | `GET` / `POST` | `/groups/:groupId/polls` | Member / Owner | Danh sách / Tạo phiên bình chọn |
-| `POST` / `PUT` | `/polls/:pollId/votes` | Member / Guest | Bình chọn / Đổi vote (atomic transaction + unique constraint) |
+| `PUT` | `/polls/:pollId/votes` | Member / Guest | Thay tập `optionIds` của người bỏ phiếu trong một giao dịch. Khách dùng `X-Guest-Token` và cookie phiên HttpOnly. |
 | `POST` | `/polls/:pollId/finalize` | Group Owner | Chốt khung giờ thắng (hỗ trợ truyền `winningOptionId` khi đồng phiếu) & đồng bộ lịch cá nhân |
 | `POST` | `/polls/:pollId/cancel` | Group Owner | Hủy phiên bình chọn |
+| `GET` / `POST` | `/polls/:pollId/invites` | Group Owner | Xem / tạo link dành riêng cho poll (`expiresAt`). Thu hồi qua API lời mời của nhóm. |
+| `GET` | `/public/polls/:pollId` | Guest | Đọc poll đúng phạm vi `X-Guest-Token` và phục hồi lựa chọn nếu có cookie phiên. |
+| `POST` | `/public/polls/:pollId/session` | Guest | Dùng `X-Guest-Token` và `displayName` để cấp hoặc dùng lại cookie phiên riêng trong trình duyệt. |
 
 ### 2.5. Smart Recommendation, Itinerary, Weather, Budget & Activity (`F09`–`F13`, `F16`, `F18`)
 | Method | Endpoint | Quyền | Mô tả |
 |---|---|---|---|
-| `POST` | `/recommendations/search` | User | Tìm kiếm địa điểm/hoạt động theo sở thích, khoảng cách, ngân sách (trả điểm xếp hạng + `dataSource` + nhãn ước tính) |
-| `GET` | `/weather/forecast?lat=...&lng=...&date=...` | User | Lấy dự báo thời tiết (cache Redis + fallback nếu lỗi API ngoài) |
+| `POST` | `/recommendations/search` | User | Lọc địa điểm/hoạt động theo sở thích, khoảng cách và ngân sách. Trả danh sách có điểm, `dataSource`, nhãn ước tính, `aiReason`, `aiSource` và `aiStatus` khi dùng dự phòng. |
+| `GET` | `/weather/forecast?lat=...&lng=...&date=...` | User | Lấy dự báo thời tiết (cache Redis + fallback nếu lỗi API ngoài)  · **Chưa có controller** |
 | `GET` / `POST` | `/itineraries` | User | Danh sách / Tạo lịch trình thủ công |
 | `POST` | `/itineraries/generate` | User | Gọi AI Gateway sinh lịch trình có cấu trúc + validator (kiểm tra quota, fallback 429) |
 | `GET` / `PUT` / `DELETE` | `/itineraries/:id` | Owner/Member | Xem / Cập nhật / Xóa lịch trình |
+| `POST` | `/itineraries/:id/items` | Owner/Member | Thêm hoạt động với giờ UTC và chi phí nguyên VND |
 | `PUT` | `/itineraries/:id/items/:itemId` | Owner/Member | Chỉnh sửa 1 hoạt động |
+| `DELETE` | `/itineraries/:id/items/:itemId` | Owner/Member | Xóa hoạt động |
+| `PUT` | `/itineraries/:id/items/reorder` | Owner/Member | Cập nhật thứ tự hiển thị từ `itemIds` |
 | `PATCH` | `/itineraries/:id/items/:itemId/lock` | Owner/Member | Khóa / Mở khóa hoạt động (`isLocked`) |
 | `POST` | `/itineraries/:id/regenerate` | Owner/Member | Tái tạo AI chỉ phần **chưa khóa** (giữ nguyên 100% hoạt động đã khóa) |
-| `GET` / `PUT` | `/itineraries/:id/budget` | Owner/Member | Xem tổng ngân sách, chia đầu người, cảnh báo vượt mức / Cập nhật hạn mức & số người |
+| `GET` / `PUT` / `PATCH` | `/itineraries/:id/budget` | Owner/Member | Xem tổng ngân sách, chia đầu người, cảnh báo vượt mức / Cập nhật hạn mức & số người |
 | `POST` / `PUT` / `DELETE` | `/itineraries/:id/budget/items(/:itemId)` | Owner/Member | CRUD hạng mục chi phí |
-| `GET` / `POST` | `/itineraries/:id/checklist` | Owner/Member | Danh sách / Tạo công việc checklist |
-| `PUT` / `DELETE` | `/itineraries/:id/checklist/:itemId` | Owner/Member | Giao việc, đánh dấu hoàn thành, xóa |
-| `GET` / `PUT` | `/itineraries/:id/rsvp` | Owner/Member | Danh sách RSVP / Xác nhận tham gia (`GOING`, `MAYBE`, `DECLINED`) |
+| `GET` / `POST` | `/itineraries/:id/checklist` | Owner/Member | Danh sách / Tạo công việc checklist  · **Chưa có controller** |
+| `PATCH` / `DELETE` | `/itineraries/:id/checklist/:itemId` | Owner/Member | Giao việc, đánh dấu hoàn thành, xóa  · **Chưa có controller** |
+| `GET` / `PUT` | `/itineraries/:id/rsvp` | Owner/Member | Danh sách RSVP / Xác nhận tham gia (`GOING`, `MAYBE`, `DECLINED`)  · **Chưa có controller** |
+
+Discover dùng OpenStreetMap qua Overpass quanh Hồ Hoàn Kiếm, bán kính đường chim bay tối đa 10 km. Kết quả nguồn được cache theo nhóm sở thích trong Redis 24 giờ, kể cả danh sách rỗng. Khoảng cách và ngân sách lọc trên danh sách đã cache. Chỉ trong DEV, khi nguồn lỗi, API trả kết quả từ Danh mục mẫu GROUPSYNC cùng `message`. Có thể chọn nguồn mẫu chủ động bằng `PLACES_SOURCE=catalog` ở backend dev. Điểm tối đa gồm 50 cho nhóm sở thích, 30 cho khoảng cách và 20 cho chi phí. Điểm khoảng cách và chi phí giảm theo tỷ lệ so với giới hạn. `distanceKm` và `estimatedCostVnd` có thể là `null`. Khi có giới hạn khoảng cách, loại mục chưa biết khoảng cách. Mục chưa biết giá vẫn hiển thị có nhãn, không được cộng điểm chi phí. Nguồn OSM có ghi công và liên kết giấy phép trên giao diện.
+
+Gemini chỉ nhận mã lựa chọn, nhóm sở thích, khoảng cách, chi phí ước tính và loại không gian. `dataSource` là nguồn địa điểm. `aiSource` là nguồn của lý do đề xuất, có thể là `GEMINI`, `MOCK` hoặc `FALLBACK`. `aiStatus` phân biệt `AI_QUOTA_EXCEEDED` của GROUPSYNC, `GEMINI_RATE_LIMITED` từ HTTP 429 của Gemini, `AI_INVALID_RESPONSE`, `AI_TIMEOUT` và `AI_UNAVAILABLE`. `message` giải thích lý do dự phòng. Nếu không có bản dự phòng hợp lệ, API trả `429 AI_QUOTA_EXCEEDED` hoặc `503 EXTERNAL_SERVICE_UNAVAILABLE` kèm lý do.
+
+Backend dev mặc định dùng `AI_PROVIDER_MODE=mock`. Chế độ `gemini` đọc `GEMINI_API_KEY` và `GEMINI_MODEL` ở backend. `AI_USER_DAILY_LIMIT`, `AI_DAILY_LIMIT`, `AI_MINUTE_LIMIT` là giới hạn của ứng dụng tính theo mốc UTC. `AI_TIMEOUT_MS` áp dụng cho vòng gọi HTTP. Log chỉ ghi metadata, gồm phiên bản prompt, nguồn, trạng thái, độ trễ, số token và mã lỗi.
+
+Staging và prod dùng Gemini và osm-live. Nếu không có nguồn thật, trả lỗi có kiểm soát. MockAiClient không có trong hai profile này. Không đưa khóa vào build frontend.
+
+Lịch trình AI có phiên bản prompt `itinerary-v2`. `windowStart` và `windowEnd` là khung giờ yêu cầu theo `HH:mm` giờ Việt Nam. Backend kiểm tra khung này cho cả kết quả AI và bản dự phòng trước khi chuyển sang UTC và lưu. AI trả `title`, `start`, `end` và `placeId` nếu dùng một địa điểm đã cấp. Hai hoạt động liền kề hợp lệ. Hoạt động chồng giờ trả `409 CONFLICT` khi chỉnh sửa. Bản AI bị lỗi chỉ được thay bằng bản dự phòng đã qua cùng bộ kiểm tra. DEV/test dùng danh mục mẫu Hà Nội. Staging và prod lấy địa điểm Hà Nội có chi phí từ Overpass, tối đa 12 ứng viên. Ngoài vùng này chưa có danh sách địa điểm. `PUT /itineraries/:id` với `status: CONFIRMED` xác nhận lịch trình khi có ít nhất một hoạt động hợp lệ và người gọi là chủ kế hoạch hoặc chủ nhóm.
+
+Ngân sách tính tổng từ các khoản chi đã nhập ở tab Ngân sách. `estimatedAmount: null` nghĩa là chưa biết giá, `0` nghĩa là đã xác nhận miễn phí. Tổng dự kiến bỏ qua giá chưa nhập và báo `missingEstimateCount`. `totalActual` cộng riêng các khoản có thực chi. `perPersonEstimated` là thương nguyên và `remainderVnd` là số đồng còn dư, lần lượt cộng thêm 1 ₫ cho từng người đến hết phần dư. `overBudget` chỉ bật khi tổng dự kiến lớn hơn hạn mức. Kế hoạch mới tạo bằng AI lấy hạn mức và số người từ form. Kế hoạch cũ chưa có cấu hình dùng mặc định 0 ₫ và 1 người cho tới khi cập nhật.
+
+Nếu frontend đặt riêng `VITE_MOCK_PASSTHROUGH`, thêm `recommendations` vào danh sách để màn Khám phá gọi Spring Boot với chế độ AI do backend chọn.
 
 ### 2.6. Notification, Analytics & Pilot Feedback (`F14`, `F17`, `T61`)
 | Method | Endpoint | Quyền | Mô tả |
@@ -128,23 +154,24 @@
 | `GET` | `/notifications` | User | Danh sách thông báo (filter `unreadOnly`, trả kèm `unreadCount`) |
 | `PATCH` | `/notifications/:id/read` | Owner | Đánh dấu 1 thông báo đã đọc |
 | `PATCH` | `/notifications/read-all` | User | Đánh dấu tất cả đã đọc |
-| `GET` | `/analytics/summary?from=...&to=...` | User | Tổng thời gian theo danh mục/nhóm & tỷ lệ hoàn thành |
-| `POST` | `/feedback` | User | Gửi phản hồi pilot (`category`, `rating`, `message`, `pagePath`) |
+| `GET` | `/analytics/summary?from=...&to=...` | User | Tổng thời gian theo danh mục/nhóm & tỷ lệ hoàn thành  · **Chưa có controller** |
+| `POST` | `/feedback` | User | Gửi phản hồi pilot (`category`, `rating`, `message`, `pagePath`)  · **Chưa có controller** |
 
 ### 2.7. Admin Portal & System Health (`F34`)
 | Method | Endpoint | Quyền | Mô tả |
 |---|---|---|---|
-| `GET` | `/health` | Public | Trạng thái sống cơ bản (`UP`) |
-| `GET` | `/admin/dashboard` | `ROLE_ADMIN` | KPIs tổng quan (tổng user, active/locked, tổng nhóm, AI calls hôm nay, feedback mới) |
+| `GET` | `/health` | Public | Actuator tổng hợp, 200 UP hoặc 503 DOWN. Không trả chi tiết phụ thuộc, không kiểm tra SMTP, AI hoặc OSM |
+| `GET` | `/admin/health/ping` | ADMIN | Xác minh RBAC |
+| `GET` | `/admin/dashboard` | `ROLE_ADMIN` | KPIs tổng quan (tổng user, active/locked, tổng nhóm, AI calls hôm nay, feedback mới)  · **Chưa có controller** |
 | `GET` | `/admin/users` | `ROLE_ADMIN` | Danh sách user (search, filter role/status, sort, pagination) |
 | `GET` | `/admin/users/:id` | `ROLE_ADMIN` | Chi tiết user (không lộ `passwordHash`, token hay lịch cá nhân) |
 | `PATCH` | `/admin/users/:id/status` | `ROLE_ADMIN` | Khóa / Mở khóa user (`status`, `reason` bắt buộc; chặn khóa admin cuối; thu hồi phiên ngay; ghi Audit Log) |
-| `GET` | `/admin/groups` | `ROLE_ADMIN` | Danh sách metadata nhóm (chỉ tên, owner, số thành viên, ngày tạo, trạng thái) |
-| `GET` | `/admin/groups/:id` | `ROLE_ADMIN` | Chi tiết metadata nhóm (read-only, không trả events/itineraries) |
-| `GET` | `/admin/audit-logs` | `ROLE_ADMIN` | Tra cứu nhật ký kiểm toán bất biến (filter actor/action/date, pagination) |
-| `GET` | `/admin/ai-usage` | `ROLE_ADMIN` | Thống kê lượt gọi AI, quota, lỗi 429, tỷ lệ fallback (không có nội dung prompt) |
-| `GET` | `/admin/health` | `ROLE_ADMIN` | Trạng thái chi tiết MySQL, Redis, Gemini, OSM, OpenWeather |
-| `GET` / `PATCH` | `/admin/feedbacks(/:id)` | `ROLE_ADMIN` | Danh sách phản hồi pilot / Cập nhật trạng thái (`IN_REVIEW`, `RESOLVED`, `DISMISSED`) + `adminNote` |
+| `GET` | `/admin/groups` | `ROLE_ADMIN` | Danh sách metadata nhóm (chỉ tên, owner, số thành viên, ngày tạo, trạng thái)  · **Chưa có controller** |
+| `GET` | `/admin/groups/:id` | `ROLE_ADMIN` | Chi tiết metadata nhóm (read-only, không trả events/itineraries)  · **Chưa có controller** |
+| `GET` | `/admin/audit-logs` | `ROLE_ADMIN` | Tra cứu nhật ký kiểm toán bất biến (filter actor/action/date, pagination)  · **Chưa có controller** |
+| `GET` | `/admin/ai-usage` | `ROLE_ADMIN` | Thống kê lượt gọi AI, quota, lỗi 429, tỷ lệ fallback (không có nội dung prompt)  · **Chưa có controller** |
+| `GET` | `/admin/health` | `ROLE_ADMIN` | Trạng thái chi tiết MySQL, Redis, Gemini, OSM, OpenWeather  · **Chưa có controller** |
+| `GET` / `PATCH` | `/admin/feedbacks(/:id)` | `ROLE_ADMIN` | Danh sách phản hồi pilot / Cập nhật trạng thái (`IN_REVIEW`, `RESOLVED`, `DISMISSED`) + `adminNote`  · **Chưa có controller** |
 
 ---
 
@@ -156,13 +183,13 @@
 - Lớp Mock tập trung tại `frontend/src/mocks/` sử dụng **MSW (Mock Service Worker)** chặn ở tầng network đúng các URL `/api/v1/*`:
   - Trong `src/main.tsx`:
     ```ts
-    if (import.meta.env.DEV && import.meta.env.VITE_API_MODE === 'mock') {
-      const { worker } = await import('./mocks/browser');
+    if (import.meta.env.DEV && import.meta.env.MODE === 'development' && env.apiMode === 'mock') {
+      const { worker } = await import('@/mocks/browser');
       await worker.start({ onUnhandledRequest: 'bypass' });
     }
     ```
-  - **An toàn Production:** Do điều kiện `import.meta.env.DEV` + dynamic `import()`, Vite tự động loại bỏ hoàn toàn thư mục `mocks/` khỏi bundle production (`npm run build`).
-  - **Chuyển sang Backend thật:** Chỉ cần đổi `VITE_API_MODE=real` trong `.env.local` (thậm chí có thể chuyển từng module bằng danh sách `VITE_MOCK_PASSTHROUGH` khi tích hợp dần từng tuần!).
+  - Staging và production luôn gọi `/api/v1` cùng origin. Vite chỉ đưa biểu tượng và manifest từ public vào bản dựng. Nginx trả 404 cho `/mockServiceWorker.js`. Kiểm tra lại cả bundle và Network sau mỗi lần thay cấu hình.
+  - Với development, đặt `VITE_API_MODE=real` trong `.env.local` để gọi backend. Khi dùng mock, xem `VITE_MOCK_PASSTHROUGH` và các quy tắc chuyển tiếp của từng module trong `src/mocks`. Vitest khởi động MSW riêng trong tiến trình kiểm thử.
 
 ### 3.2. Khả năng mô phỏng của Mock API
 - **In-memory Stateful Store (`mocks/db.ts`):** Seed sẵn đầy đủ tài khoản mẫu (`user@groupsync.vn`, `admin@groupsync.vn`), sự kiện cá nhân, nhóm, lời mời khách, heatmap, poll, kết quả Discover, lịch trình AI, ngân sách, checklist, thông báo, audit logs, AI usage và phản hồi pilot — hỗ trợ CRUD thật trong phiên trình duyệt (tạo/sửa/xóa/vote/khóa user phản ánh ngay lập tức).

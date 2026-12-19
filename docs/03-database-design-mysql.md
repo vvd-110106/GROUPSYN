@@ -2,7 +2,9 @@
 
 > **Hệ quản trị CSDL:** MySQL 8.4 LTS (`InnoDB`, `utf8mb4`, `utf8mb4_unicode_ci`)  
 > **Migration Tool:** Flyway (`backend/src/main/resources/db/migration/`)  
-> **Phạm vi:** Hỗ trợ trọn vẹn 12 module User + Admin Portal (`F01`–`F20`, `F34`), không tạo bảng dư thừa.
+> **Phạm vi dữ liệu.** V1–V5 là căn cứ triển khai F01–F20 và F34. Có bảng chưa đủ kết luận đã có API. F35 và F36 bắt buộc nhưng chưa có lược đồ riêng đã duyệt.
+>
+> T93 cần chốt quyền sở hữu địa điểm, phương tiện, ETA nhập tay, nguồn, dự phòng và liên kết sự kiện. T99–T102 cần chốt đăng ký theo người và thiết bị, thu hồi, vòng đời khóa, tùy chọn và chống gửi trùng theo lần nhắc và kênh. Không ghi endpoint push, token hay tọa độ riêng vào log. Chỉ thêm migration mới sau khi duyệt. Giữ UTC, MySQL 8.4, utf8mb4_unicode_ci và BIGINT cho VND.
 
 ---
 
