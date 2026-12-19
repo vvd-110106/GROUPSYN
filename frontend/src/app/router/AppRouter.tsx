@@ -38,8 +38,20 @@ import { ForbiddenPage } from '@/pages/errors/ForbiddenPage';
 import { NotFoundPage } from '@/pages/errors/NotFoundPage';
 import { SystemErrorPage } from '@/pages/errors/SystemErrorPage';
 import { GuestInvitePage } from '@/pages/guest/GuestInvitePage';
+import { GuestPollPage } from '@/pages/guest/GuestPollPage';
 import { LandingPage } from '@/pages/public/LandingPage';
 import { SharedCalendarPage } from '@/pages/public/SharedCalendarPage';
+import { env } from '@/app/env';
+
+function previewPage(title: string, preview: React.ReactNode) {
+  if (env.apiMode === 'mock') return preview;
+  return (
+    <section className="space-y-4">
+      <h1 className="gs-page-title">{title}</h1>
+      <p>Chức năng này chưa khả dụng. Dữ liệu sẽ hiển thị khi dịch vụ được kết nối.</p>
+    </section>
+  );
+}
 
 export function AppRoutes() {
   return (
@@ -52,6 +64,7 @@ export function AppRoutes() {
 
         <Route element={<GuestLayout />}>
           <Route path={ROUTES.GUEST_INVITE} element={<GuestInvitePage />} />
+          <Route path={ROUTES.GUEST_POLL} element={<GuestPollPage />} />
         </Route>
 
         <Route element={<AuthLayout />}>
@@ -73,7 +86,7 @@ export function AppRoutes() {
             <Route path="itineraries" element={<ItinerariesPage />} />
             <Route path="itineraries/new" element={<ItineraryNewPage />} />
             <Route path="itineraries/:itineraryId" element={<ItineraryDetailPage />} />
-            <Route path="analytics" element={<AnalyticsPage />} />
+            <Route path="analytics" element={previewPage('Thống kê thời gian', <AnalyticsPage />)} />
             <Route path="notifications" element={<NotificationsPage />} />
             <Route path="settings" element={<SettingsPage />} />
           </Route>
@@ -81,15 +94,15 @@ export function AppRoutes() {
           <Route element={<RoleRoute allowedRoles={['ADMIN']} />}>
             <Route path={ROUTES.ADMIN_ROOT} element={<AdminLayout />}>
               <Route index element={<Navigate to={ROUTES.ADMIN_DASHBOARD} replace />} />
-              <Route path="dashboard" element={<AdminDashboardPage />} />
+              <Route path="dashboard" element={previewPage('Tổng quan quản trị', <AdminDashboardPage />)} />
               <Route path="users" element={<AdminUsersPage />} />
               <Route path="users/:userId" element={<AdminUserDetailPage />} />
-              <Route path="groups" element={<AdminGroupsPage />} />
-              <Route path="groups/:groupId" element={<AdminGroupDetailPage />} />
-              <Route path="audit-logs" element={<AdminAuditLogsPage />} />
-              <Route path="ai-usage" element={<AdminAiUsagePage />} />
+              <Route path="groups" element={previewPage('Quản lý nhóm', <AdminGroupsPage />)} />
+              <Route path="groups/:groupId" element={previewPage('Chi tiết nhóm', <AdminGroupDetailPage />)} />
+              <Route path="audit-logs" element={previewPage('Nhật ký quản trị', <AdminAuditLogsPage />)} />
+              <Route path="ai-usage" element={previewPage('Mức sử dụng AI', <AdminAiUsagePage />)} />
               <Route path="health" element={<AdminHealthPage />} />
-              <Route path="feedbacks" element={<AdminFeedbacksPage />} />
+              <Route path="feedbacks" element={previewPage('Phản hồi Pilot', <AdminFeedbacksPage />)} />
             </Route>
           </Route>
         </Route>

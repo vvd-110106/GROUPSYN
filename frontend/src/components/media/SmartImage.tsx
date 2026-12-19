@@ -69,7 +69,7 @@ export function SmartImage({
       className={`relative w-full overflow-hidden bg-[var(--color-bg-elevated)] ${aspectClasses[aspect]} ${className}`}
     >
       {showFallback ? (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-[var(--color-primary-soft)] via-[var(--color-bg-elevated)] to-[var(--color-ai-soft)] px-3 text-center text-[var(--color-text-secondary)]">
+        <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[var(--color-bg-elevated)] px-3 text-center text-[var(--color-text-secondary)]">
           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--color-bg-surface)]/80 text-[var(--color-primary)] shadow-xs">
             <ImageOff className="h-4 w-4" />
           </span>
@@ -80,7 +80,7 @@ export function SmartImage({
           {!loaded && (
             <div
               aria-hidden="true"
-              className="absolute inset-0 animate-pulse bg-gradient-to-r from-[var(--color-bg-elevated)] via-[var(--color-bg-surface)]/40 to-[var(--color-bg-elevated)]"
+              className="absolute inset-0 animate-pulse bg-[var(--color-bg-surface)]/45 motion-reduce:animate-none"
             />
           )}
           <img

@@ -13,7 +13,7 @@ export function ItinerariesPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'CONFIRMED' | 'DRAFT'>('ALL');
 
-  const { data: itineraries = [], isLoading } = useQuery({
+  const { data: itineraries = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['itineraries'],
     queryFn: itinerariesApi.list,
   });
@@ -31,7 +31,7 @@ export function ItinerariesPage() {
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Kế hoạch &amp; Lịch trình AI</h1>
+          <h1 className="gs-page-title">Kế hoạch &amp; Lịch trình AI</h1>
           <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
             Quản lý timeline chi tiết, khóa hoạt động yêu thích, ngân sách, checklist và thời tiết.
           </p>
@@ -60,7 +60,7 @@ export function ItinerariesPage() {
               onClick={() => setStatusFilter(s.id)}
               className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
                 statusFilter === s.id
-                  ? 'bg-[var(--color-primary)] text-white shadow-xs'
+                  ? 'bg-[var(--color-brand-action)] text-white'
                   : 'bg-[var(--color-bg-elevated)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
               }`}
             >
@@ -77,7 +77,8 @@ export function ItinerariesPage() {
         />
       </div>
 
-      {isLoading ? (
+      {isError ? <Card><p role="alert">Không thể tải lịch trình.</p>
+        <Button onClick={() => void refetch()}>Thử lại</Button></Card> : isLoading ? (
         <div className="grid gap-5 md:grid-cols-2">
           <Skeleton className="h-72 w-full" />
           <Skeleton className="h-72 w-full" />
@@ -116,7 +117,7 @@ export function ItinerariesPage() {
                         {it.status === 'CONFIRMED' ? 'Đã xác nhận' : 'Bản nháp'}
                       </Badge>
                       {it.aiGenerated && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-ai-accent)] px-2.5 py-0.5 text-[11px] font-semibold text-white shadow-xs">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-ai-action)] px-2.5 py-0.5 text-[11px] font-semibold text-white">
                           <Sparkles className="h-3 w-3" />
                           Sinh bởi AI
                         </span>
@@ -125,7 +126,7 @@ export function ItinerariesPage() {
                     <div className="absolute inset-x-4 bottom-3 flex items-center justify-between text-xs text-white">
                       <span className="inline-flex items-center gap-1 font-medium">
                         <MapPin className="h-3.5 w-3.5 text-indigo-300" />
-                        {it.destination || 'Hà Nội'}
+                        {it.destination || 'Chưa có điểm đến'}
                       </span>
                       <span className="inline-flex items-center gap-1 font-medium tabular-nums">
                         <Calendar className="h-3.5 w-3.5 text-indigo-300" />

@@ -1,17 +1,25 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation } from '@tanstack/react-query';
-import { CheckCircle2, Eye, EyeOff, Lock } from 'lucide-react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Eye, EyeOff, Lock } from 'lucide-react';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { z } from 'zod';
-import { Button, FormField, Input, useToast } from '@/components/ui';
+import { Alert, Button, FormField, Input, useToast } from '@/components/ui';
 import { ROUTES } from '@/constants/routes';
 import { authApi } from '@/services/endpoints/auth.api';
+import { useAuthStore } from '@/stores/authStore';
+import type { NormalizedApiError } from '@/types/api';
 
 const schema = z
   .object({
-    password: z.string().min(8, 'Mật khẩu mới tối thiểu 8 ký tự'),
+    password: z
+      .string()
+      .min(8, 'Mật khẩu mới tối thiểu 8 ký tự')
+      .refine(
+        (password) => new TextEncoder().encode(password).length <= 72,
+        'Mật khẩu tối đa 72 byte UTF-8',
+      ),
     confirmPassword: z.string(),
   })
   .refine((d) => d.password === d.confirmPassword, {
@@ -20,11 +28,13 @@ const schema = z
   });
 
 export function ResetPasswordPage() {
-  const [params] = useSearchParams();
-  const token = params.get('token') || 'demo-reset-token';
+  const { state } = useLocation();
+  const token = typeof state?.resetToken === 'string' ? state.resetToken : null;
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const toast = useToast();
-  const [done, setDone] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const {
     register,
@@ -34,30 +44,26 @@ export function ResetPasswordPage() {
     resolver: zodResolver(schema),
   });
 
-  const mutation = useMutation({
-    mutationFn: (v: { password: string }) => authApi.resetPassword(token, v.password),
+  const mutation = useMutation<void, NormalizedApiError, { token: string; password: string }>({
+    mutationFn: ({ token, password }) => authApi.resetPassword(token, password),
     onSuccess: () => {
-      setDone(true);
-      toast.show('Đặt lại mật khẩu thành công!', 'success');
+      useAuthStore.getState().clearSession();
+      queryClient.clear();
+      toast.success('Đã đặt lại mật khẩu. Bạn có thể đăng nhập bằng mật khẩu mới.');
+      navigate(ROUTES.LOGIN, { replace: true });
     },
   });
 
-  if (done) {
+  if (!token) {
     return (
-      <div className="space-y-5 text-center">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--color-success-soft)] text-[var(--color-success)] ring-8 ring-[var(--color-success-soft)]/40">
-          <CheckCircle2 className="h-7 w-7" />
-        </div>
-        <div>
-          <h1 className="text-xl font-bold">Đặt lại mật khẩu thành công</h1>
-          <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
-            Bạn có thể đăng nhập bằng mật khẩu mới ngay bây giờ.
-          </p>
-        </div>
-        <Link to={ROUTES.LOGIN} className="block">
-          <Button className="w-full" size="lg">
-            Đến trang đăng nhập
-          </Button>
+      <div className="space-y-6">
+        <h1 className="gs-page-title">Đặt lại mật khẩu</h1>
+        <Alert variant="danger">Bạn cần xác minh mã gửi về email trước khi đặt lại mật khẩu.</Alert>
+        <Link
+          to={ROUTES.FORGOT_PASSWORD}
+          className="text-sm font-semibold text-[var(--color-primary)] hover:underline"
+        >
+          Yêu cầu mã xác minh
         </Link>
       </div>
     );
@@ -66,18 +72,33 @@ export function ResetPasswordPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Đặt lại mật khẩu</h1>
+        <h1 className="gs-page-title">Đặt lại mật khẩu</h1>
         <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
-          Tạo mật khẩu mới an toàn cho tài khoản của bạn.
+          Đặt mật khẩu mới cho tài khoản của bạn.
         </p>
       </div>
 
-      <form onSubmit={handleSubmit((v) => mutation.mutate(v))} className="space-y-4" noValidate>
-        <FormField label="Mật khẩu mới" required error={errors.password?.message}>
+      <form
+        onSubmit={handleSubmit(({ password }) => { if (!mutation.isPending) mutation.mutate({ token, password }); })}
+        className="space-y-4"
+        noValidate
+      >
+        {mutation.error && (
+          <Alert tone="danger">
+            {mutation.error.message}
+            {mutation.error.status === 401 && (
+              <Link to={ROUTES.FORGOT_PASSWORD} className="mt-1 block font-semibold underline">Yêu cầu mã xác minh mới</Link>
+            )}
+          </Alert>
+        )}
+        <FormField label="Mật khẩu mới" htmlFor="reset-password" required error={errors.password?.message}>
           <div className="relative">
             <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--color-text-muted)]" />
             <Input
+              id="reset-password"
               type={showPassword ? 'text' : 'password'}
+              autoComplete="new-password"
+              hasError={Boolean(errors.password)}
               placeholder="Tối thiểu 8 ký tự"
               className="pl-9 pr-10"
               {...register('password')}
@@ -92,19 +113,31 @@ export function ResetPasswordPage() {
             </button>
           </div>
         </FormField>
-        <FormField label="Xác nhận mật khẩu mới" required error={errors.confirmPassword?.message}>
+        <FormField label="Nhập lại mật khẩu mới" htmlFor="reset-confirm-password" required error={errors.confirmPassword?.message}>
           <div className="relative">
             <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--color-text-muted)]" />
             <Input
-              type={showPassword ? 'text' : 'password'}
+              id="reset-confirm-password"
+              type={showConfirmPassword ? 'text' : 'password'}
+              autoComplete="new-password"
+              hasError={Boolean(errors.confirmPassword)}
               placeholder="Nhập lại mật khẩu mới"
-              className="pl-9"
+              className="pl-9 pr-10"
               {...register('confirmPassword')}
             />
+            <button
+              type="button"
+              onClick={() => setShowConfirmPassword((visible) => !visible)}
+              aria-label={showConfirmPassword ? 'Ẩn mật khẩu xác nhận' : 'Hiện mật khẩu xác nhận'}
+              aria-controls="reset-confirm-password"
+              className="absolute right-2.5 top-2 rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]"
+            >
+              {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
           </div>
         </FormField>
         <Button type="submit" className="w-full" size="lg" loading={mutation.isPending}>
-          Cập nhật mật khẩu
+          Đặt lại mật khẩu
         </Button>
       </form>
     </div>

@@ -6,21 +6,21 @@ import {
   LogOut,
   Menu,
   MessageSquare,
-  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Shield,
-  Sun,
   Users,
   UsersRound,
 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { Avatar, Badge, Drawer, Dropdown, IconButton } from '@/components/ui';
+import { env } from '@/app/env';
+import { useLogout } from '@/app/router/useLogout';
+import { ConfirmDialog } from '@/components/feedback/ConfirmDialog';
+import { Avatar, Badge, Drawer, Dropdown, IconButton, ThemeToggle } from '@/components/ui';
 import { ROUTES } from '@/constants/routes';
 import { useDisclosure } from '@/hooks/useDisclosure';
 import { useAuthStore } from '@/stores/authStore';
-import { useThemeStore } from '@/stores/themeStore';
 
 const ADMIN_GROUPS = [
   {
@@ -38,7 +38,7 @@ const ADMIN_GROUPS = [
   {
     title: 'Vận hành & AI',
     items: [
-      { label: 'AI Usage', to: ROUTES.ADMIN_AI_USAGE, icon: Cpu },
+      { label: 'Mức sử dụng AI', to: ROUTES.ADMIN_AI_USAGE, icon: Cpu },
       { label: 'Trạng thái dịch vụ', to: ROUTES.ADMIN_HEALTH, icon: Activity },
       { label: 'Nhật ký quản trị', to: ROUTES.ADMIN_AUDIT_LOGS, icon: FileClock },
     ],
@@ -91,21 +91,16 @@ function AdminNavLinks({
 }
 
 export function AdminLayout() {
-  const { mode, toggleMode } = useThemeStore();
-  const { user, clearSession } = useAuthStore();
+  const user = useAuthStore((state) => state.user);
   const navigate = useNavigate();
+  const { requestLogout, logoutDialog } = useLogout();
   const mobileMenu = useDisclosure();
   const [collapsed, setCollapsed] = useState(false);
 
-  function handleLogout() {
-    clearSession();
-    navigate(ROUTES.LOGIN);
-  }
-
   return (
-    <div className="flex min-h-screen overflow-x-hidden bg-[var(--color-bg-canvas)]">
+    <div className="flex min-h-screen bg-[var(--color-bg-canvas)]">
       <aside
-        className={`hidden shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-bg-surface)] py-4 transition-[width] duration-200 md:flex ${
+        className={`hidden shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-bg-surface)] py-4 transition-[width] duration-200 lg:flex ${
           collapsed ? 'w-[var(--sidebar-collapsed-width)] px-2' : 'w-[var(--sidebar-width)] px-3.5'
         }`}
       >
@@ -115,7 +110,7 @@ export function AdminLayout() {
           }`}
         >
           <Link to={ROUTES.ADMIN_DASHBOARD} className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[image:var(--gradient-brand)] text-white shadow-xs">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--color-brand-action)] text-white">
               <Shield className="h-4 w-4" />
             </span>
             {!collapsed && (
@@ -186,19 +181,17 @@ export function AdminLayout() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="gs-glass sticky top-0 z-20 flex h-[var(--header-height)] items-center justify-between gap-2 border-b border-[var(--color-border)] px-4 md:px-6">
           <div className="flex items-center gap-2.5">
-            <IconButton label="Mở menu quản trị" onClick={mobileMenu.open} className="md:hidden">
+            <IconButton label="Mở menu quản trị" onClick={mobileMenu.open} className="lg:hidden">
               <Menu className="h-5 w-5" />
             </IconButton>
             <span className="text-sm font-semibold">Cổng vận hành hệ thống</span>
-            <Badge tone="neutral" dot className="hidden sm:inline-flex">
-              Chỉ đọc metadata
-            </Badge>
+            <span className="hidden shrink-0 md:inline-flex">
+              <Badge tone="neutral" dot>Chỉ đọc metadata</Badge>
+            </span>
           </div>
 
           <div className="flex items-center gap-2">
-            <IconButton label="Chuyển giao diện sáng tối" variant="ghost" onClick={toggleMode}>
-              {mode === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </IconButton>
+            <ThemeToggle />
 
             <Dropdown
               align="right"
@@ -206,14 +199,14 @@ export function AdminLayout() {
               trigger={
                 <span className="flex cursor-pointer items-center gap-2 rounded-xl p-1 pr-2 transition hover:bg-[var(--color-bg-elevated)]">
                   <Avatar name={user?.fullName || 'Admin'} size="sm" />
-                  <span className="hidden text-sm font-medium sm:inline">
+                  <span className="hidden max-w-40 truncate text-sm font-medium sm:inline">
                     {user?.fullName || 'Quản trị viên'}
                   </span>
                 </span>
               }
               items={[
                 { label: 'Về Workspace Người dùng', onClick: () => navigate(ROUTES.DASHBOARD) },
-                { label: 'Đăng xuất', onClick: handleLogout, danger: true },
+                { label: 'Đăng xuất', onClick: requestLogout, danger: true },
               ]}
             />
           </div>
@@ -221,10 +214,12 @@ export function AdminLayout() {
 
         <main className="flex-1 p-4 md:p-6">
           <div className="gs-page-enter mx-auto w-full max-w-6xl">
+            {env.apiMode === 'mock' && <p className="mb-3 text-xs">Môi trường phát triển có dữ liệu mô phỏng. Các thao tác thử có thể không được lưu.</p>}
             <Outlet />
           </div>
         </main>
       </div>
+      <ConfirmDialog {...logoutDialog} />
     </div>
   );
 }

@@ -26,7 +26,7 @@ export function AdminGroupDetailPage() {
 
       <Card className="space-y-4">
         <div className="flex items-center justify-between">
-          <h1 className="text-xl font-bold">{group?.name || 'Đang tải...'}</h1>
+          <h1 className="gs-page-title">{group?.name || 'Đang tải...'}</h1>
           {group && (
             <Badge tone={group.status === 'ACTIVE' ? 'success' : 'neutral'}>
               {group.status === 'ACTIVE' ? 'Hoạt động' : 'Lưu trữ'}

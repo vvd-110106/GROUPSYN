@@ -1,14 +1,5 @@
 import { format } from 'date-fns';
-import {
-  AlertTriangle,
-  ArrowRight,
-  Bell,
-  Clock,
-  Edit3,
-  MapPin,
-  RefreshCw,
-  ShieldCheck,
-} from 'lucide-react';
+import { AlertTriangle, ArrowRight, Edit3, MapPin, RefreshCw, ShieldCheck } from 'lucide-react';
 import {
   getDataSourceLabel,
   getTransportIcon,
@@ -31,6 +22,35 @@ function fmtTime(iso: string | null | undefined): string {
   if (!iso) return '—';
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? '—' : format(d, 'HH:mm');
+}
+
+export function EventTiming({
+  prepTime,
+  departureTime,
+  startTime,
+}: {
+  prepTime?: string | null;
+  departureTime?: string | null;
+  startTime?: string;
+}) {
+  return (
+    <dl className="grid grid-cols-3 gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-subtle)] p-3">
+      <div>
+        <dt className="text-xs text-[var(--color-text-secondary)]">Nhắc chuẩn bị</dt>
+        <dd className="mt-1 text-sm font-semibold tabular-nums">
+          {prepTime ? fmtTime(prepTime) : 'Tắt'}
+        </dd>
+      </div>
+      <div>
+        <dt className="text-xs text-[var(--color-text-secondary)]">Giờ xuất phát</dt>
+        <dd className="mt-1 text-sm font-bold tabular-nums">{fmtTime(departureTime)}</dd>
+      </div>
+      <div>
+        <dt className="text-xs text-[var(--color-text-secondary)]">Bắt đầu sự kiện</dt>
+        <dd className="mt-1 text-sm font-semibold tabular-nums">{fmtTime(startTime)}</dd>
+      </div>
+    </dl>
+  );
 }
 
 export function SmartTravelCard({
@@ -110,7 +130,7 @@ export function SmartTravelCard({
     <div className="space-y-3 rounded-xl border border-[var(--color-primary)]/30 bg-[var(--color-primary-soft)]/45 p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--color-primary)] text-white">
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--color-brand-action)] text-white">
             <TransportIcon className="h-4 w-4" />
           </span>
           <div>
@@ -136,14 +156,13 @@ export function SmartTravelCard({
         <span className="font-medium">{plan.destinationLabel || 'Điểm đến'}</span>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <div className="rounded-lg bg-[var(--color-bg-surface)] p-2.5">
-          <div className="text-xs text-[var(--color-text-muted)]">Giờ nên xuất phát</div>
-          <div className="mt-0.5 flex items-center gap-1 text-sm font-bold text-[var(--color-primary)] tabular-nums">
-            <Clock className="h-3.5 w-3.5" />
-            {fmtTime(plan.departureTimeUtc)}
-          </div>
-        </div>
+      <EventTiming
+        prepTime={plan.prepReminderTimeUtc}
+        departureTime={plan.departureTimeUtc}
+        startTime={eventStartIso}
+      />
+
+      <div className="grid grid-cols-2 gap-2">
         <div className="rounded-lg bg-[var(--color-bg-surface)] p-2.5">
           <div className="text-xs text-[var(--color-text-muted)]">Di chuyển / Dự phòng</div>
           <div className="mt-0.5 text-xs font-semibold tabular-nums">
@@ -152,47 +171,12 @@ export function SmartTravelCard({
         </div>
         <div className="rounded-lg bg-[var(--color-bg-surface)] p-2.5">
           <div className="text-xs text-[var(--color-text-muted)]">Dự kiến đến nơi</div>
-          <div className="mt-0.5 flex items-center gap-1 text-xs font-semibold text-[var(--color-success)] tabular-nums">
+          <div className="mt-0.5 flex items-center gap-1 text-xs font-semibold tabular-nums">
             <ShieldCheck className="h-3.5 w-3.5" />
             {fmtTime(plan.arrivalTimeUtc)}
           </div>
         </div>
-        <div className="rounded-lg bg-[var(--color-bg-surface)] p-2.5">
-          <div className="text-xs text-[var(--color-text-muted)]">Nhắc chuẩn bị</div>
-          <div className="mt-0.5 flex items-center gap-1 text-xs font-semibold text-[var(--color-ai-accent)] tabular-nums">
-            <Bell className="h-3.5 w-3.5" />
-            {plan.prepReminderTimeUtc ? fmtTime(plan.prepReminderTimeUtc) : 'Tắt'}
-          </div>
-        </div>
       </div>
-
-      {eventStartIso && (
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--color-text-secondary)]">
-          {plan.prepReminderTimeUtc && (
-            <>
-              <span className="rounded bg-[var(--color-ai-soft)] px-1.5 py-0.5 font-medium text-[var(--color-ai-accent)] tabular-nums">
-                {fmtTime(plan.prepReminderTimeUtc)} Nhắc chuẩn bị
-              </span>
-              <span>→</span>
-            </>
-          )}
-          <span className="rounded bg-[var(--color-bg-surface)] px-1.5 py-0.5 font-medium tabular-nums">
-            {fmtTime(plan.departureTimeUtc)}–{fmtTime(plan.arrivalTimeUtc)} Di chuyển
-          </span>
-          {plan.bufferMinutes > 0 && (
-            <>
-              <span>→</span>
-              <span className="rounded bg-[var(--color-bg-surface)] px-1.5 py-0.5 tabular-nums">
-                {plan.bufferMinutes}p dự phòng
-              </span>
-            </>
-          )}
-          <span>→</span>
-          <span className="rounded bg-[var(--color-primary)] px-1.5 py-0.5 font-medium text-white tabular-nums">
-            {fmtTime(eventStartIso)} Bắt đầu
-          </span>
-        </div>
-      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNotifications } from '@/features/notifications/useNotifications';
 import {
   BarChart3,
   Bell,
@@ -9,29 +9,29 @@ import {
   LayoutDashboard,
   Menu,
   MessageSquarePlus,
-  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
   Settings,
   Shield,
   Sparkles,
-  Sun,
   Users,
   WifiOff,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { env } from '@/app/env';
+import { useLogout } from '@/app/router/useLogout';
+import { ConfirmDialog } from '@/components/feedback/ConfirmDialog';
 import { SyncyChatWidget } from '@/components/ai';
 import { PilotFeedbackModal } from '@/components/feedback/PilotFeedbackModal';
 import { PwaInstallModal } from '@/components/pwa/PwaInstallModal';
-import { Avatar, Button, Drawer, Dropdown, IconButton, Input, Modal, Popover } from '@/components/ui';
+import { Avatar, Button, Drawer, Dropdown, IconButton, Input, Modal, Popover, ThemeToggle } from '@/components/ui';
 import { ROUTES } from '@/constants/routes';
+import { useThemeStore } from '@/stores/themeStore';
 import { useDisclosure } from '@/hooks/useDisclosure';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
-import { notificationsApi } from '@/services/endpoints/notifications.api';
 import { useAuthStore } from '@/stores/authStore';
-import { useThemeStore } from '@/stores/themeStore';
 import { formatDateTime } from '@/utils/format';
 
 const NAV_GROUPS = [
@@ -65,7 +65,7 @@ const mobileBottomItems = [
   { label: 'Lịch', to: ROUTES.CALENDAR, icon: Calendar },
   { label: 'Nhóm', to: ROUTES.GROUPS, icon: Users },
   { label: 'Khám phá', to: ROUTES.DISCOVER, icon: Compass },
-  { label: 'AI Plan', to: ROUTES.ITINERARIES, icon: Sparkles },
+  { label: 'Lịch trình', to: ROUTES.ITINERARIES, icon: Sparkles },
 ];
 
 function UserNavLinks({
@@ -109,7 +109,7 @@ function UserNavLinks({
                   {!collapsed && <span>{item.label}</span>}
                 </span>
                 {!collapsed && item.to === ROUTES.NOTIFICATIONS && unreadCount > 0 && (
-                  <span className="rounded-full bg-[var(--color-danger)] px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums">
+                  <span className="rounded-full bg-[var(--color-danger)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--color-on-danger)] tabular-nums">
                     {unreadCount}
                   </span>
                 )}
@@ -123,10 +123,11 @@ function UserNavLinks({
 }
 
 export function UserLayout() {
-  const { mode, toggleMode } = useThemeStore();
-  const { user, clearSession } = useAuthStore();
+  const toggleMode = useThemeStore((state) => state.toggleMode);
+  const user = useAuthStore((state) => state.user);
+  const { requestLogout, logoutDialog } = useLogout();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  const location = useLocation();
   const isOnline = useOnlineStatus();
   const mobileMenu = useDisclosure();
   const feedbackModal = useDisclosure();
@@ -151,17 +152,7 @@ export function UserLayout() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [commandPalette]);
 
-  const { data: notifications = [] } = useQuery({
-    queryKey: ['notifications'],
-    queryFn: notificationsApi.list,
-  });
-
-  const markAllRead = useMutation({
-    mutationFn: notificationsApi.markAllRead,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications'] }),
-  });
-
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const { query: inbox, items: notifications, markAllRead, unreadCount, openNotification } = useNotifications(true);
 
   const quickCommands = useMemo(
     () => [
@@ -188,15 +179,10 @@ export function UserLayout() {
     );
   }, [commandQuery, quickCommands]);
 
-  function handleLogout() {
-    clearSession();
-    navigate(ROUTES.LOGIN);
-  }
-
   return (
-    <div className="flex min-h-screen overflow-x-hidden bg-[var(--color-bg-canvas)]">
+    <div className="flex min-h-screen bg-[var(--color-bg-canvas)]">
       <aside
-        className={`hidden shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-bg-surface)] py-4 transition-[width] duration-200 md:flex ${
+        className={`hidden shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-bg-surface)] py-4 transition-[width] duration-200 lg:flex ${
           sidebarCollapsed ? 'w-[var(--sidebar-collapsed-width)] px-2' : 'w-[var(--sidebar-width)] px-3.5'
         }`}
       >
@@ -206,7 +192,7 @@ export function UserLayout() {
           }`}
         >
           <Link to={ROUTES.DASHBOARD} className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[image:var(--gradient-ai)] text-white shadow-xs">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--color-brand-action)] text-white">
               <CalendarRange className="h-4 w-4" />
             </span>
             {!sidebarCollapsed && <span className="text-base font-bold tracking-tight">GROUPSYNC</span>}
@@ -322,7 +308,7 @@ export function UserLayout() {
 
         <header className="gs-glass sticky top-0 z-20 flex h-[var(--header-height)] items-center justify-between gap-3 border-b border-[var(--color-border)] px-4 md:px-6">
           <div className="flex items-center gap-2.5">
-            <IconButton label="Mở menu điều hướng" onClick={mobileMenu.open} className="md:hidden">
+            <IconButton label="Mở menu điều hướng" onClick={mobileMenu.open} className="lg:hidden">
               <Menu className="h-5 w-5" />
             </IconButton>
 
@@ -352,41 +338,50 @@ export function UserLayout() {
               </Button>
             </Link>
 
-            <IconButton label="Chuyển giao diện sáng tối" variant="ghost" onClick={toggleMode}>
-              {mode === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </IconButton>
+            <ThemeToggle />
 
             <Popover
               align="right"
-              triggerLabel="Xem nhanh thông báo"
+              key={location.key}
+              triggerLabel={unreadCount ? `Xem nhanh thông báo, ${unreadCount} chưa đọc` : 'Xem nhanh thông báo'}
               trigger={
                 <span className="relative inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[var(--color-text-secondary)] transition hover:bg-[var(--color-bg-elevated)] hover:text-[var(--color-text-primary)]">
                   <Bell className="h-4 w-4" />
                   {unreadCount > 0 && (
-                    <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--color-danger)] ring-2 ring-[var(--color-bg-surface)]" />
+                    <span className="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-[var(--color-danger)] px-1 text-center text-[10px] font-semibold leading-4 text-white">
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </span>
                   )}
                 </span>
               }
             >
-              <div className="w-72 sm:w-80">
+              <div className="w-[min(20rem,calc(100vw-8rem))] [overflow-wrap:anywhere]">
                 <div className="mb-2 flex items-center justify-between border-b border-[var(--color-border)] pb-2">
                   <span className="text-sm font-semibold">Thông báo ({unreadCount})</span>
                   {unreadCount > 0 && (
                     <button
                       type="button"
+                      disabled={markAllRead.isPending}
                       onClick={() => markAllRead.mutate()}
                       className="text-xs font-medium text-[var(--color-primary)] hover:underline"
                     >
-                      Đánh dấu đã đọc
+                      Đọc tất cả
                     </button>
                   )}
                 </div>
                 <div className="max-h-72 space-y-1.5 overflow-y-auto">
+                  {inbox.isLoading && <p className="text-sm">Đang tải thông báo…</p>}
+                  {inbox.isError && (
+                    <button className="text-sm text-[var(--color-primary)]" onClick={() => void inbox.refetch()}>
+                      Chưa tải được thông báo. Thử lại
+                    </button>
+                  )}
+                  {inbox.isSuccess && !notifications.length && <p className="text-sm">Chưa có thông báo.</p>}
                   {notifications.slice(0, 5).map((n) => (
                     <button
                       key={n.id}
                       type="button"
-                      onClick={() => navigate(n.relatedPath || ROUTES.NOTIFICATIONS)}
+                      onClick={() => openNotification(n)}
                       className={`block w-full rounded-xl p-2.5 text-left text-xs transition hover:bg-[var(--color-bg-elevated)] ${
                         n.read
                           ? 'text-[var(--color-text-secondary)]'
@@ -394,12 +389,12 @@ export function UserLayout() {
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2 font-semibold">
-                        <span className="truncate">{n.title}</span>
+                        <span className="min-w-0">{n.title}</span>
                         {!n.read && (
                           <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--color-primary)]" />
                         )}
                       </div>
-                      <p className="mt-0.5 line-clamp-2 opacity-90">{n.body}</p>
+                      <p className="mt-0.5 opacity-90">{n.body}</p>
                       <div className="mt-1 text-xs opacity-70">
                         {formatDateTime(n.createdAt)}
                       </div>
@@ -422,9 +417,9 @@ export function UserLayout() {
               triggerLabel="Mở menu tài khoản"
               trigger={
                 <span className="flex cursor-pointer items-center gap-2 rounded-xl border border-transparent p-1 pr-2 transition hover:border-[var(--color-border)] hover:bg-[var(--color-bg-elevated)]">
-                  <Avatar name={user?.fullName || 'Minh Nguyễn'} size="sm" />
+                  <Avatar name={user?.fullName || 'Tài khoản'} size="sm" />
                   <span className="hidden max-w-[120px] truncate text-sm font-medium lg:inline">
-                    {user?.fullName || 'Minh Nguyễn'}
+                    {user?.fullName || 'Tài khoản'}
                   </span>
                 </span>
               }
@@ -435,21 +430,22 @@ export function UserLayout() {
                 ...(user?.role === 'ADMIN'
                   ? [{ label: 'Chuyển sang Admin Portal', onClick: () => navigate(ROUTES.ADMIN_DASHBOARD) }]
                   : []),
-                { label: 'Đăng xuất', onClick: handleLogout, danger: true },
+                { label: 'Đăng xuất', onClick: requestLogout, danger: true },
               ]}
             />
           </div>
         </header>
 
-        <main className="flex-1 p-4 pb-24 md:p-6 md:pb-8">
+        <main className="min-w-0 flex-1 p-4 pb-[calc(var(--mobile-nav-height)+var(--safe-bottom)+5rem)] md:p-6 md:pb-24">
           <div className="gs-page-enter mx-auto w-full max-w-6xl">
+            {env.apiMode === 'mock' && <p className="mb-3 text-xs">Môi trường phát triển có dữ liệu mô phỏng. Các thao tác thử có thể không được lưu.</p>}
             <Outlet />
           </div>
         </main>
 
         <nav
           aria-label="Điều hướng nhanh di động"
-          className="gs-glass fixed inset-x-0 bottom-0 z-20 flex h-15 items-center justify-around border-t border-[var(--color-border)] px-2 md:hidden"
+          className="gs-glass fixed inset-x-0 bottom-0 z-20 flex h-[calc(var(--mobile-nav-height)+var(--safe-bottom))] items-center justify-around border-t border-[var(--color-border)] px-2 pb-[var(--safe-bottom)] md:hidden"
         >
           {mobileBottomItems.map((item) => {
             const Icon = item.icon;
@@ -511,6 +507,7 @@ export function UserLayout() {
       </Modal>
 
       <PilotFeedbackModal open={feedbackModal.isOpen} onClose={feedbackModal.close} />
+      <ConfirmDialog {...logoutDialog} />
       <PwaInstallModal open={pwaModal.isOpen} onClose={pwaModal.close} />
       <SyncyChatWidget mobileAboveNav />
     </div>

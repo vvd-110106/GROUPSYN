@@ -17,12 +17,14 @@ export const itinerariesApi = {
     interest?: string;
     maxDistanceKm?: number;
     maxBudgetVnd?: number;
-  }): Promise<PlaceRecommendationDto[]> {
+  }, signal?: AbortSignal): Promise<{ places: PlaceRecommendationDto[]; notice?: string }> {
     const res = await apiClient.post<ApiResponse<PlaceRecommendationDto[]>>(
       '/recommendations/search',
       payload,
+      { signal },
     );
-    return res.data.data;
+    const places = res.data.data;
+    return { places, notice: res.data.message === 'OK' ? undefined : res.data.message };
   },
   async list(): Promise<ItineraryDto[]> {
     const res = await apiClient.get<ApiResponse<ItineraryDto[]>>('/itineraries');
@@ -38,9 +40,17 @@ export const itinerariesApi = {
     planDate: string;
     groupId?: number;
     budgetLimit?: number;
+    participantCount?: number;
+    windowStart?: string;
+    windowEnd?: string;
     interests?: string[];
-  }): Promise<ItineraryDto> {
-    const res = await apiClient.post<ApiResponse<ItineraryDto>>('/itineraries/generate', payload);
+  }): Promise<{ plan: ItineraryDto; message: string }> {
+    // Chừa thời gian để backend nhận kết quả AI hoặc lưu bản dự phòng sau khi hết hạn.
+    const res = await apiClient.post<ApiResponse<ItineraryDto>>('/itineraries/generate', payload, { timeout: 40_000 });
+    return { plan: res.data.data, message: res.data.message };
+  },
+  async confirm(id: number): Promise<ItineraryDto> {
+    const res = await apiClient.put<ApiResponse<ItineraryDto>>(`/itineraries/${id}`, { status: 'CONFIRMED' });
     return res.data.data;
   },
   async toggleLock(id: number, itemId: number, locked: boolean): Promise<ItineraryDto> {
@@ -77,9 +87,9 @@ export const itinerariesApi = {
     );
     return res.data.data;
   },
-  async regenerateUnlocked(id: number): Promise<ItineraryDto> {
-    const res = await apiClient.post<ApiResponse<ItineraryDto>>(`/itineraries/${id}/regenerate`);
-    return res.data.data;
+  async regenerateUnlocked(id: number): Promise<{ plan: ItineraryDto; message: string }> {
+    const res = await apiClient.post<ApiResponse<ItineraryDto>>(`/itineraries/${id}/regenerate`, undefined, { timeout: 40_000 });
+    return { plan: res.data.data, message: res.data.message };
   },
   async budget(id: number): Promise<BudgetSummaryDto> {
     const res = await apiClient.get<ApiResponse<BudgetSummaryDto>>(`/itineraries/${id}/budget`);
@@ -89,20 +99,19 @@ export const itinerariesApi = {
     id: number,
     payload: { budgetLimit?: number; participantCount?: number },
   ): Promise<BudgetSummaryDto> {
-    const res = await apiClient.patch<ApiResponse<BudgetSummaryDto>>(
+    const res = await apiClient.put<ApiResponse<BudgetSummaryDto>>(
       `/itineraries/${id}/budget`,
       payload,
     );
     return res.data.data;
   },
-  async addBudgetItem(
-    id: number,
-    payload: { title: string; category: BudgetCategory; estimatedAmount: number; actualAmount?: number },
+  async saveBudgetItem(
+    id: number, itemId: number | null,
+    payload: { title: string; category: BudgetCategory; estimatedAmount: number | null; actualAmount: number | null },
   ): Promise<BudgetSummaryDto> {
-    const res = await apiClient.post<ApiResponse<BudgetSummaryDto>>(
-      `/itineraries/${id}/budget/items`,
-      payload,
-    );
+    const path = `/itineraries/${id}/budget/items`;
+    const res = itemId == null ? await apiClient.post<ApiResponse<BudgetSummaryDto>>(path, payload)
+      : await apiClient.put<ApiResponse<BudgetSummaryDto>>(`${path}/${itemId}`, payload);
     return res.data.data;
   },
   async removeBudgetItem(id: number, itemId: number): Promise<BudgetSummaryDto> {

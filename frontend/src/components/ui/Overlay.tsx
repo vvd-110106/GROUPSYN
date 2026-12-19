@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { IconButton } from '@/components/ui/Button';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Button, IconButton } from '@/components/ui/Button';
 
 export type ModalSize = 'sm' | 'md' | 'lg';
 
@@ -25,6 +26,8 @@ function useOverlayAccessibility(
 ) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const preventCloseRef = useRef(preventClose);
+  preventCloseRef.current = preventClose;
 
   useEffect(() => {
     if (!open) return;
@@ -44,7 +47,7 @@ function useOverlayAccessibility(
       const isTopMost = activeOverlayStack[activeOverlayStack.length - 1] === overlayId;
       if (!isTopMost) return;
 
-      if (event.key === 'Escape' && !preventClose) {
+      if (event.key === 'Escape' && !preventCloseRef.current) {
         event.preventDefault();
         onCloseRef.current();
         return;
@@ -66,11 +69,11 @@ function useOverlayAccessibility(
         const active = document.activeElement;
 
         if (event.shiftKey) {
-          if (active === first || active === panelRef.current) {
+          if (active === first || active === panelRef.current || !panelRef.current.contains(active)) {
             event.preventDefault();
             last.focus();
           }
-        } else if (active === last) {
+        } else if (active === last || !panelRef.current.contains(active)) {
           event.preventDefault();
           first.focus();
         }
@@ -89,17 +92,26 @@ function useOverlayAccessibility(
         previouslyFocused.focus();
       }
     };
-  }, [open, panelRef, preventClose]);
+  }, [open, panelRef]);
+}
+
+const ModalCloseContext = createContext({ requestClose: () => {}, disabled: false });
+
+export function ModalCancelButton({ children = 'Hủy' }: { children?: ReactNode }) {
+  const { requestClose, disabled } = useContext(ModalCloseContext);
+  return <Button variant="secondary" onClick={requestClose} disabled={disabled}>{children}</Button>;
 }
 
 export interface ModalProps {
   open: boolean;
   onClose: () => void;
   title: string;
+  descriptionId?: string;
   size?: ModalSize;
   footer?: ReactNode;
   closeOnBackdrop?: boolean;
   preventClose?: boolean;
+  formValues?: readonly (string | number | boolean | null | undefined)[];
   children: ReactNode;
 }
 
@@ -107,49 +119,107 @@ export function Modal({
   open,
   onClose,
   title,
+  descriptionId,
   size = 'md',
   footer,
   closeOnBackdrop = true,
   preventClose = false,
+  formValues,
   children,
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
-  useOverlayAccessibility(open, panelRef, onClose, preventClose);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const currentForm = JSON.stringify(formValues);
+  const currentFormRef = useRef(currentForm);
+  currentFormRef.current = currentForm;
+  const initialFormRef = useRef(currentForm);
+
+  useEffect(() => {
+    if (!open) return;
+    initialFormRef.current = currentFormRef.current;
+    const viewport = window.visualViewport;
+    const backdrop = backdropRef.current;
+    if (!viewport || !backdrop) return;
+    const fitVisibleViewport = () => {
+      backdrop.style.top = `${viewport.offsetTop}px`;
+      backdrop.style.height = `${viewport.height}px`;
+    };
+    fitVisibleViewport();
+    viewport.addEventListener('resize', fitVisibleViewport);
+    viewport.addEventListener('scroll', fitVisibleViewport);
+    return () => {
+      viewport.removeEventListener('resize', fitVisibleViewport);
+      viewport.removeEventListener('scroll', fitVisibleViewport);
+    };
+  }, [open]);
+
+  function requestClose() {
+    if (preventClose) return;
+    if (formValues && currentForm !== initialFormRef.current) {
+      setDiscardOpen(true);
+      return;
+    }
+    onClose();
+  }
+
+  useOverlayAccessibility(open, panelRef, requestClose, preventClose);
 
   if (!open) return null;
 
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--color-overlay)] p-4 backdrop-blur-[2px]"
-      onClick={() => {
-        if (closeOnBackdrop && !preventClose) onClose();
-      }}
-    >
+  return createPortal(
+    <ModalCloseContext.Provider value={{ requestClose, disabled: preventClose }}>
       <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-        className={`gs-modal-enter flex max-h-[90vh] w-full flex-col rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] shadow-[var(--shadow-lg)] focus:outline-none ${modalWidth[size]}`}
+        ref={backdropRef}
+        className="fixed inset-x-0 top-0 z-50 flex h-dvh items-center justify-center bg-[var(--color-overlay)] px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,var(--safe-bottom))]"
+        onClick={() => { if (closeOnBackdrop) requestClose(); }}
       >
-        <div className="flex items-center justify-between border-b border-[var(--color-border)] px-5 py-3.5">
-          <h2 className="text-base font-semibold tracking-tight">{title}</h2>
-          {!preventClose && (
-            <IconButton label="Đóng hộp thoại" onClick={onClose}>
-              <X className="h-4 w-4" />
-            </IconButton>
+        <div
+          ref={panelRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label={title}
+          aria-describedby={descriptionId}
+          tabIndex={-1}
+          onClick={(e) => e.stopPropagation()}
+          className={`gs-modal-enter flex max-h-full w-full flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] shadow-[var(--shadow-md)] focus:outline-none ${modalWidth[size]}`}
+        >
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--color-divider)] px-4 py-3.5 sm:px-5">
+            <h2 className="min-w-0 wrap-anywhere text-base font-semibold tracking-tight">{title}</h2>
+            {!preventClose && (
+              <IconButton label="Đóng hộp thoại" onClick={requestClose} className="shrink-0">
+                <X className="h-4 w-4" />
+              </IconButton>
+            )}
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">{children}</div>
+          {footer && (
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-xl border-t border-[var(--color-divider)] px-4 py-3 sm:px-5">
+              {footer}
+            </div>
           )}
         </div>
-        <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
-        {footer && (
-          <div className="flex items-center justify-end gap-2 rounded-b-2xl border-t border-[var(--color-border)] bg-[var(--color-bg-subtle)] px-5 py-3">
-            {footer}
-          </div>
-        )}
       </div>
-    </div>
+      {discardOpen && (
+        <Modal
+          open
+          title="Bỏ thay đổi chưa lưu?"
+          size="sm"
+          onClose={() => setDiscardOpen(false)}
+          footer={
+            <>
+              <ModalCancelButton>Tiếp tục chỉnh sửa</ModalCancelButton>
+              <Button variant="danger" onClick={() => { setDiscardOpen(false); onClose(); }}>
+                Bỏ thay đổi
+              </Button>
+            </>
+          }
+        >
+          <p className="text-sm text-[var(--color-text-secondary)]">Các thay đổi trong biểu mẫu này sẽ mất khi đóng.</p>
+        </Modal>
+      )}
+    </ModalCloseContext.Provider>,
+    document.body,
   );
 }
 
@@ -171,9 +241,9 @@ export function Drawer({
 
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div
-      className={`fixed inset-0 z-50 flex bg-[var(--color-overlay)] backdrop-blur-[2px] ${
+      className={`fixed inset-0 z-50 flex bg-[var(--color-overlay)] ${
         side === 'right' ? 'justify-end' : 'justify-start'
       }`}
       onClick={onClose}
@@ -185,21 +255,22 @@ export function Drawer({
         aria-label={title}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className={`flex h-full w-full flex-col border-[var(--color-border)] bg-[var(--color-bg-surface)] shadow-[var(--shadow-lg)] focus:outline-none ${
+        className={`flex h-dvh w-full flex-col border-[var(--color-border)] bg-[var(--color-bg-surface)] pt-[env(safe-area-inset-top)] pb-[var(--safe-bottom)] shadow-[var(--shadow-md)] focus:outline-none ${
           side === 'right'
             ? 'gs-drawer-right-enter max-w-md border-l'
             : 'gs-drawer-left-enter max-w-xs border-r'
         }`}
       >
-        <div className="flex items-center justify-between border-b border-[var(--color-border)] px-5 py-3.5">
-          <h2 className="text-base font-semibold tracking-tight">{title}</h2>
-          <IconButton label="Đóng ngăn kéo" onClick={onClose}>
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--color-divider)] px-4 py-3.5 sm:px-5">
+          <h2 className="min-w-0 wrap-anywhere text-base font-semibold tracking-tight">{title}</h2>
+          <IconButton label="Đóng ngăn kéo" onClick={onClose} className="shrink-0">
             <X className="h-4 w-4" />
           </IconButton>
         </div>
-        <div className="flex-1 overflow-y-auto p-5">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

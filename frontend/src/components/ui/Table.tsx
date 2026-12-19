@@ -1,5 +1,5 @@
 import { ArrowUpDown, ChevronLeft, ChevronRight } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { EmptyState } from '@/components/feedback/EmptyState';
 import { ErrorState } from '@/components/feedback/ErrorState';
 import { Button } from '@/components/ui/Button';
@@ -56,13 +56,23 @@ export function Table<T>({
     return <EmptyState title={emptyTitle} description={emptyDescription} />;
   }
 
+  const hasSorting = Boolean(onSort && columns.some((column) => column.sortable));
+
   return (
-    <div className="overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)]">
-      <table className="w-full border-collapse text-left text-sm">
-        <thead className="border-b border-[var(--color-border)] bg-[var(--color-bg-elevated)]/70 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-text-secondary)]">
-          <tr>
+    <div className="min-w-0 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] sm:overflow-x-auto">
+      <table role="table" className="block w-full border-collapse text-left text-sm sm:table">
+        <thead
+          role="rowgroup"
+          className={`${hasSorting ? 'block overflow-x-auto' : 'max-sm:sr-only'} rounded-t-xl border-b border-[var(--color-divider)] bg-[var(--color-bg-subtle)] text-xs font-semibold text-[var(--color-text-secondary)] sm:table-header-group`}
+        >
+          <tr role="row" className="flex flex-wrap px-2 sm:table-row sm:px-0">
             {columns.map((col) => (
-              <th key={col.key} className="px-4 py-3 whitespace-nowrap">
+              <th
+                key={col.key}
+                role="columnheader"
+                scope="col"
+                className={`${col.sortable && onSort ? 'flex' : 'max-sm:sr-only'} px-2 py-3 whitespace-nowrap sm:table-cell sm:px-4`}
+              >
                 {col.sortable && onSort ? (
                   <button
                     type="button"
@@ -81,11 +91,22 @@ export function Table<T>({
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-[var(--color-divider)]">
+        <tbody role="rowgroup" className="block divide-y divide-[var(--color-divider)] sm:table-row-group">
           {data.map((row) => (
-            <tr key={rowKey(row)} className="transition-colors hover:bg-[var(--color-bg-elevated)]/55">
+            <tr
+              key={rowKey(row)}
+              role="row"
+              className="grid grid-cols-2 gap-3 p-3 transition-colors hover:bg-[var(--color-bg-elevated)]/55 sm:table-row sm:p-0"
+            >
               {columns.map((col) => (
-                <td key={col.key} className="px-4 py-3.5">
+                <td
+                  key={col.key}
+                  role="cell"
+                  className="min-w-0 wrap-anywhere first:col-span-2 sm:px-4 sm:py-3.5"
+                >
+                  <span aria-hidden="true" className="mb-1 block text-xs font-medium text-[var(--color-text-secondary)] sm:hidden">
+                    {col.header}
+                  </span>
                   {col.render(row)}
                 </td>
               ))}
@@ -101,41 +122,87 @@ export function Pagination({
   page,
   totalPages,
   totalItems,
+  pageSize,
+  label = 'Phân trang',
+  pending = false,
   onPageChange,
 }: {
   page: number;
   totalPages: number;
   totalItems?: number;
+  pageSize?: number;
+  label?: string;
+  pending?: boolean;
   onPageChange: (nextPage: number) => void;
 }) {
-  if (totalPages <= 1 && totalItems === undefined) return null;
+  if (totalPages <= 1) return null;
+
+  const range = totalItems && pageSize
+    ? `${page * pageSize + 1}–${Math.min((page + 1) * pageSize, totalItems)} / ${totalItems} mục`
+    : undefined;
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs text-[var(--color-text-secondary)]">
-      <span>
-        Trang {page + 1} / {Math.max(1, totalPages)}
-        {typeof totalItems === 'number' ? ` · Tổng ${totalItems} mục` : ''}
+    <nav aria-label={label} aria-busy={pending} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-[var(--color-divider)] pt-3 text-xs text-[var(--color-text-secondary)]">
+      <span aria-live="polite" className="tabular-nums">
+        {range ?? (typeof totalItems === 'number' ? `Tổng ${totalItems} mục` : '')}
       </span>
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-2" aria-live="polite">
         <Button
           variant="secondary"
           size="sm"
-          disabled={page <= 0}
+          className="min-h-11"
+          disabled={pending || page <= 0}
           onClick={() => onPageChange(page - 1)}
           leftIcon={<ChevronLeft className="h-3.5 w-3.5" />}
         >
           Trước
         </Button>
+        <span className="font-medium whitespace-nowrap tabular-nums">
+          Trang {page + 1} / {Math.max(1, totalPages)}
+        </span>
         <Button
           variant="secondary"
           size="sm"
-          disabled={page + 1 >= totalPages}
+          className="min-h-11"
+          disabled={pending || page + 1 >= totalPages}
           onClick={() => onPageChange(page + 1)}
         >
           Sau
           <ChevronRight className="h-3.5 w-3.5" />
         </Button>
       </div>
-    </div>
+    </nav>
+  );
+}
+
+export function PaginatedList<T>({
+  items,
+  pageSize,
+  label,
+  children,
+}: {
+  items: T[];
+  pageSize: number;
+  label: string;
+  children: (visibleItems: T[], firstIndex: number) => ReactNode;
+}) {
+  const [page, setPage] = useState(0);
+  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  const currentPage = Math.min(page, totalPages - 1);
+  if (page !== currentPage) setPage(currentPage);
+  const firstIndex = currentPage * pageSize;
+
+  return (
+    <>
+      {children(items.slice(firstIndex, firstIndex + pageSize), firstIndex)}
+      <Pagination
+        label={label}
+        page={currentPage}
+        totalPages={totalPages}
+        totalItems={items.length}
+        pageSize={pageSize}
+        onPageChange={setPage}
+      />
+    </>
   );
 }

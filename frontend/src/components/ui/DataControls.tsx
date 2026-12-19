@@ -1,28 +1,32 @@
 import { ChevronRight, Search } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Select, type SelectOption } from '@/components/ui/FormControls';
+import { Input, Select, type SelectOption } from '@/components/ui/FormControls';
 
 export function SearchInput({
   value,
   onChange,
+  id,
   placeholder = 'Tìm kiếm...',
   className = '',
 }: {
   value: string;
   onChange: (value: string) => void;
+  id?: string;
   placeholder?: string;
   className?: string;
 }) {
   return (
     <div className={`relative ${className}`}>
-      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--color-text-muted)]" />
-      <input
+      <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--color-text-muted)]" />
+      <Input
+        id={id}
         type="search"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="h-9 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] pl-9 pr-3 text-sm placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-primary)] focus:outline-none"
+        aria-label={id ? undefined : placeholder}
+        className="h-10 pl-9"
       />
     </div>
   );
@@ -51,7 +55,7 @@ export function SortSelect({
       value={value}
       onChange={(e) => onChange(e.target.value)}
       options={options}
-      className="h-9 w-auto min-w-[160px]"
+      className="min-w-[160px]"
     />
   );
 }
@@ -78,7 +82,7 @@ export function Tabs({
   return (
     <div
       role="tablist"
-      className="gs-no-scrollbar flex gap-1.5 overflow-x-auto border-b border-[var(--color-border)] pb-px"
+      className="flex flex-wrap gap-x-1.5 border-b border-[var(--color-divider)] pb-px"
     >
       {items.map((tab) => {
         const tabId = tab.id ?? tab.key ?? tab.label;
@@ -122,16 +126,23 @@ export interface BreadcrumbItem {
 
 export function Breadcrumb({ items }: { items: BreadcrumbItem[] }) {
   return (
-    <nav aria-label="Đường dẫn" className="flex items-center gap-1.5 text-xs text-[var(--color-text-secondary)]">
+    <nav
+      aria-label="Đường dẫn"
+      className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--color-text-secondary)]"
+    >
       {items.map((item, index) => (
-        <span key={item.label} className="inline-flex items-center gap-1.5">
-          {index > 0 && <ChevronRight className="h-3.5 w-3.5 text-[var(--color-text-muted)]" />}
+        <span key={item.label} className="inline-flex min-w-0 items-center gap-1.5">
+          {index > 0 && (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" />
+          )}
           {item.to ? (
             <Link to={item.to} className="hover:text-[var(--color-primary)] hover:underline">
               {item.label}
             </Link>
           ) : (
-            <span className="font-medium text-[var(--color-text-primary)]">{item.label}</span>
+            <span className="min-w-0 wrap-anywhere font-medium text-[var(--color-text-primary)]">
+              {item.label}
+            </span>
           )}
         </span>
       ))}

@@ -1,5 +1,6 @@
+import { useNotifications } from '@/features/notifications/useNotifications';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { format, isSameDay } from 'date-fns';
+import { addDays, format, startOfDay } from 'date-fns';
 import { vi } from 'date-fns/locale';
 import {
   AlertTriangle,
@@ -14,28 +15,17 @@ import {
   Plus,
   Sparkles,
   Users,
-  Vote,
   Wallet,
 } from 'lucide-react';
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { AiInsightCard } from '@/components/ai';
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip as ReTooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
+import { Link } from 'react-router-dom';
 import { SmartImage } from '@/components/media/SmartImage';
 import { resolveItineraryCover } from '@/components/media/mediaCatalog';
+import { EventTiming } from '@/components/travel/SmartTravelCard';
 import { buildMapsDirectionsUrl, getTransportLabel } from '@/components/travel/travelUtils';
 import {
   AnimatedNumber,
   Badge,
-  Button,
+  ButtonLink,
   Card,
   EmptyState,
   Skeleton,
@@ -45,55 +35,24 @@ import { ROUTES } from '@/constants/routes';
 import { eventsApi } from '@/services/endpoints/events.api';
 import { groupsApi } from '@/services/endpoints/groups.api';
 import { itinerariesApi } from '@/services/endpoints/itineraries.api';
-import { notificationsApi } from '@/services/endpoints/notifications.api';
 import { useAuthStore } from '@/stores/authStore';
-import { formatDateTime, formatVnd } from '@/utils/format';
-
-const CATEGORY_META: Record<string, { label: string; border: string; badge: 'primary' | 'ai' | 'info' | 'success' | 'warning' | 'neutral' }> = {
-  WORK: { label: 'Công việc', border: 'border-l-indigo-500', badge: 'primary' },
-  STUDY: { label: 'Học tập', border: 'border-l-violet-500', badge: 'ai' },
-  GROUP: { label: 'Nhóm', border: 'border-l-sky-500', badge: 'info' },
-  PERSONAL: { label: 'Cá nhân', border: 'border-l-emerald-500', badge: 'success' },
-  HEALTH: { label: 'Sức khỏe', border: 'border-l-amber-500', badge: 'warning' },
-  OTHER: { label: 'Khác', border: 'border-l-slate-400', badge: 'neutral' },
-};
-
-const CHART_TOOLTIP_STYLE = {
-  backgroundColor: 'var(--color-bg-surface)',
-  borderColor: 'var(--color-border)',
-  borderRadius: '12px',
-  color: 'var(--color-text-primary)',
-  fontSize: '12px',
-  boxShadow: 'var(--shadow-md)',
-};
+import { EVENT_CATEGORY_LABELS, EVENT_STATUS_LABELS, formatEventTimeRange, formatVnd } from '@/utils/format';
 
 export function DashboardPage() {
   const user = useAuthStore((s) => s.user);
   const toast = useToast();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [dismissedAiTip, setDismissedAiTip] = useState(false);
-
-  const { data: events = [], isLoading: loadingEvents } = useQuery({
-    queryKey: ['events'],
-    queryFn: () => eventsApi.list(),
+  const today = startOfDay(new Date());
+  const tomorrow = addDays(today, 1);
+  const range = { from: today.toISOString(), to: addDays(today, 7).toISOString() };
+  const calendar = useQuery({
+    queryKey: ['events', user?.id, range],
+    queryFn: () => eventsApi.list(range),
+    refetchInterval: 60_000,
   });
-  const { data: groups = [] } = useQuery({
-    queryKey: ['groups'],
-    queryFn: () => groupsApi.list(),
-  });
-  const { data: itineraries = [] } = useQuery({
-    queryKey: ['itineraries'],
-    queryFn: () => itinerariesApi.list(),
-  });
-  const { data: notifications = [] } = useQuery({
-    queryKey: ['notifications'],
-    queryFn: notificationsApi.list,
-  });
-  const { data: analytics } = useQuery({
-    queryKey: ['analytics', 'WEEK'],
-    queryFn: () => notificationsApi.analytics('WEEK'),
-  });
+  const groups = useQuery({ queryKey: ['groups', user?.id], queryFn: () => groupsApi.list() });
+  const plans = useQuery({ queryKey: ['itineraries', user?.id], queryFn: itinerariesApi.list });
+  const { items: notifications } = useNotifications();
 
   const completeMutation = useMutation({
     mutationFn: ({ id, status }: { id: number; status: 'COMPLETED' | 'SCHEDULED' }) =>
@@ -102,13 +61,15 @@ export function DashboardPage() {
       queryClient.invalidateQueries({ queryKey: ['events'] });
       toast.success('Đã cập nhật trạng thái sự kiện');
     },
+    onError: () => toast.error('Không thể cập nhật sự kiện. Vui lòng thử lại.'),
   });
 
-  const sortedEvents = [...events].sort(
-    (a, b) => new Date(a.startTimeUtc).getTime() - new Date(b.startTimeUtc).getTime(),
-  );
-  const nextEvent = sortedEvents.find((e) => e.status !== 'COMPLETED') ?? sortedEvents[0];
-  const todayCount = events.filter((e) => isSameDay(new Date(e.startTimeUtc), new Date())).length;
+  const sortedEvents = (calendar.data ?? []).filter((event) => event.status !== 'CANCELLED')
+    .sort((a, b) => Date.parse(a.startTimeUtc) - Date.parse(b.startTimeUtc));
+  const todayEvents = sortedEvents.filter((event) => Date.parse(event.startTimeUtc) < tomorrow.getTime()
+    && Date.parse(event.endTimeUtc) > today.getTime());
+  const nextEvent = todayEvents.find((event) => event.status === 'SCHEDULED' && Date.parse(event.endTimeUtc) > Date.now());
+  const itineraries = plans.data ?? [];
   const unreadAlerts = notifications.filter(
     (n) => !n.read && (n.type === 'TRAVEL_INSUFFICIENT' || n.type === 'SCHEDULE_CONFLICT'),
   );
@@ -121,56 +82,46 @@ export function DashboardPage() {
             <Calendar className="h-3.5 w-3.5 text-[var(--color-primary)]" />
             {format(new Date(), 'EEEE, dd MMMM yyyy', { locale: vi })}
           </p>
-          <h1 className="mt-1.5 text-2xl font-bold tracking-tight">
-            Xin chào, {user?.fullName || 'Minh Nguyễn'}
+          <h1 className="gs-page-title mt-1.5">
+            Xin chào{user?.fullName && `, ${user.fullName}`}
           </h1>
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <Link to={ROUTES.CALENDAR}>
-            <Button variant="secondary" size="sm">
-              <Plus className="h-4 w-4" />
-              Tạo sự kiện
-            </Button>
-          </Link>
-          <Link to={ROUTES.ITINERARY_NEW}>
-            <Button variant="ai" size="sm">
-              <Sparkles className="h-4 w-4" />
-              Tạo kế hoạch AI
-            </Button>
-          </Link>
+          <ButtonLink to={ROUTES.CALENDAR} variant="secondary" size="sm">
+            <Plus className="h-4 w-4" />
+            Tạo sự kiện
+          </ButtonLink>
+          <ButtonLink to={ROUTES.ITINERARY_NEW} variant="ai" size="sm">
+            <Sparkles className="h-4 w-4" />
+            Tạo kế hoạch AI
+          </ButtonLink>
         </div>
       </div>
 
-      {/* Hàng trọng tâm: Sự kiện tiếp theo + KPI nhanh */}
       <div className="grid gap-4 lg:grid-cols-12">
-        <Card className="relative min-w-0 overflow-hidden border-[var(--color-primary)]/30 bg-gradient-to-br from-[var(--color-bg-surface)] via-[var(--color-bg-surface)] to-[var(--color-primary-soft)]/35 lg:col-span-7">
+        <Card className="min-w-0 lg:col-span-7">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone="primary" dot>
                   Tiếp theo hôm nay
                 </Badge>
-                {nextEvent?.travelPlan?.enabled && nextEvent.travelPlan.departureTimeUtc && (
-                  <Badge tone="info">
-                    Xuất phát lúc {format(new Date(nextEvent.travelPlan.departureTimeUtc), 'HH:mm')}
-                  </Badge>
-                )}
               </div>
               <h2 className="pt-0.5 text-lg font-bold tracking-tight sm:text-xl">
-                {nextEvent?.title || 'Hôm nay bạn chưa có lịch nào'}
+                {calendar.isError ? 'Không thể tải lịch' : calendar.isPending ? 'Đang tải lịch…'
+                  : nextEvent?.title ?? 'Hôm nay không còn sự kiện sắp tới'}
               </h2>
             </div>
 
             {nextEvent && (
               <span className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 py-1.5 text-xs font-bold text-[var(--color-text-primary)] shadow-xs tabular-nums">
-                {format(new Date(nextEvent.startTimeUtc), 'HH:mm')} –{' '}
-                {format(new Date(nextEvent.endTimeUtc), 'HH:mm')}
+                {formatEventTimeRange(nextEvent.startTimeUtc, nextEvent.endTimeUtc)}
               </span>
             )}
           </div>
 
-          {nextEvent ? (
+          {calendar.isError || calendar.isPending ? null : nextEvent ? (
             <div className="mt-4 space-y-3.5">
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[var(--color-text-secondary)]">
                 {nextEvent.location && (
@@ -190,50 +141,31 @@ export function DashboardPage() {
               </div>
 
               {nextEvent.travelPlan?.enabled && nextEvent.travelPlan.departureTimeUtc && (
-                <div className="grid grid-cols-3 gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)]/85 p-2.5 text-[11px]">
-                  <div>
-                    <div className="text-[var(--color-text-muted)]">Nhắc chuẩn bị</div>
-                    <div className="mt-0.5 font-semibold text-[var(--color-ai-accent)] tabular-nums">
-                      {nextEvent.travelPlan.prepReminderTimeUtc
-                        ? format(new Date(nextEvent.travelPlan.prepReminderTimeUtc), 'HH:mm')
-                        : 'Tắt'}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[var(--color-text-muted)]">Giờ xuất phát</div>
-                    <div className="mt-0.5 font-bold text-[var(--color-primary)] tabular-nums">
-                      {format(new Date(nextEvent.travelPlan.departureTimeUtc), 'HH:mm')}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[var(--color-text-muted)]">Bắt đầu sự kiện</div>
-                    <div className="mt-0.5 font-semibold text-[var(--color-success)] tabular-nums">
-                      {format(new Date(nextEvent.startTimeUtc), 'HH:mm')}
-                    </div>
-                  </div>
-                </div>
+                <EventTiming
+                  prepTime={nextEvent.travelPlan.prepReminderTimeUtc}
+                  departureTime={nextEvent.travelPlan.departureTimeUtc}
+                  startTime={nextEvent.startTimeUtc}
+                />
               )}
 
               <div className="flex flex-wrap items-center gap-2">
-                <Link to={ROUTES.CALENDAR}>
-                  <Button size="sm" variant="secondary">
-                    Mở trên Lịch
-                  </Button>
-                </Link>
+                <ButtonLink to={`${ROUTES.CALENDAR}?eventId=${nextEvent.id}`} size="sm" variant="secondary">
+                  Mở trên Lịch
+                </ButtonLink>
                 {nextEvent.travelPlan?.enabled && (
-                  <a
-                    href={buildMapsDirectionsUrl(
+                  <ButtonLink
+                    to={buildMapsDirectionsUrl(
                       nextEvent.travelPlan.originLabel,
                       nextEvent.travelPlan.destinationLabel,
                     )}
                     target="_blank"
                     rel="noreferrer"
+                    size="sm"
+                    variant="ghost"
                   >
-                    <Button size="sm" variant="ghost">
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      Mở chỉ đường
-                    </Button>
-                  </a>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Mở chỉ đường
+                  </ButtonLink>
                 )}
               </div>
             </div>
@@ -254,7 +186,7 @@ export function DashboardPage() {
                 <div>
                   <div className="text-xs text-[var(--color-text-secondary)]">Lịch hôm nay</div>
                   <div className="text-base font-bold tabular-nums">
-                    <AnimatedNumber value={todayCount} /> sự kiện
+                    {calendar.isError ? 'Lỗi tải lịch' : calendar.isPending ? 'Đang tải…' : <><AnimatedNumber value={todayEvents.length} /> sự kiện</>}
                   </div>
                 </div>
               </div>
@@ -270,14 +202,14 @@ export function DashboardPage() {
                 </span>
                 <div>
                   <div className="text-xs text-[var(--color-text-secondary)]">
-                    Nhóm đang đồng bộ
+                    Nhóm của tôi
                   </div>
                   <div className="text-base font-bold tabular-nums">
-                    <AnimatedNumber value={groups.length} /> nhóm · 2 bình chọn mở
+                    {groups.isError ? 'Lỗi tải nhóm' : groups.isPending ? 'Đang tải…' : <><AnimatedNumber value={groups.data.length} /> nhóm</>}
                   </div>
                 </div>
               </div>
-              <Vote className="h-4 w-4 text-[var(--color-text-muted)]" />
+              <ArrowRight className="h-4 w-4 text-[var(--color-text-muted)]" />
             </Card>
           </Link>
 
@@ -292,7 +224,7 @@ export function DashboardPage() {
                     Kế hoạch hoạt động
                   </div>
                   <div className="text-base font-bold tabular-nums">
-                    <AnimatedNumber value={itineraries.length} /> lịch trình AI
+                    {plans.isError ? 'Lỗi tải lịch trình' : plans.isPending ? 'Đang tải…' : <><AnimatedNumber value={itineraries.length} /> lịch trình</>}
                   </div>
                 </div>
               </div>
@@ -302,15 +234,14 @@ export function DashboardPage() {
         </div>
       </div>
 
-      {/* Không gian 2 cột chính */}
       <div className="grid gap-6 lg:grid-cols-12">
         <div className="min-w-0 space-y-6 lg:col-span-7">
           <Card className="space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-base font-semibold">Lịch trình hôm nay &amp; Sắp tới</h2>
+                <h2 className="text-base font-semibold">Lịch trong 7 ngày tới</h2>
                 <p className="text-xs text-[var(--color-text-secondary)]">
-                  Đánh dấu hoàn thành nhanh hoặc xem chi tiết giờ xuất phát.
+                  Đánh dấu hoàn thành hoặc mở sự kiện để xem chi tiết.
                 </p>
               </div>
               <Link
@@ -322,7 +253,9 @@ export function DashboardPage() {
               </Link>
             </div>
 
-            {loadingEvents ? (
+            {calendar.isError ? (
+              <p role="alert">Không thể tải lịch. <button onClick={() => void calendar.refetch()}>Thử lại</button></p>
+            ) : calendar.isPending ? (
               <div className="space-y-2.5">
                 <Skeleton className="h-16 w-full" />
                 <Skeleton className="h-16 w-full" />
@@ -333,70 +266,75 @@ export function DashboardPage() {
                 title="Chưa có sự kiện nào sắp tới"
                 description="Thêm sự kiện mới vào lịch cá nhân để bắt đầu quản lý thời gian và di chuyển."
                 action={
-                  <Link to={ROUTES.CALENDAR}>
-                    <Button size="sm">
-                      <Plus className="h-4 w-4" />
-                      Thêm sự kiện ngay
-                    </Button>
-                  </Link>
+                  <ButtonLink to={ROUTES.CALENDAR} size="sm">
+                    <Plus className="h-4 w-4" />
+                    Thêm sự kiện ngay
+                  </ButtonLink>
                 }
               />
             ) : (
               <div className="space-y-2.5">
                 {sortedEvents.slice(0, 5).map((ev) => {
                   const isDone = ev.status === 'COMPLETED';
-                  const catMeta = CATEGORY_META[ev.category] || CATEGORY_META.OTHER;
                   return (
                     <div
                       key={ev.id}
-                      className={`flex items-start justify-between gap-3 rounded-xl border border-[var(--color-border)] border-l-4 p-3 transition hover:bg-[var(--color-bg-elevated)]/45 ${catMeta.border}`}
+                      className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]"
                     >
-                      <div className="flex items-start gap-3">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            completeMutation.mutate({
-                              id: ev.id,
-                              status: isDone ? 'SCHEDULED' : 'COMPLETED',
-                            })
-                          }
-                          aria-label={`Đánh dấu ${ev.title}`}
-                          className={`mt-0.5 rounded-full p-0.5 transition ${
-                            isDone
-                              ? 'text-[var(--color-success)]'
-                              : 'text-[var(--color-border-strong)] hover:text-[var(--color-primary)]'
-                          }`}
+                      <button
+                        type="button"
+                        disabled={completeMutation.isPending || Boolean(ev.groupId)}
+                        onClick={() =>
+                          completeMutation.mutate({
+                            id: ev.id,
+                            status: isDone ? 'SCHEDULED' : 'COMPLETED',
+                          })
+                        }
+                        aria-label={`Đánh dấu ${ev.title}`}
+                        className={`mt-0.5 shrink-0 rounded-full p-0.5 transition ${
+                          isDone
+                            ? 'text-[var(--color-success)]'
+                            : 'text-[var(--color-border-strong)] hover:text-[var(--color-primary)]'
+                        }`}
+                      >
+                        <CheckCircle2 className="h-5 w-5" />
+                      </button>
+                      <div className="min-w-0">
+                        <div
+                          className={`wrap-anywhere text-sm font-semibold ${isDone ? 'line-through' : ''}`}
                         >
-                          <CheckCircle2 className="h-5 w-5" />
-                        </button>
-                        <div className="min-w-0">
-                          <div className={`text-sm font-semibold ${isDone ? 'line-through opacity-60' : ''}`}>
-                            {ev.title}
-                          </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--color-text-secondary)]">
-                            <span className="inline-flex items-center gap-1 tabular-nums">
-                              <Clock className="h-3.5 w-3.5" />
-                              {formatDateTime(ev.startTimeUtc)}
+                          <Link to={`${ROUTES.CALENDAR}?eventId=${ev.id}`}>{ev.title}</Link>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--color-text-secondary)]">
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <Clock className="h-3.5 w-3.5" />
+                            {format(new Date(ev.startTimeUtc), 'dd/MM')} · {formatEventTimeRange(ev.startTimeUtc, ev.endTimeUtc)}
+                          </span>
+                          {ev.travelPlan?.enabled && ev.travelPlan.departureTimeUtc && (
+                            <span className="inline-flex items-center gap-1 font-medium tabular-nums">
+                              <Bell className="h-3.5 w-3.5" />
+                              Xuất phát {format(new Date(ev.travelPlan.departureTimeUtc), 'HH:mm')}
                             </span>
-                            {ev.travelPlan?.enabled && ev.travelPlan.departureTimeUtc && (
-                              <span className="inline-flex items-center gap-1 font-medium text-[var(--color-info)] tabular-nums">
-                                <Bell className="h-3 w-3" />
-                                Rời đi {format(new Date(ev.travelPlan.departureTimeUtc), 'HH:mm')}
-                              </span>
-                            )}
-                            {ev.location && (
-                              <span className="inline-flex items-center gap-1">
-                                <MapPin className="h-3.5 w-3.5" />
-                                {ev.location}
-                              </span>
-                            )}
-                          </div>
+                          )}
+                          {ev.location && (
+                            <span className="inline-flex items-center gap-1">
+                              <MapPin className="h-3.5 w-3.5" />
+                              {ev.location}
+                            </span>
+                          )}
                         </div>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {ev.groupId && <Badge tone="info">Nhóm</Badge>}
-                        <Badge tone={catMeta.badge}>{catMeta.label}</Badge>
+                      <div className="col-start-2 flex flex-wrap items-center gap-1.5 sm:col-start-3 sm:max-w-40 sm:justify-end">
+                        {ev.groupId && ev.category !== 'GROUP' && (
+                          <Badge tone="neutral">Nhóm</Badge>
+                        )}
+                        <Badge tone="neutral">{EVENT_CATEGORY_LABELS[ev.category]}</Badge>
+                        {ev.status !== 'SCHEDULED' && (
+                          <Badge tone={isDone ? 'success' : 'neutral'}>
+                            {EVENT_STATUS_LABELS[ev.status]}
+                          </Badge>
+                        )}
                       </div>
                     </div>
                   );
@@ -405,8 +343,11 @@ export function DashboardPage() {
             )}
           </Card>
 
-          {/* Kế hoạch sắp tới (Visual Cover Cards) */}
-          {itineraries.length > 0 && (
+        </div>
+        <div className="min-w-0 space-y-5 lg:col-span-5">
+          {plans.isError ? <Card><p role="alert">Không thể tải lịch trình. <button onClick={() => void plans.refetch()}>Thử lại</button></p></Card>
+            : plans.isPending ? <Skeleton className="h-24" />
+            : itineraries.length === 0 ? <Card>Chưa có lịch trình.</Card> : (
             <Card className="space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-semibold">Kế hoạch &amp; Chuyến đi nổi bật</h2>
@@ -432,7 +373,7 @@ export function DashboardPage() {
                         <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-transparent to-transparent" />
                         <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-white">
                           <span className="truncate text-xs font-semibold">
-                            {it.destination || 'Hà Nội'}
+                            {it.destination || 'Chưa có điểm đến'}
                           </span>
                           <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-medium backdrop-blur-sm">
                             {it.items.length} điểm dừng
@@ -445,7 +386,7 @@ export function DashboardPage() {
                           <span>{it.planDate}</span>
                           <span className="inline-flex items-center gap-1 font-semibold text-[var(--color-primary)] tabular-nums">
                             <Wallet className="h-3 w-3" />
-                            {formatVnd(totalCost)}
+                            Ước tính {formatVnd(totalCost)}
                           </span>
                         </div>
                       </div>
@@ -455,9 +396,6 @@ export function DashboardPage() {
               </div>
             </Card>
           )}
-        </div>
-
-        <div className="min-w-0 space-y-5 lg:col-span-5">
           {unreadAlerts.length > 0 && (
             <Card className="space-y-2.5 border-[var(--color-warning)]/45 bg-[var(--color-warning-soft)]/35">
               <div className="flex items-center justify-between">
@@ -478,83 +416,17 @@ export function DashboardPage() {
             </Card>
           )}
 
-          {!dismissedAiTip && (
-            <AiInsightCard
-              withMascot
-              phase="MVP_ACTIVE"
-              title="Syncy AI Insight · Nhịp lịch hôm nay"
-              summary="Chủ nhật này bạn và nhóm Weekend Explorers đang trống từ 08:30 – 12:00. 4/4 thành viên đều rảnh và thời tiết dự báo nắng nhẹ đến 14:00."
-              bullets={[
-                nextEvent?.travelPlan?.enabled && nextEvent.travelPlan.departureTimeUtc
-                  ? `Cần chú ý: "${nextEvent.title}" nên xuất phát lúc ${format(
-                      new Date(nextEvent.travelPlan.departureTimeUtc),
-                      'HH:mm',
-                    )} (${getTransportLabel(nextEvent.travelPlan.transportMode)}).`
-                  : `Hiện có ${todayCount} sự kiện trong ngày và ${groups.length} nhóm đang đồng bộ.`,
-                unreadAlerts.length > 0
-                  ? `Cảnh báo lịch trình: Có ${unreadAlerts.length} cảnh báo trùng giờ hoặc thiếu thời gian di chuyển cần kiểm tra.`
-                  : 'Lịch trình hiện tại khả thi, chưa ghi nhận xung đột di chuyển.',
-              ]}
-              actions={
-                <>
-                  <Button
-                    variant="ai"
-                    size="sm"
-                    onClick={() => navigate('/app/itineraries/1')}
-                  >
-                    Xem lịch trình gợi ý
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => navigate(ROUTES.CALENDAR)}
-                  >
-                    Kiểm tra lịch hôm nay
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setDismissedAiTip(true)}
-                  >
-                    Bỏ qua
-                  </Button>
-                </>
-              }
-            />
-          )}
-
           <Card className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold">Nhịp thời gian tuần này</h2>
-              <Link
-                to={ROUTES.ANALYTICS}
-                className="text-xs font-semibold text-[var(--color-primary)] hover:underline"
-              >
-                Chi tiết
-              </Link>
-            </div>
-            <div className="h-48 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={analytics?.byDay || []}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-border)" />
-                  <XAxis dataKey="day" fontSize={12} tickLine={false} axisLine={false} />
-                  <YAxis fontSize={12} tickLine={false} axisLine={false} width={26} />
-                  <ReTooltip contentStyle={CHART_TOOLTIP_STYLE} />
-                  <Bar
-                    dataKey="personal"
-                    name="Cá nhân (giờ)"
-                    fill="var(--color-primary)"
-                    radius={[4, 4, 0, 0]}
-                  />
-                  <Bar
-                    dataKey="group"
-                    name="Nhóm (giờ)"
-                    fill="var(--color-ai-accent)"
-                    radius={[4, 4, 0, 0]}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+            <h2 className="text-base font-semibold">Nhóm của tôi</h2>
+            {groups.isError ? <p role="alert">Không thể tải nhóm. <button onClick={() => void groups.refetch()}>Thử lại</button></p>
+              : groups.isPending ? <Skeleton className="h-12" />
+              : groups.data.length === 0 ? <p>Bạn chưa tham gia nhóm nào.</p>
+              : groups.data.slice(0, 5).map((group) => (
+                <Link key={group.id} className="flex items-center justify-between gap-2 text-sm" to={`${ROUTES.GROUPS}/${group.id}`}>
+                  <span className="wrap-anywhere">{group.name}</span>
+                  <span className="shrink-0">{group.memberCount} thành viên</span>
+                </Link>
+              ))}
           </Card>
         </div>
       </div>

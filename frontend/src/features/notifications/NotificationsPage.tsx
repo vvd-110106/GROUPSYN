@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowRight,
@@ -10,15 +10,16 @@ import {
   Navigation,
   RefreshCw,
   Settings,
-  Trash2,
   UserPlus,
   Vote,
 } from 'lucide-react';
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { Badge, Button, Card, EmptyState, Modal, Skeleton, Tabs, useToast } from '@/components/ui';
+import { Link } from 'react-router-dom';
+import { Badge, Button, Card, EmptyState, Modal, Skeleton, Tabs } from '@/components/ui';
 import { ROUTES } from '@/constants/routes';
 import { notificationsApi } from '@/services/endpoints/notifications.api';
+import { useAuthStore } from '@/stores/authStore';
+import { useNotifications } from './useNotifications';
 import type { NotificationDto, NotificationType } from '@/types/notification';
 import { formatDateTime } from '@/utils/format';
 
@@ -88,41 +89,30 @@ const TYPE_META: Record<
 };
 
 export function NotificationsPage() {
-  const toast = useToast();
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  const version = useAuthStore((state) => state.sessionVersion);
+  return <Inbox key={version} />;
+}
+
+function Inbox() {
   const [filter, setFilter] = useState('all');
   const [detailTarget, setDetailTarget] = useState<NotificationDto | null>(null);
-
-  const { data: notifications = [], isLoading } = useQuery({
-    queryKey: ['notifications'],
-    queryFn: notificationsApi.list,
+  const { query, queryKey, items, unreadCount, total, markRead, markAllRead, openNotification } = useNotifications();
+  const [expanded, setExpanded] = useState(false);
+  const unreadOnly = filter === 'unread';
+  const history = useInfiniteQuery({
+    queryKey: [...queryKey, 'history', unreadOnly, items[0]?.id, unreadOnly ? unreadCount : total],
+    initialPageParam: unreadOnly ? 0 : 1,
+    enabled: !!query.data && (unreadOnly || (expanded && query.data.hasNext)),
+    queryFn: ({ pageParam, signal }) => notificationsApi.list(pageParam, signal, unreadOnly),
+    getNextPageParam: (last, _pages, page) => last.hasNext ? page + 1 : undefined,
+    gcTime: 0,
+    retry: false,
   });
-
-  const markRead = useMutation({
-    mutationFn: notificationsApi.markRead,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications'] }),
-  });
-
-  const markAllRead = useMutation({
-    mutationFn: notificationsApi.markAllRead,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['notifications'] });
-      toast.success('Đã đánh dấu tất cả thông báo là đã đọc.');
-    },
-  });
-
-  const removeMutation = useMutation({
-    mutationFn: notificationsApi.remove,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['notifications'] });
-      toast.info('Đã xóa thông báo.');
-      setDetailTarget(null);
-    },
-  });
+  const older = history.data?.pages.flatMap((page) => page.items) ?? [];
+  const notifications = unreadOnly ? older : [...items, ...older];
+  const hasMore = history.data ? history.hasNextPage : !unreadOnly && query.data?.hasNext;
 
   const filtered = notifications.filter((n) => {
-    if (filter === 'unread') return !n.read;
     if (filter === 'travel') {
       return (
         n.type === 'DEPARTURE_REMINDER' ||
@@ -137,20 +127,22 @@ export function NotificationsPage() {
     return true;
   });
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
-
   function handleOpenDetail(n: NotificationDto) {
     setDetailTarget(n);
-    if (!n.read) markRead.mutate(n.id);
+    if (!n.read) {
+      markRead.mutate(n.id, {
+        onSuccess: () => setDetailTarget((current) => current?.id === n.id ? { ...n, read: true } : current),
+      });
+    }
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+      <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Trung tâm thông báo</h1>
+          <h1 className="gs-page-title">Trung tâm thông báo</h1>
           <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
-            Nhắc giờ sự kiện, giờ xuất phát, cảnh báo thiếu thời gian di chuyển và cập nhật nhóm.
+            Xem lại lời nhắc và các cập nhật mới nhất của bạn.
           </p>
         </div>
 
@@ -179,7 +171,7 @@ export function NotificationsPage() {
         activeKey={filter}
         onChange={setFilter}
         items={[
-          { key: 'all', label: `Tất cả (${notifications.length})` },
+          { key: 'all', label: `Tất cả (${total})` },
           { key: 'unread', label: `Chưa đọc (${unreadCount})` },
           { key: 'travel', label: 'Di chuyển & Xung đột' },
           { key: 'reminder', label: 'Nhắc lịch & Việc' },
@@ -187,16 +179,24 @@ export function NotificationsPage() {
         ]}
       />
 
-      {isLoading ? (
+      {(query.isError || history.isError) && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+          Chưa tải được thông báo.
+          <Button variant="secondary" size="sm" onClick={() => void (query.isError ? query : history).refetch()}>
+            Thử lại
+          </Button>
+        </div>
+      )}
+      {query.isLoading || (unreadOnly && history.isLoading) ? (
         <div className="space-y-3">
           <Skeleton className="h-20 w-full" />
           <Skeleton className="h-20 w-full" />
         </div>
-      ) : filtered.length === 0 ? (
+      ) : (query.isError || history.isError) && !filtered.length ? null : filtered.length === 0 ? (
         <EmptyState
           icon={<Bell className="h-6 w-6" />}
-          title="Không có thông báo nào"
-          description="Bạn đã xem hết các thông báo trong mục này. Các nhắc nhở mới sẽ xuất hiện tại đây."
+          title={hasMore ? 'Chưa có kết quả trong các mục đã tải' : 'Không có thông báo nào'}
+          description={hasMore ? 'Chọn xem thêm để tìm trong các thông báo cũ hơn.' : 'Các thông báo mới sẽ xuất hiện tại đây.'}
         />
       ) : (
         <div className="space-y-3">
@@ -207,13 +207,13 @@ export function NotificationsPage() {
               <Card
                 key={n.id}
                 interactive
-                className={`flex flex-col justify-between gap-3 sm:flex-row sm:items-center ${
+                className={`flex flex-col justify-between gap-3 lg:flex-row lg:items-center ${
                   n.read
                     ? ''
                     : 'border-l-4 border-l-[var(--color-primary)] border-[var(--color-primary)]/35 bg-[var(--color-primary-soft)]/25'
                 }`}
               >
-                <div className="flex items-start gap-3">
+                <div className="flex min-w-0 items-start gap-3 [overflow-wrap:anywhere]">
                   <span
                     className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${meta.iconBg}`}
                   >
@@ -243,31 +243,28 @@ export function NotificationsPage() {
                   <Button size="sm" variant="secondary" onClick={() => handleOpenDetail(n)}>
                     Chi tiết
                   </Button>
-                  {n.relatedPath && (
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() => {
-                        if (!n.read) markRead.mutate(n.id);
-                        navigate(n.relatedPath!);
-                      }}
-                    >
-                      Mở liên quan
+                  {!n.read && (
+                    <Button size="sm" variant="ghost" disabled={markRead.isPending}
+                      onClick={() => markRead.mutate(n.id)}>Đánh dấu đã đọc</Button>
+                  )}
+                  {(n.referenceType === 'EVENT' || n.relatedPath) && (
+                    <Button size="sm" onClick={() => openNotification(n)}>
+                      {n.referenceType === 'EVENT' ? 'Mở sự kiện' : 'Mở liên kết'}
                       <ArrowRight className="h-3.5 w-3.5" />
                     </Button>
                   )}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => removeMutation.mutate(n.id)}
-                    aria-label="Xóa thông báo"
-                  >
-                    <Trash2 className="h-4 w-4 text-[var(--color-danger)]" />
-                  </Button>
                 </div>
               </Card>
             );
           })}
+        </div>
+      )}
+      {hasMore && !history.isError && (
+        <div className="text-center">
+          <Button variant="secondary" loading={history.isFetching} disabled={query.isFetching}
+            onClick={() => history.data ? void history.fetchNextPage() : setExpanded(true)}>
+            Xem thêm thông báo
+          </Button>
         </div>
       )}
 
@@ -287,20 +284,20 @@ export function NotificationsPage() {
                 {formatDateTime(detailTarget.createdAt)}
               </span>
             </div>
-            <p className="text-sm leading-relaxed text-[var(--color-text-secondary)]">
+            <p className="text-sm [overflow-wrap:anywhere] leading-relaxed text-[var(--color-text-secondary)]">
               {detailTarget.body}
             </p>
-            <div className="flex justify-end gap-2 border-t border-[var(--color-border)] pt-3">
+            <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--color-border)] pt-3">
               <Button variant="secondary" size="sm" onClick={() => setDetailTarget(null)}>
                 Đóng
               </Button>
-              {detailTarget.relatedPath && (
+              {(detailTarget.referenceType === 'EVENT' || detailTarget.relatedPath) && (
                 <Button
                   size="sm"
+                  disabled={markRead.isPending}
                   onClick={() => {
-                    const target = detailTarget.relatedPath!;
+                    openNotification(detailTarget);
                     setDetailTarget(null);
-                    navigate(target);
                   }}
                 >
                   Mở sự kiện liên quan

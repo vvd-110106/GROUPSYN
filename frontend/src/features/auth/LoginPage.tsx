@@ -3,12 +3,13 @@ import { useMutation } from '@tanstack/react-query';
 import { Eye, EyeOff, Lock, Mail } from 'lucide-react';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { Link, useNavigate } from 'react-router-dom';
+import { generatePath, Link, useLocation, useNavigate } from 'react-router-dom';
 import { z } from 'zod';
 import { Alert, Button, FormField, Input, useToast } from '@/components/ui';
 import { ROUTES } from '@/constants/routes';
 import { authApi } from '@/services/endpoints/auth.api';
 import { useAuthStore } from '@/stores/authStore';
+import type { NormalizedApiError } from '@/types/api';
 
 const loginSchema = z.object({
   email: z.string().email('Email không đúng định dạng'),
@@ -19,6 +20,8 @@ type LoginFormValues = z.infer<typeof loginSchema>;
 
 export function LoginPage() {
   const navigate = useNavigate();
+  const { state } = useLocation();
+  const inviteToken = typeof state?.inviteToken === 'string' ? state.inviteToken : undefined;
   const toast = useToast();
   const setSession = useAuthStore((s) => s.setSession);
   const [showPassword, setShowPassword] = useState(false);
@@ -27,7 +30,6 @@ export function LoginPage() {
   const {
     register,
     handleSubmit,
-    setValue,
     formState: { errors },
   } = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
@@ -39,28 +41,31 @@ export function LoginPage() {
     onSuccess: (res) => {
       setSession(res.user, res.accessToken);
       toast.show(`Xin chào ${res.user.fullName}!`, 'success');
-      navigate(res.user.role === 'ADMIN' ? ROUTES.ADMIN_DASHBOARD : ROUTES.DASHBOARD, {
+      const destination = inviteToken
+        ? generatePath(ROUTES.GUEST_INVITE, { token: encodeURIComponent(inviteToken) })
+        : res.user.role === 'ADMIN' ? ROUTES.ADMIN_DASHBOARD : ROUTES.DASHBOARD;
+      navigate(destination, {
         replace: true,
       });
     },
-    onError: (err: { message?: string }) => {
-      setServerError(err.message || 'Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.');
+    onError: (error: NormalizedApiError) => {
+      if (error.code === 'RATE_LIMITED' && error.retryAfterSeconds) {
+        setServerError(`Bạn đã thử đăng nhập quá nhiều lần. Vui lòng thử lại sau ${error.retryAfterSeconds} giây.`);
+        return;
+      }
+      setServerError(
+        error.status === 401
+          ? 'Email hoặc mật khẩu không chính xác.'
+          : error.message || 'Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.',
+      );
     },
   });
-
-  function fillDemo(email: string) {
-    setServerError('');
-    setValue('email', email, { shouldValidate: true });
-    setValue('password', 'password123', { shouldValidate: true });
-  }
 
   return (
     <div className="space-y-6">
       <div>
-        <span className="text-xs font-semibold text-[var(--color-primary)]">
-          Chào mừng trở lại
-        </span>
-        <h1 className="mt-1 text-2xl font-bold tracking-tight">Đăng nhập</h1>
+        <span className="text-xs font-semibold text-[var(--color-primary)]">Chào mừng trở lại</span>
+        <h1 className="gs-page-title mt-1">Đăng nhập</h1>
         <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
           Truy cập lịch cá nhân, không gian nhóm và kế hoạch AI của bạn.
         </p>
@@ -76,10 +81,14 @@ export function LoginPage() {
         className="space-y-4"
         noValidate
       >
-        <FormField label="Email" required error={errors.email?.message}>
+        <FormField label="Email" htmlFor="login-email" required error={errors.email?.message}>
           <div className="relative">
             <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--color-text-muted)]" />
             <Input
+              id="login-email"
+              hasError={Boolean(errors.email)}
+              aria-describedby={errors.email ? 'login-email-description' : undefined}
+
               type="email"
               placeholder="name@groupsync.vn"
               className="pl-9"
@@ -88,10 +97,19 @@ export function LoginPage() {
           </div>
         </FormField>
 
-        <FormField label="Mật khẩu" required error={errors.password?.message}>
+        <FormField
+          label="Mật khẩu"
+          htmlFor="login-password"
+          required
+          error={errors.password?.message}
+        >
           <div className="relative">
             <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--color-text-muted)]" />
             <Input
+              id="login-password"
+              hasError={Boolean(errors.password)}
+              aria-describedby={errors.password ? 'login-password-description' : undefined}
+
               type={showPassword ? 'text' : 'password'}
               placeholder="Nhập mật khẩu"
               className="pl-9 pr-10"
@@ -122,26 +140,13 @@ export function LoginPage() {
         </Button>
       </form>
 
-      <div className="space-y-2.5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)]/65 p-3.5">
-        <p className="text-xs font-medium text-[var(--color-text-secondary)]">
-          Điền nhanh tài khoản dùng thử:
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="secondary" onClick={() => fillDemo('user@groupsync.vn')}>
-            Người dùng
-          </Button>
-          <Button type="button" size="sm" variant="secondary" onClick={() => fillDemo('admin@groupsync.vn')}>
-            Quản trị viên
-          </Button>
-          <Button type="button" size="sm" variant="ghost" onClick={() => fillDemo('lan@groupsync.vn')}>
-            Tài khoản bị khóa
-          </Button>
-        </div>
-      </div>
-
       <p className="text-center text-sm text-[var(--color-text-secondary)]">
         Chưa có tài khoản?{' '}
-        <Link to={ROUTES.REGISTER} className="font-semibold text-[var(--color-primary)] hover:underline">
+        <Link
+          to={ROUTES.REGISTER}
+          state={inviteToken ? { inviteToken } : undefined}
+          className="font-semibold text-[var(--color-primary)] hover:underline"
+        >
           Đăng ký ngay
         </Link>
       </p>

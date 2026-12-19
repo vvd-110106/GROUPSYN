@@ -1,12 +1,15 @@
-import type {
-  InputHTMLAttributes,
-  ReactNode,
-  SelectHTMLAttributes,
-  TextareaHTMLAttributes,
+import {
+  cloneElement,
+  isValidElement,
+  useId,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+  type TextareaHTMLAttributes,
 } from 'react';
 
 const baseFieldClass =
-  'w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 py-2 text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] transition focus:border-[var(--color-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]/20 disabled:cursor-not-allowed disabled:opacity-60';
+  'min-w-0 w-full rounded-lg border border-[var(--color-border-field)] bg-[var(--color-bg-field)] px-3 py-2 text-sm leading-5 text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] transition-colors focus:border-[var(--color-primary)] focus:outline-2 focus:outline-offset-1 focus:outline-[var(--color-primary)] aria-invalid:border-[var(--color-danger)] disabled:cursor-not-allowed disabled:opacity-60';
 
 interface FormFieldProps {
   label?: string;
@@ -18,21 +21,50 @@ interface FormFieldProps {
 }
 
 export function FormField({ label, htmlFor, error, hint, required, children }: FormFieldProps) {
+  const fieldId = useId();
+  const generatedDescriptionId = useId();
+  const field =
+    isValidElement<InputHTMLAttributes<HTMLInputElement>>(children) &&
+    (children.type === Input ||
+      children.type === Select ||
+      children.type === Textarea ||
+      children.type === 'input' ||
+      children.type === 'select' ||
+      children.type === 'textarea')
+      ? children
+      : null;
+  const controlId = field?.props.id ?? htmlFor ?? (field ? fieldId : undefined);
+  const descriptionId = controlId ? `${controlId}-description` : generatedDescriptionId;
+  const description = error || hint;
+  const describedBy = [field?.props['aria-describedby'], description ? descriptionId : undefined]
+    .filter(Boolean)
+    .join(' ');
   return (
     <div className="flex flex-col gap-1.5">
       {label && (
-        <label htmlFor={htmlFor} className="text-xs font-medium text-[var(--color-text-primary)]">
+        <label htmlFor={controlId} className="text-sm font-medium text-[var(--color-text-primary)]">
           {label}
           {required && <span className="ml-0.5 text-[var(--color-danger)]">*</span>}
         </label>
       )}
-      {children}
+      {field
+        ? cloneElement(field, {
+            id: controlId,
+            'aria-invalid': error ? true : field.props['aria-invalid'],
+            'aria-required': required || field.props['aria-required'],
+            'aria-describedby': describedBy || undefined,
+          })
+        : children}
       {error ? (
-        <p role="alert" className="text-xs text-[var(--color-danger)]">
+        <p id={descriptionId} role="alert" className="text-xs text-[var(--color-danger)]">
           {error}
         </p>
       ) : (
-        hint && <p className="text-xs text-[var(--color-text-muted)]">{hint}</p>
+        hint && (
+          <p id={descriptionId} className="text-xs text-[var(--color-text-muted)]">
+            {hint}
+          </p>
+        )
       )}
     </div>
   );
@@ -47,6 +79,7 @@ export function Input({
     <input
       className={`${baseFieldClass} ${hasError ? 'border-[var(--color-danger)]' : ''} ${className}`}
       {...props}
+      aria-invalid={props['aria-invalid'] ?? (hasError || undefined)}
     />
   );
 }
@@ -60,6 +93,7 @@ export function Textarea({
     <textarea
       className={`${baseFieldClass} min-h-[88px] resize-y ${hasError ? 'border-[var(--color-danger)]' : ''} ${className}`}
       {...props}
+      aria-invalid={props['aria-invalid'] ?? (hasError || undefined)}
     />
   );
 }
@@ -84,6 +118,7 @@ export function Select({
     <select
       className={`${baseFieldClass} ${hasError ? 'border-[var(--color-danger)]' : ''} ${className}`}
       {...props}
+      aria-invalid={props['aria-invalid'] ?? (hasError || undefined)}
     >
       {placeholder && <option value="">{placeholder}</option>}
       {options.map((opt) => (
@@ -104,7 +139,7 @@ export function Checkbox({
     <label className={`inline-flex cursor-pointer items-center gap-2 text-sm ${className}`}>
       <input
         type="checkbox"
-        className="h-4 w-4 rounded border-[var(--color-border-strong)] accent-[var(--color-primary)]"
+        className="h-4 w-4 shrink-0 rounded border-[var(--color-border-strong)] accent-[var(--color-brand-action)]"
         {...props}
       />
       <span>{label}</span>
@@ -149,7 +184,7 @@ export function Switch({
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition ${
-          checked ? 'bg-[var(--color-primary)]' : 'bg-[var(--color-border-strong)]'
+          checked ? 'bg-[var(--color-brand-action)]' : 'bg-[var(--color-border-strong)]'
         } disabled:cursor-not-allowed disabled:opacity-50`}
       >
         <span

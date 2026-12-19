@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Bell,
   CheckCircle2,
   Download,
   KeyRound,
@@ -8,13 +7,13 @@ import {
   MessageSquarePlus,
   Pencil,
   Plus,
-  Send,
   ShieldAlert,
   Smartphone,
   Trash2,
   WifiOff,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { env } from '@/app/env';
 import { PilotFeedbackModal } from '@/components/feedback/PilotFeedbackModal';
 import { PwaInstallModal } from '@/components/pwa/PwaInstallModal';
 import { WebPushPreviewPanel } from '@/components/pwa/WebPushPreviewPanel';
@@ -34,6 +33,7 @@ import {
   FormField,
   Input,
   Modal,
+  ModalCancelButton,
   Select,
   Switch,
   Tabs,
@@ -44,32 +44,34 @@ import { authApi } from '@/services/endpoints/auth.api';
 import { notificationsApi } from '@/services/endpoints/notifications.api';
 import { travelApi } from '@/services/endpoints/travel.api';
 import { useAuthStore } from '@/stores/authStore';
-import { useThemeStore } from '@/stores/themeStore';
+import { useThemeStore, type ThemeMode } from '@/stores/themeStore';
 import type { SavedPlaceCategory, SavedPlaceDto, TransportMode } from '@/types/travel';
 
-type PermissionPreviewState = 'default' | 'granted' | 'denied' | 'unsupported' | 'disabled';
+const themePreferences = { light: 'LIGHT', dark: 'DARK', system: 'SYSTEM' } as const;
+const themeModes = { LIGHT: 'light', DARK: 'dark', SYSTEM: 'system' } as const;
 
-function detectInitialPermission(): PermissionPreviewState {
-  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
-  if (Notification.permission === 'granted') return 'granted';
-  if (Notification.permission === 'denied') return 'denied';
-  return 'default';
+function browserPermission() {
+  if (!('Notification' in window)) return 'Trình duyệt không hỗ trợ thông báo.';
+  const labels = { granted: 'Đã cấp quyền', denied: 'Đã chặn', default: 'Chưa cấp quyền' };
+  return labels[Notification.permission];
 }
 
 export function SettingsPage() {
-  const { user, accessToken, setSession } = useAuthStore();
-  const { mode, setMode } = useThemeStore();
+  const user = useAuthStore((state) => state.user);
+  const { mode, setMode, applyProfileMode } = useThemeStore();
   const pwa = usePwaInstall();
   const toast = useToast();
   const queryClient = useQueryClient();
 
   const [tab, setTab] = useState('profile');
 
-  const [fullName, setFullName] = useState(user?.fullName || 'Minh Nguyễn');
-  const [timezone, setTimezone] = useState(user?.timezone || 'Asia/Ho_Chi_Minh');
+  const [fullNameDraft, setFullNameDraft] = useState<string | null>(null);
+  const [profileNameError, setProfileNameError] = useState('');
+  const [timezoneDraft, setTimezoneDraft] = useState<string | null>(null);
   const [pwOpen, setPwOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [passwordError, setPasswordError] = useState('');
   const [feedbackOpen, setFeedbackOpen] = useState(false);
 
   const [placeModalOpen, setPlaceModalOpen] = useState(false);
@@ -81,18 +83,50 @@ export function SettingsPage() {
   const [placeBuffer, setPlaceBuffer] = useState('10');
   const [deletePlaceTarget, setDeletePlaceTarget] = useState<SavedPlaceDto | null>(null);
 
-  const [permState, setPermState] = useState<PermissionPreviewState>(detectInitialPermission);
+  const preview = env.apiMode === 'mock';
+  const [permission, setPermission] = useState(browserPermission);
   const [pwaModalOpen, setPwaModalOpen] = useState(false);
-  const [previewOffline, setPreviewOffline] = useState(false);
+  const [offline, setOffline] = useState(!navigator.onLine);
+  useEffect(() => {
+    function update() {
+      setOffline(!navigator.onLine);
+      setPermission(browserPermission());
+    }
+    window.addEventListener('focus', update);
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => {
+      window.removeEventListener('focus', update);
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
+    };
+  }, []);
 
-  const { data: savedPlaces = [] } = useQuery({
+  const profileKey = ['user-profile', user?.id];
+  const profileQuery = useQuery({
+    queryKey: profileKey,
+    queryFn: authApi.me,
+    enabled: Boolean(user) && tab === 'profile',
+  });
+  const profile = profileQuery.data ?? user;
+  const fullName = fullNameDraft ?? profile?.fullName ?? '';
+  const timezone = timezoneDraft ?? profile?.timezone ?? 'Asia/Ho_Chi_Minh';
+
+  useEffect(() => {
+    const preference = profileQuery.data?.themePreference;
+    if (preference) applyProfileMode(themeModes[preference]);
+  }, [profileQuery.data?.themePreference, applyProfileMode]);
+
+  const { data: savedPlaces = [], isError: placesError, isPending: placesLoading } = useQuery({
     queryKey: ['saved-places'],
     queryFn: travelApi.listPlaces,
+    enabled: preview,
   });
 
-  const { data: prefs } = useQuery({
+  const { data: prefs, isError: prefsError } = useQuery({
     queryKey: ['notification-prefs'],
     queryFn: notificationsApi.getPreferences,
+    enabled: preview,
   });
 
   const [localPrefs, setLocalPrefs] = useState(prefs);
@@ -101,15 +135,20 @@ export function SettingsPage() {
   }, [prefs]);
 
   const profileMutation = useMutation({
-    mutationFn: () => authApi.updateProfile({ fullName, timezone }),
+    mutationFn: authApi.updateProfile,
     onSuccess: (updated) => {
-      if (accessToken) setSession(updated, accessToken);
+      const session = useAuthStore.getState();
+      if (session.user?.id !== updated.id || !session.accessToken) return;
+      queryClient.setQueryData(profileKey, updated);
+      session.updateSession(updated, session.accessToken);
+      setFullNameDraft(null);
+      setTimezoneDraft(null);
       toast.success('Đã cập nhật thông tin hồ sơ!');
     },
   });
 
   const pwMutation = useMutation({
-    mutationFn: () => authApi.changePassword({ currentPassword, newPassword }),
+    mutationFn: authApi.changePassword,
     onSuccess: () => {
       toast.success('Đã đổi mật khẩu thành công!');
       setCurrentPassword('');
@@ -117,6 +156,46 @@ export function SettingsPage() {
       setPwOpen(false);
     },
   });
+
+  function chooseTheme(nextMode: ThemeMode) {
+    setMode(nextMode);
+  }
+
+  function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (profileMutation.isPending) return;
+    const name = fullName.trim();
+    if (!name || name.length > 120) {
+      setProfileNameError('Vui lòng nhập họ và tên tối đa 120 ký tự.');
+      return;
+    }
+    setProfileNameError('');
+    profileMutation.mutate({ fullName: name, timezone, themePreference: themePreferences[mode] });
+  }
+
+  function submitPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pwMutation.isPending) return;
+    pwMutation.reset();
+    if (!currentPassword.trim()) {
+      setPasswordError('Vui lòng nhập mật khẩu hiện tại.');
+      return;
+    }
+    if (newPassword.length < 8 || new TextEncoder().encode(newPassword).length > 72) {
+      setPasswordError('Mật khẩu mới cần ít nhất 8 ký tự và tối đa 72 byte UTF-8.');
+      return;
+    }
+    setPasswordError('');
+    pwMutation.mutate({ currentPassword, newPassword });
+  }
+
+  function closePasswordForm() {
+    setPwOpen(false);
+    setCurrentPassword('');
+    setNewPassword('');
+    setPasswordError('');
+    pwMutation.reset();
+  }
 
   const savePlaceMutation = useMutation({
     mutationFn: (payload: Omit<SavedPlaceDto, 'id'>) =>
@@ -145,8 +224,9 @@ export function SettingsPage() {
     onSuccess: (updated) => {
       setLocalPrefs(updated);
       queryClient.invalidateQueries({ queryKey: ['notification-prefs'] });
-      toast.success('Đã lưu cài đặt thông báo!');
+      toast.info('Đã cập nhật tùy chọn mô phỏng trên môi trường phát triển.');
     },
+    onError: () => toast.error('Không thể lưu tùy chọn thông báo.'),
   });
 
   function openNewPlaceModal() {
@@ -169,46 +249,10 @@ export function SettingsPage() {
     setPlaceModalOpen(true);
   }
 
-  async function requestBrowserPermission() {
-    if (typeof window === 'undefined' || !('Notification' in window)) {
-      setPermState('unsupported');
-      toast.warning('Trình duyệt hiện tại không hỗ trợ thông báo đẩy.');
-      return;
-    }
-    const result = await Notification.requestPermission();
-    setPermState(result);
-    if (result === 'granted') {
-      toast.success('Đã cấp quyền thông báo đẩy trên thiết bị này!');
-    } else if (result === 'denied') {
-      toast.warning('Quyền thông báo đang bị từ chối. Xem hướng dẫn bật lại bên dưới.');
-    }
-  }
-
-  function sendTestNotification() {
-    if (permState === 'disabled' || !localPrefs?.inAppEnabled) {
-      toast.warning('Thông báo đang tắt. Hãy bật lại để nhận thông báo thử.');
-      return;
-    }
-    if (permState === 'granted' && typeof window !== 'undefined' && 'Notification' in window) {
-      try {
-        new Notification('GROUPSYNC — Thông báo thử', {
-          body: 'Đến giờ chuẩn bị xuất phát! Bạn nên xuất phát lúc 06:25 để đến trường đúng giờ.',
-          icon: '/icon.svg',
-        });
-      } catch {
-        // Fallback sang toast nếu môi trường trình duyệt hạn chế Notification constructor.
-      }
-    }
-    toast.info('Thông báo thử: "Bạn nên xuất phát lúc 06:25 để đến nơi đúng giờ."');
-  }
-
-  const effectivePermState: PermissionPreviewState =
-    localPrefs && !localPrefs.webPushEnabled && !localPrefs.inAppEnabled ? 'disabled' : permState;
-
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Hồ sơ &amp; Cài đặt</h1>
+        <h1 className="gs-page-title">Hồ sơ &amp; Cài đặt</h1>
         <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
           Quản lý hồ sơ cá nhân, địa điểm thường xuyên, thông báo thông minh và cài đặt ứng dụng PWA.
         </p>
@@ -229,35 +273,46 @@ export function SettingsPage() {
         <div className="space-y-6">
           <Card className="space-y-5">
             <div className="flex items-center gap-4">
-              <Avatar name={fullName} size="lg" />
+              <Avatar name={profile?.fullName ?? ''} size="lg" />
               <div>
-                <h2 className="text-base font-semibold">{fullName}</h2>
+                <h2 className="text-base font-semibold">{profile?.fullName}</h2>
                 <p className="text-xs text-[var(--color-text-secondary)]">
-                  {user?.email || 'user@groupsync.vn'}
+                  {profile?.email}
                 </p>
               </div>
             </div>
 
             <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                profileMutation.mutate();
-              }}
+              onSubmit={saveProfile}
               className="grid gap-4 sm:grid-cols-2"
             >
-              <FormField label="Họ và tên" required>
-                <Input value={fullName} onChange={(e) => setFullName(e.target.value)} />
+              <FormField label="Họ và tên" required error={profileNameError}>
+                <Input
+                  aria-label="Họ và tên"
+                  value={fullName}
+                  onChange={(e) => setFullNameDraft(e.target.value)}
+                  disabled={profileMutation.isPending}
+                />
               </FormField>
               <FormField label="Múi giờ hiển thị">
                 <Select
                   value={timezone}
-                  onChange={(e) => setTimezone(e.target.value)}
+                  aria-label="Múi giờ hiển thị"
+                  onChange={(e) => setTimezoneDraft(e.target.value)}
+                  disabled={profileMutation.isPending}
                   options={[
                     { value: 'Asia/Ho_Chi_Minh', label: 'Asia/Ho_Chi_Minh (GMT+7)' },
                     { value: 'UTC', label: 'UTC (GMT+0)' },
                   ]}
                 />
               </FormField>
+              {(profileQuery.isError || profileMutation.isError) && (
+                <div className="sm:col-span-2">
+                  <Alert variant="danger">
+                    {profileMutation.error?.message ?? 'Không thể tải hồ sơ. Vui lòng thử lại.'}
+                  </Alert>
+                </div>
+              )}
               <div className="flex justify-end sm:col-span-2">
                 <Button type="submit" size="sm" loading={profileMutation.isPending}>
                   Lưu thay đổi
@@ -269,18 +324,19 @@ export function SettingsPage() {
           <Card className="space-y-3">
             <div className="flex items-center justify-between">
               <div>
-                <div className="text-sm font-semibold">Giao diện hiển thị (Light / Dark Mode)</div>
+                <div className="text-sm font-semibold">Giao diện hiển thị</div>
                 <p className="text-xs text-[var(--color-text-secondary)]">
-                  Chọn giao diện sáng rõ ban ngày hoặc giao diện tối dịu mắt vào buổi tối.
+                  Chọn giao diện sáng hoặc tối. Nhấn Lưu thay đổi để lưu cho tài khoản.
                 </p>
               </div>
-              <Switch checked={mode === 'dark'} onChange={(v) => setMode(v ? 'dark' : 'light')} />
+              <Switch checked={mode === 'dark'} onChange={(enabled) => chooseTheme(enabled ? 'dark' : 'light')} />
             </div>
 
             <div className="grid gap-3 pt-1 sm:grid-cols-2">
               <button
                 type="button"
-                onClick={() => setMode('light')}
+                aria-pressed={mode === 'light'}
+                onClick={() => chooseTheme('light')}
                 className={`flex items-center justify-between rounded-xl border p-3 text-left transition ${
                   mode === 'light'
                     ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)]/50'
@@ -288,7 +344,7 @@ export function SettingsPage() {
                 }`}
               >
                 <div>
-                  <div className="text-xs font-semibold">Chế độ Sáng (Light)</div>
+                  <div className="text-xs font-semibold">Giao diện sáng</div>
                   <div className="text-[11px] text-[var(--color-text-secondary)]">
                     Nền #F8FAFC · Độ tương phản cao
                   </div>
@@ -298,7 +354,8 @@ export function SettingsPage() {
 
               <button
                 type="button"
-                onClick={() => setMode('dark')}
+                aria-pressed={mode === 'dark'}
+                onClick={() => chooseTheme('dark')}
                 className={`flex items-center justify-between rounded-xl border p-3 text-left transition ${
                   mode === 'dark'
                     ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)]/50'
@@ -306,9 +363,9 @@ export function SettingsPage() {
                 }`}
               >
                 <div>
-                  <div className="text-xs font-semibold">Chế độ Tối (Dark)</div>
+                  <div className="text-xs font-semibold">Giao diện tối</div>
                   <div className="text-[11px] text-[var(--color-text-secondary)]">
-                    Nền Slate sâu · Dịu mắt ban đêm
+                    Nền xám than
                   </div>
                 </div>
                 <span className="h-6 w-10 rounded-md border border-slate-700 bg-slate-900 shadow-xs" />
@@ -337,7 +394,9 @@ export function SettingsPage() {
         </div>
       )}
 
-      {tab === 'places' && (
+      {tab === 'places' && (!preview ? <Alert tone="info">Chưa hỗ trợ lưu địa điểm thường xuyên.</Alert>
+        : placesError ? <Alert tone="danger">Không thể tải địa điểm.</Alert>
+        : placesLoading ? <p>Đang tải địa điểm…</p> : (
         <div className="space-y-4">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
             <div>
@@ -391,83 +450,22 @@ export function SettingsPage() {
             </div>
           )}
         </div>
+      ))}
+
+      {tab === 'notifications' && (
+        <Card className="space-y-3">
+          <h2 className="font-semibold">Quyền thông báo của trình duyệt</h2>
+          <p>{permission}</p>
+          <p>Bạn có thể đặt lời nhắc trong từng sự kiện. Web Push và tùy chọn chung chưa khả dụng.</p>
+          {prefsError && <Alert tone="danger">Không thể tải tùy chọn thông báo.</Alert>}
+        </Card>
       )}
 
-      {tab === 'notifications' && localPrefs && (
+      {tab === 'notifications' && preview && localPrefs && (
         <div className="space-y-6">
-          <Card className="space-y-4">
-            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-              <div>
-                <h2 className="text-base font-semibold">Trạng thái quyền thông báo trình duyệt</h2>
-                <p className="text-xs text-[var(--color-text-secondary)]">
-                  Kiểm tra quyền Web Push hiện tại trên thiết bị hoặc xem trước các trạng thái phản hồi.
-                </p>
-              </div>
-              <Select
-                aria-label="Xem trạng thái quyền thông báo"
-                value={effectivePermState}
-                onChange={(e) => setPermState(e.target.value as PermissionPreviewState)}
-                className="sm:w-56"
-                options={[
-                  { value: 'default', label: 'Trạng thái: Chưa cấp quyền' },
-                  { value: 'granted', label: 'Trạng thái: Đã cấp quyền' },
-                  { value: 'denied', label: 'Trạng thái: Đã từ chối' },
-                  { value: 'unsupported', label: 'Trạng thái: Không hỗ trợ' },
-                  { value: 'disabled', label: 'Trạng thái: Đang tắt' },
-                ]}
-              />
-            </div>
-
-            {effectivePermState === 'granted' && (
-              <Alert tone="success">
-                Đã cấp quyền thông báo đẩy trên trình duyệt này. Bạn có thể gửi thông báo thử bên dưới.
-              </Alert>
-            )}
-            {effectivePermState === 'default' && (
-              <Alert tone="info">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span>Bạn chưa cấp quyền thông báo đẩy cho GROUPSYNC trên trình duyệt này.</span>
-                  <Button size="sm" onClick={requestBrowserPermission}>
-                    <Bell className="h-3.5 w-3.5" />
-                    Cấp quyền thông báo
-                  </Button>
-                </div>
-              </Alert>
-            )}
-            {effectivePermState === 'denied' && (
-              <Alert tone="warning" title="Quyền thông báo đang bị chặn trên trình duyệt">
-                <div className="mt-1 space-y-1 text-xs">
-                  <p>
-                    Hệ thống sẽ không tự ý hỏi lại để tránh làm phiền. Để bật lại, hãy làm theo 3 bước:
-                  </p>
-                  <ol className="list-decimal pl-4">
-                    <li>Nhấn vào biểu tượng ổ khóa / cài đặt trang web cạnh thanh địa chỉ URL.</li>
-                    <li>Tìm mục <strong>Thông báo (Notifications)</strong> và đổi sang <strong>Cho phép (Allow)</strong>.</li>
-                    <li>Tải lại trang để kích hoạt thông báo đẩy.</li>
-                  </ol>
-                </div>
-              </Alert>
-            )}
-            {effectivePermState === 'unsupported' && (
-              <Alert tone="danger">
-                Trình duyệt hoặc chế độ duyệt web hiện tại không hỗ trợ Web Push API. Bạn vẫn nhận
-                được đầy đủ thông báo bên trong Trung tâm thông báo của GROUPSYNC.
-              </Alert>
-            )}
-            {effectivePermState === 'disabled' && (
-              <Alert tone="warning">
-                Thông báo đang được tắt bởi người dùng. Bật lại công tắc bên dưới để tiếp tục nhận nhắc nhở.
-              </Alert>
-            )}
-          </Card>
-
           <Card className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-semibold">Tùy chọn kênh &amp; loại nhắc nhở</h2>
-              <Button size="sm" variant="secondary" onClick={sendTestNotification}>
-                <Send className="h-3.5 w-3.5" />
-                Gửi thông báo thử
-              </Button>
             </div>
 
             <div className="divide-y divide-[var(--color-border)]">
@@ -636,19 +634,14 @@ export function SettingsPage() {
           <Card className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold">Trạng thái mất kết nối (Offline State)</h3>
+                <h3 className="text-sm font-semibold">Kết nối mạng</h3>
                 <p className="text-xs text-[var(--color-text-secondary)]">
-                  Khi mất mạng, GROUPSYNC hiển thị cảnh báo rõ ràng và không giả định dữ liệu đã được đồng bộ.
+                  {offline ? "Trình duyệt đang ngoại tuyến." : "Trình duyệt có kết nối mạng. Cần kết nối máy chủ để lưu thay đổi."}
                 </p>
               </div>
-              <Switch
-                checked={previewOffline}
-                onChange={setPreviewOffline}
-                label="Xem thử cảnh báo mất mạng"
-              />
             </div>
 
-            {previewOffline && (
+            {offline && (
               <Alert tone="warning" title="Đang ngoại tuyến — Dữ liệu chưa được đồng bộ">
                 <div className="flex items-center gap-2 text-xs">
                   <WifiOff className="h-4 w-4 shrink-0" />
@@ -665,8 +658,7 @@ export function SettingsPage() {
             <div className="flex items-center gap-2 text-xs">
               <ShieldAlert className="h-4 w-4 shrink-0" />
               <span>
-                Chế độ PWA không yêu cầu xây dựng app native riêng trên App Store hay Google Play;
-                mọi cập nhật giao diện được đồng bộ tự động qua web.
+                Chưa hỗ trợ mở lịch ngoại tuyến hoặc nhận thông báo khi đóng ứng dụng.
               </span>
             </div>
           </Alert>
@@ -676,6 +668,8 @@ export function SettingsPage() {
       <Modal
         open={placeModalOpen}
         onClose={() => setPlaceModalOpen(false)}
+        formValues={[placeLabel, placeCategory, placeAddress, placeMode, placeBuffer]}
+        preventClose={savePlaceMutation.isPending}
         title={editingPlace ? 'Chỉnh sửa địa điểm thường xuyên' : 'Thêm địa điểm thường xuyên'}
         size="sm"
       >
@@ -744,10 +738,9 @@ export function SettingsPage() {
             </FormField>
           </div>
 
+          {savePlaceMutation.error && <Alert tone="danger">{savePlaceMutation.error.message}</Alert>}
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="secondary" onClick={() => setPlaceModalOpen(false)}>
-              Hủy
-            </Button>
+            <ModalCancelButton />
             <Button type="submit" loading={savePlaceMutation.isPending}>
               {editingPlace ? 'Cập nhật' : 'Lưu địa điểm'}
             </Button>
@@ -757,30 +750,40 @@ export function SettingsPage() {
 
       <ConfirmDialog
         open={Boolean(deletePlaceTarget)}
-        title="Xóa địa điểm thường xuyên"
-        description={`Bạn có chắc chắn muốn xóa "${deletePlaceTarget?.label}" khỏi danh sách địa điểm đã lưu?`}
+        title={`Xóa địa điểm “${deletePlaceTarget?.label ?? ''}”?`}
+        description="Địa điểm sẽ bị xóa khỏi danh sách địa điểm thường xuyên của bạn."
         confirmLabel="Xóa địa điểm"
         danger
-        loading={deletePlaceMutation.isPending}
         onCancel={() => setDeletePlaceTarget(null)}
-        onConfirm={() => deletePlaceTarget && deletePlaceMutation.mutate(deletePlaceTarget.id)}
+        onConfirm={async () => { if (deletePlaceTarget) await deletePlaceMutation.mutateAsync(deletePlaceTarget.id); }}
       />
 
-      <Modal open={pwOpen} onClose={() => setPwOpen(false)} title="Đổi mật khẩu" size="sm">
+      <Modal
+        open={pwOpen}
+        onClose={closePasswordForm}
+        title="Đổi mật khẩu"
+        size="sm"
+        preventClose={pwMutation.isPending}
+        formValues={[currentPassword, newPassword]}
+        footer={
+          <>
+            <ModalCancelButton />
+            <Button type="submit" form="change-password" loading={pwMutation.isPending}>Đổi mật khẩu</Button>
+          </>
+        }
+      >
         <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (newPassword.length < 8) {
-              toast.warning('Mật khẩu mới cần tối thiểu 8 ký tự.');
-              return;
-            }
-            pwMutation.mutate();
-          }}
+          id="change-password"
+          onSubmit={submitPassword}
           className="space-y-4"
         >
+          <p className="text-sm text-[var(--color-text-secondary)]">Nhập mật khẩu hiện tại để xác nhận. Dùng mật khẩu mới cho lần đăng nhập tiếp theo.</p>
+          {(passwordError || pwMutation.error) && <Alert tone="danger">{passwordError || pwMutation.error?.message}</Alert>}
           <FormField label="Mật khẩu hiện tại" required>
             <Input
               type="password"
+              aria-label="Mật khẩu hiện tại"
+              autoComplete="current-password"
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
             />
@@ -788,19 +791,13 @@ export function SettingsPage() {
           <FormField label="Mật khẩu mới" required>
             <Input
               type="password"
+              aria-label="Mật khẩu mới"
+              autoComplete="new-password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder="Tối thiểu 8 ký tự"
             />
           </FormField>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="secondary" onClick={() => setPwOpen(false)}>
-              Hủy
-            </Button>
-            <Button type="submit" loading={pwMutation.isPending}>
-              Cập nhật mật khẩu
-            </Button>
-          </div>
         </form>
       </Modal>
 

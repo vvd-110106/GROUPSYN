@@ -36,4 +36,5 @@ export interface NormalizedApiError {
   message: string;
   fieldErrors?: FieldErrorItem[];
   traceId?: string;
+  retryAfterSeconds?: number;
 }

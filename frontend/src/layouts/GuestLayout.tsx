@@ -1,17 +1,18 @@
-import { CalendarRange, Moon, Sun } from 'lucide-react';
-import { Link, Outlet } from 'react-router-dom';
+import { CalendarRange } from 'lucide-react';
+import { Link, Outlet, useParams } from 'react-router-dom';
+import { ThemeToggle } from '@/components/ui';
 import { ROUTES } from '@/constants/routes';
-import { useThemeStore } from '@/stores/themeStore';
+import { useAuthStore } from '@/stores/authStore';
 
 export function GuestLayout() {
-  const { mode, toggleMode } = useThemeStore();
-
+  const { token } = useParams();
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   return (
     <div className="flex min-h-screen flex-col bg-[var(--color-bg-canvas)]">
       <header className="gs-glass sticky top-0 z-20 border-b border-[var(--color-border)]">
         <div className="mx-auto flex h-[var(--header-height)] max-w-5xl items-center justify-between px-4 md:px-6">
           <Link to={ROUTES.LANDING} className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[image:var(--gradient-ai)] text-white shadow-xs">
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--color-brand-action)] text-white">
               <CalendarRange className="h-4 w-4" />
             </span>
             <div className="flex items-center gap-2">
@@ -23,19 +24,13 @@ export function GuestLayout() {
           </Link>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={toggleMode}
-              aria-label="Chuyển giao diện sáng tối"
-              className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-2 text-[var(--color-text-secondary)] transition hover:bg-[var(--color-bg-elevated)]"
-            >
-              {mode === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
+            <ThemeToggle />
             <Link
-              to={ROUTES.LOGIN}
-              className="whitespace-nowrap rounded-lg bg-[var(--color-primary)] px-3.5 py-1.5 text-sm font-medium text-white shadow-xs transition hover:bg-[var(--color-primary-hover)]"
+              to={isAuthenticated ? ROUTES.GROUPS : ROUTES.LOGIN}
+              state={!isAuthenticated && token ? { inviteToken: token } : undefined}
+              className="whitespace-nowrap rounded-lg bg-[var(--color-brand-action)] px-3.5 py-1.5 text-sm font-medium text-white transition hover:bg-[var(--color-brand-action-hover)]"
             >
-              Đăng nhập
+              {isAuthenticated ? 'Nhóm của tôi' : 'Đăng nhập'}
             </Link>
           </div>
         </div>

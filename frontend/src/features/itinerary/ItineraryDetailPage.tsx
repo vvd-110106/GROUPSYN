@@ -1,41 +1,30 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { format } from 'date-fns';
 import {
-  AlertTriangle,
   ArrowDown,
-  ArrowRight,
   ArrowUp,
   Calendar,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Cloud,
   CloudRain,
   GripVertical,
-  Loader2,
   Lock,
   MapPin,
   Pencil,
   Plus,
   RefreshCw,
-  Route,
   Sparkles,
   Sun,
   Trash2,
   Unlock,
   Wind,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip as ReTooltip } from 'recharts';
 import { AiInsightCard, SmartReplanningModal, type ReplanScenario } from '@/components/ai';
 import { SmartImage } from '@/components/media/SmartImage';
 import { resolveItineraryCover, resolvePlaceMedia } from '@/components/media/mediaCatalog';
-import {
-  getTransportIcon,
-  getTransportLabel,
-  TRANSPORT_OPTIONS,
-} from '@/components/travel/travelUtils';
+import { env } from '@/app/env';
 import {
   Alert,
   Avatar,
@@ -43,18 +32,22 @@ import {
   Breadcrumb,
   Button,
   Card,
+  ConfirmDialog,
   FormField,
   Input,
   Modal,
+  ModalCancelButton,
+  PaginatedList,
   Select,
+  Skeleton,
   Tabs,
   useToast,
 } from '@/components/ui';
 import { ROUTES } from '@/constants/routes';
 import { itinerariesApi } from '@/services/endpoints/itineraries.api';
-import type { BudgetCategory, ItineraryItemDto, RsvpResponse } from '@/types/itinerary';
-import type { ItineraryTravelLegDto, TransportMode } from '@/types/travel';
+import type { BudgetCategory, BudgetItemDto, BudgetSummaryDto, ItineraryItemDto, RsvpResponse } from '@/types/itinerary';
 import { formatVnd } from '@/utils/format';
+import { itineraryClock, itineraryInstant } from '@/utils/itineraryTime';
 
 const BUDGET_CATEGORY_META: Record<BudgetCategory, { label: string; color: string }> = {
   FOOD: { label: 'Ăn uống', color: '#4f46e5' },
@@ -72,62 +65,20 @@ const CHART_TOOLTIP_STYLE = {
   fontSize: '12px',
 };
 
-function estimateLeg(
-  from: ItineraryItemDto,
-  to: ItineraryItemDto,
-  mode: TransportMode,
-): ItineraryTravelLegDto {
-  const fromPlace = from.placeName || from.address || from.title;
-  const toPlace = to.placeName || to.address || to.title;
-  const distanceKm = toPlace.includes('Lò Đúc') ? 4.2 : toPlace.includes('Yên Sở') ? 7.8 : 2.6;
-  const speedMap: Record<TransportMode, number> = {
-    MOTORBIKE: 24,
-    CAR: 20,
-    PUBLIC_TRANSIT: 15,
-    BICYCLE: 13,
-    WALKING: 5,
-    OTHER: 18,
-  };
-  const durationMinutes =
-    mode === 'MOTORBIKE' && distanceKm === 4.2
-      ? 22
-      : Math.max(6, Math.round((distanceKm / speedMap[mode]) * 60));
-
-  const prevEndMs = new Date(from.endTimeUtc).getTime();
-  const nextStartMs = new Date(to.startTimeUtc).getTime();
-  const availableGapMinutes = Math.round((nextStartMs - prevEndMs) / 60_000);
-  const feasible = availableGapMinutes >= durationMinutes;
-  const shortageMinutes = feasible ? 0 : durationMinutes - Math.max(0, availableGapMinutes);
-
-  return {
-    fromItemId: from.id,
-    toItemId: to.id,
-    fromPlace,
-    toPlace,
-    distanceKm,
-    transportMode: mode,
-    durationMinutes,
-    departureTimeUtc: from.endTimeUtc,
-    arrivalTimeUtc: new Date(prevEndMs + durationMinutes * 60_000).toISOString(),
-    availableGapMinutes,
-    feasible,
-    shortageMinutes,
-    dataSource: mode === 'OTHER' ? 'UNSUPPORTED' : 'OPENROUTESERVICE',
-  };
+function amountError(value: string) {
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    return 'Nhập số nguyên từ 0 đến 9.007.199.254.740.991 đồng.';
+  }
 }
 
 export function ItineraryDetailPage() {
   const { itineraryId } = useParams();
-  const id = Number(itineraryId || 1);
+  const id = Number(itineraryId);
   const toast = useToast();
   const queryClient = useQueryClient();
 
   const [tab, setTab] = useState('timeline');
   const [dragId, setDragId] = useState<number | null>(null);
-
-  const [legModes, setLegModes] = useState<Record<string, TransportMode>>({});
-  const [expandedLegs, setExpandedLegs] = useState<Record<string, boolean>>({});
-  const [recalculatingTravel, setRecalculatingTravel] = useState(false);
 
   const [editItem, setEditItem] = useState<ItineraryItemDto | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -137,53 +88,69 @@ export function ItineraryDetailPage() {
   const [editCost, setEditCost] = useState('0');
 
   const [budgetItemOpen, setBudgetItemOpen] = useState(false);
+  const [budgetSettingsOpen, setBudgetSettingsOpen] = useState(false);
+  const [bEditId, setBEditId] = useState<number | null>(null);
   const [bTitle, setBTitle] = useState('');
   const [bCategory, setBCategory] = useState<BudgetCategory>('FOOD');
-  const [bAmount, setBAmount] = useState('150000');
+  const [bAmount, setBAmount] = useState('');
+  const [bActual, setBActual] = useState('');
+  const [bLimit, setBLimit] = useState('');
+  const [bCount, setBCount] = useState('1');
+  const budgetSubmitting = useRef(false);
+  const [validateBudget, setValidateBudget] = useState(false);
+  const titleError = !bTitle.trim() ? 'Vui lòng nhập tên hạng mục.' : undefined;
+  const estimateError = bAmount === '' ? undefined : amountError(bAmount);
+  const actualError = bActual === '' ? undefined : amountError(bActual);
+  const limitError = amountError(bLimit);
+  const countError = /^\d+$/.test(bCount) && Number(bCount) >= 1 && Number(bCount) <= 32767
+    ? undefined : 'Nhập số người là số nguyên từ 1 đến 32.767.';
 
   const [newTask, setNewTask] = useState('');
-  const [newAssignee, setNewAssignee] = useState('Minh Nguyễn');
+  const [newAssignee, setNewAssignee] = useState('');
 
   const [rsvpStatus, setRsvpStatus] = useState<RsvpResponse>('GOING');
   const [rsvpNote, setRsvpNote] = useState('');
   const [replanOpen, setReplanOpen] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [removeActivity, setRemoveActivity] = useState<ItineraryItemDto | null>(null);
+  const [removeExpense, setRemoveExpense] = useState<{ id: number; title: string } | null>(null);
 
-  const { data: itinerary } = useQuery({
+  const { data: itinerary, isPending, error: planError } = useQuery({
     queryKey: ['itinerary', id],
     queryFn: () => itinerariesApi.detail(id),
+    retry: false,
   });
-  const { data: budget } = useQuery({
+  const realPlan = typeof itinerary?.canConfirm === 'boolean';
+  const demoExtras = env.apiMode === 'mock' && !!itinerary && !realPlan;
+  const { data: budget, error: budgetError, isPending: budgetLoading, refetch: reloadBudget } = useQuery({
     queryKey: ['itinerary-budget', id],
     queryFn: () => itinerariesApi.budget(id),
+    enabled: !!itinerary,
+    retry: false,
   });
   const { data: checklist = [] } = useQuery({
     queryKey: ['itinerary-checklist', id],
     queryFn: () => itinerariesApi.checklist(id),
+    enabled: demoExtras,
   });
   const { data: rsvps = [] } = useQuery({
     queryKey: ['itinerary-rsvps', id],
     queryFn: () => itinerariesApi.rsvps(id),
+    enabled: demoExtras,
   });
   const { data: weather } = useQuery({
     queryKey: ['itinerary-weather', id],
     queryFn: () => itinerariesApi.weather(id),
+    enabled: demoExtras,
   });
-
-  const legs = useMemo(() => {
-    if (!itinerary || itinerary.items.length < 2) return [];
-    return itinerary.items.slice(0, -1).map((item, idx) => {
-      const next = itinerary.items[idx + 1];
-      const key = `${item.id}-${next.id}`;
-      const mode = legModes[key] || 'MOTORBIKE';
-      return { key, leg: estimateLeg(item, next, mode) };
-    });
-  }, [itinerary, legModes]);
 
   const budgetBreakdown = useMemo(() => {
     if (!budget) return [];
     const grouped: Record<string, number> = {};
     for (const item of budget.items) {
-      grouped[item.category] = (grouped[item.category] || 0) + item.estimatedAmount;
+      if (item.estimatedAmount != null && item.estimatedAmount > 0) {
+        grouped[item.category] = (grouped[item.category] || 0) + item.estimatedAmount;
+      }
     }
     return Object.entries(grouped).map(([category, amount]) => {
       const meta = BUDGET_CATEGORY_META[category as BudgetCategory] || BUDGET_CATEGORY_META.OTHER;
@@ -196,80 +163,122 @@ export function ItineraryDetailPage() {
     });
   }, [budget]);
 
-  function triggerRecalcBanner() {
-    setRecalculatingTravel(true);
-    window.setTimeout(() => setRecalculatingTravel(false), 600);
-  }
-
   const lockMutation = useMutation({
     mutationFn: ({ itemId, locked }: { itemId: number; locked: boolean }) =>
       itinerariesApi.toggleLock(id, itemId, locked),
-    onSuccess: (_, vars) => {
-      queryClient.invalidateQueries({ queryKey: ['itinerary', id] });
+    onSuccess: async (saved, vars) => {
+      await queryClient.cancelQueries({ queryKey: ['itinerary', id] });
+      queryClient.setQueryData(['itinerary', id], saved);
+      queryClient.invalidateQueries({ queryKey: ['itineraries'] });
       toast.info(vars.locked ? 'Đã khóa hoạt động này.' : 'Đã mở khóa hoạt động.');
     },
+    onError: (error) => toast.error(error.message),
   });
 
   const reorderMutation = useMutation({
     mutationFn: (itemIds: number[]) => itinerariesApi.reorderItems(id, itemIds),
-    onSuccess: () => {
-      triggerRecalcBanner();
-      queryClient.invalidateQueries({ queryKey: ['itinerary', id] });
-      toast.success('Đã cập nhật thứ tự và tính lại chặng di chuyển.');
+    onSuccess: (saved) => {
+      queryClient.setQueryData(['itinerary', id], saved);
+      queryClient.invalidateQueries({ queryKey: ['itineraries'] });
+      toast.success('Đã cập nhật thứ tự hoạt động.');
     },
+    onError: (error) => toast.error(error.message),
   });
 
   const updateItemMutation = useMutation({
     mutationFn: ({ itemId, patch }: { itemId: number; patch: Partial<ItineraryItemDto> }) =>
       itinerariesApi.updateItem(id, itemId, patch),
-    onSuccess: () => {
-      triggerRecalcBanner();
-      queryClient.invalidateQueries({ queryKey: ['itinerary', id] });
-      toast.success('Đã cập nhật hoạt động và tính lại chặng di chuyển.');
+    onSuccess: (saved) => {
+      queryClient.setQueryData(['itinerary', id], saved);
+      queryClient.invalidateQueries({ queryKey: ['itineraries'] });
+      toast.success('Đã cập nhật hoạt động.');
       setEditItem(null);
+    },
+  });
+
+  const confirmPlan = useMutation({
+    mutationFn: () => itinerariesApi.confirm(id),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(['itinerary', id], saved);
+      queryClient.invalidateQueries({ queryKey: ['itineraries'] });
+      toast.success('Đã xác nhận lịch trình.');
     },
   });
 
   const regenMutation = useMutation({
     mutationFn: () => itinerariesApi.regenerateUnlocked(id),
-    onSuccess: () => {
-      triggerRecalcBanner();
+    onSuccess: async ({ plan, message }) => {
+      await queryClient.cancelQueries({ queryKey: ['itinerary', id] });
+      queryClient.setQueryData(['itinerary', id], plan);
+      queryClient.invalidateQueries({ queryKey: ['itineraries'] });
+      toast.success(message === 'OK' ? 'Đã tạo lại phần chưa khóa.' : message);
+    },
+    onError: () => {
       queryClient.invalidateQueries({ queryKey: ['itinerary', id] });
-      toast.success('AI đã tái tạo các hoạt động chưa khóa!');
     },
   });
 
   const removeItemMutation = useMutation({
     mutationFn: (itemId: number) => itinerariesApi.removeItem(id, itemId),
-    onSuccess: () => {
-      triggerRecalcBanner();
-      queryClient.invalidateQueries({ queryKey: ['itinerary', id] });
+    onSuccess: (saved) => {
+      queryClient.setQueryData(['itinerary', id], saved);
+      queryClient.invalidateQueries({ queryKey: ['itineraries'] });
       toast.info('Đã xóa hoạt động khỏi lịch trình.');
     },
   });
+  const timelineBusy = lockMutation.isPending || regenMutation.isPending || reorderMutation.isPending
+    || updateItemMutation.isPending || removeItemMutation.isPending || confirmPlan.isPending;
+  const unlockedCount = itinerary?.items.filter((item) => !item.locked).length ?? 0;
 
-  const addBudgetMutation = useMutation({
+  async function displayBudget(updated: BudgetSummaryDto) {
+    await queryClient.cancelQueries({ queryKey: ['itinerary-budget', id] });
+    queryClient.setQueryData(['itinerary-budget', id], updated);
+  }
+
+  const saveBudgetItem = useMutation({
     mutationFn: () =>
-      itinerariesApi.addBudgetItem(id, {
+      itinerariesApi.saveBudgetItem(id, bEditId, {
         title: bTitle.trim(),
         category: bCategory,
-        estimatedAmount: Number(bAmount) || 0,
+        estimatedAmount: bAmount === '' ? null : Number(bAmount),
+        actualAmount: bActual === '' ? null : Number(bActual),
       }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['itinerary-budget', id] });
-      toast.success('Đã thêm khoản chi vào ngân sách!');
-      setBTitle('');
+    onSuccess: async (updated) => {
+      await displayBudget(updated);
+      toast.success(bEditId == null ? 'Đã thêm khoản chi.' : 'Đã cập nhật khoản chi.');
       setBudgetItemOpen(false);
     },
+    onSettled: () => { budgetSubmitting.current = false; },
   });
 
   const deleteBudgetMutation = useMutation({
     mutationFn: (itemId: number) => itinerariesApi.removeBudgetItem(id, itemId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['itinerary-budget', id] });
+    onSuccess: async (updated) => {
+      await displayBudget(updated);
       toast.info('Đã xóa khoản chi.');
     },
   });
+
+  const updateBudgetSettings = useMutation({
+    mutationFn: () => itinerariesApi.updateBudgetConfig(id, { budgetLimit: Number(bLimit), participantCount: Number(bCount) }),
+    onSuccess: async (updated) => {
+      await displayBudget(updated);
+      toast.success('Đã cập nhật ngân sách.');
+      setBudgetSettingsOpen(false);
+    },
+    onSettled: () => { budgetSubmitting.current = false; },
+  });
+
+  function openBudgetItem(item?: BudgetItemDto) {
+    setValidateBudget(false);
+    saveBudgetItem.reset();
+    setBEditId(item?.id ?? null);
+    setBTitle(item?.title ?? '');
+    setBCategory(item?.category ?? 'FOOD');
+    setBAmount(item?.estimatedAmount == null ? '' : String(item.estimatedAmount));
+    setBActual(item?.actualAmount == null ? '' : String(item.actualAmount));
+    setBudgetItemOpen(true);
+  }
 
   const addCheckMutation = useMutation({
     mutationFn: () =>
@@ -296,7 +305,7 @@ export function ItineraryDetailPage() {
   });
 
   function moveItem(index: number, delta: -1 | 1) {
-    if (!itinerary) return;
+    if (!itinerary || timelineBusy) return;
     const nextIdx = index + delta;
     if (nextIdx < 0 || nextIdx >= itinerary.items.length) return;
     const arr = [...itinerary.items];
@@ -306,7 +315,7 @@ export function ItineraryDetailPage() {
   }
 
   function handleDrop(targetId: number) {
-    if (!itinerary || dragId === null || dragId === targetId) return;
+    if (!itinerary || timelineBusy || dragId === null || dragId === targetId) return;
     const arr = [...itinerary.items];
     const fromIdx = arr.findIndex((i) => i.id === dragId);
     const toIdx = arr.findIndex((i) => i.id === targetId);
@@ -318,36 +327,29 @@ export function ItineraryDetailPage() {
   }
 
   function openEditActivity(item: ItineraryItemDto) {
+    updateItemMutation.reset();
     setEditItem(item);
     setEditTitle(item.title);
     setEditPlace(item.placeName || '');
-    setEditStart(format(new Date(item.startTimeUtc), 'HH:mm'));
-    setEditEnd(format(new Date(item.endTimeUtc), 'HH:mm'));
+    setEditStart(itineraryClock(item.startTimeUtc));
+    setEditEnd(itineraryClock(item.endTimeUtc));
     setEditCost(String(item.estimatedCost));
   }
 
-  const budgetPct = budget
-    ? Math.min(100, Math.round((budget.totalEstimated / Math.max(1, budget.budgetLimit)) * 100))
-    : 0;
+  const budgetPct = budget?.usagePercent ?? 0;
   const checklistDoneCount = checklist.filter((c) => c.done).length;
   const checklistPct = checklist.length
     ? Math.round((checklistDoneCount / checklist.length) * 100)
     : 0;
-  const infeasibleCount = legs.filter((l) => !l.leg.feasible).length;
-
   const replanScenario = useMemo<ReplanScenario | null>(() => {
     if (!itinerary) return null;
     const lockedCount = itinerary.items.filter((i) => i.locked).length;
     const unlockedCount = itinerary.items.length - lockedCount;
     const rainHigh = Boolean(weather && weather.rainProbability >= 50);
 
-    let triggerLabel = 'Tối ưu lộ trình';
-    let reason =
-      'Cân đối lại các điểm dừng chưa khóa để rút ngắn quãng đường và giữ trải nghiệm liền mạch.';
-    if (infeasibleCount > 0) {
-      triggerLabel = 'Thiếu thời gian di chuyển';
-      reason = `Có ${infeasibleCount} chặng di chuyển hiện chưa đủ thời gian chuyển tiếp giữa hai hoạt động.`;
-    } else if (budget?.overBudget) {
+    let triggerLabel = 'Điều chỉnh lịch trình';
+    let reason = 'Xem lại các hoạt động chưa khóa.';
+    if (budget?.overBudget) {
       triggerLabel = 'Vượt ngân sách dự kiến';
       reason = `Chi phí hiện tại (${formatVnd(budget.totalEstimated)}) đang vượt hạn mức ${formatVnd(
         budget.budgetLimit,
@@ -363,9 +365,6 @@ export function ItineraryDetailPage() {
       reason,
       currentPlanSummary: [
         `${itinerary.items.length} hoạt động (${lockedCount} đã khóa, ${unlockedCount} chưa khóa)`,
-        infeasibleCount > 0
-          ? `${infeasibleCount} chặng thiếu thời gian di chuyển`
-          : 'Các chặng di chuyển đang ổn định',
         `Ngân sách dự kiến: ${formatVnd(budget?.totalEstimated || 0)}`,
       ],
       proposedPlanSummary: [
@@ -382,10 +381,13 @@ export function ItineraryDetailPage() {
           ? 'Chỉ cập nhật phần chưa khóa sau khi bạn xác nhận; không thay đổi các mục đã khóa.'
           : 'Tất cả hoạt động đang được khóa — hãy mở khóa ít nhất 1 mục nếu muốn AI tái tạo.',
     };
-  }, [itinerary, weather, infeasibleCount, budget]);
+  }, [itinerary, weather, budget]);
+
+  if (isPending) return <p role="status">Đang tải lịch trình…</p>;
+  if (planError) return <Alert tone="danger">{planError.message}</Alert>;
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5">
       <Breadcrumb
         items={[
           { label: 'Lịch trình AI', to: ROUTES.ITINERARIES },
@@ -393,7 +395,6 @@ export function ItineraryDetailPage() {
         ]}
       />
 
-      {/* Cover Hero Banner */}
       <Card padding="none" className="overflow-hidden">
         <div className="relative h-40 w-full sm:h-48">
           <SmartImage
@@ -409,20 +410,17 @@ export function ItineraryDetailPage() {
           <div className="absolute inset-x-4 bottom-4 flex flex-col justify-between gap-3 sm:inset-x-6 sm:flex-row sm:items-end">
             <div className="text-white">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl font-bold tracking-tight sm:text-2xl">
+                <h1 className="gs-page-title">
                   {itinerary?.title || 'Chi tiết lịch trình'}
                 </h1>
-                {itinerary?.aiGenerated && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-ai-accent)] px-2.5 py-0.5 text-xs font-semibold text-white">
-                    <Sparkles className="h-3 w-3" />
-                    AI Planner
-                  </span>
-                )}
+                {realPlan && <Badge tone={itinerary?.status === 'CONFIRMED' ? 'success' : 'warning'}>
+                  {itinerary?.status === 'CONFIRMED' ? 'Đã xác nhận' : 'Bản nháp'}
+                </Badge>}
               </div>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-200 sm:text-sm">
                 <span className="inline-flex items-center gap-1">
                   <MapPin className="h-3.5 w-3.5 text-indigo-300" />
-                  {itinerary?.destination || 'Hà Nội'}
+                  {itinerary?.destination || 'Chưa có điểm đến'}
                 </span>
                 <span className="inline-flex items-center gap-1 tabular-nums">
                   <Calendar className="h-3.5 w-3.5 text-indigo-300" />
@@ -432,67 +430,71 @@ export function ItineraryDetailPage() {
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-2">
+            {realPlan && itinerary?.canConfirm && itinerary.status === 'DRAFT' && (
+              <Button variant="ai" size="sm" disabled={timelineBusy} onClick={() => setConfirmOpen(true)}>Xác nhận lịch trình</Button>
+            )}
+            {demoExtras && <div className="flex flex-wrap gap-2">
               <Button variant="secondary" size="sm" onClick={() => setReplanOpen(true)}>
                 <Sparkles className="h-4 w-4 text-[var(--color-ai-accent)]" />
-                Đề xuất điều chỉnh (AI)
+                Đề xuất điều chỉnh
               </Button>
               <Button
                 variant="ai"
                 size="sm"
                 loading={regenMutation.isPending}
-                onClick={() => regenMutation.mutate()}
+                disabled={timelineBusy || unlockedCount === 0}
+                onClick={() => setReplanOpen(true)}
               >
                 <RefreshCw className="h-4 w-4" />
                 Tạo lại phần chưa khóa (AI)
               </Button>
-            </div>
+            </div>}
           </div>
         </div>
       </Card>
 
-      <Tabs
+      {itinerary && <Tabs
         activeKey={tab}
         onChange={setTab}
         items={[
           { key: 'timeline', label: 'Lịch trình' },
           { key: 'budget', label: 'Ngân sách' },
-          { key: 'checklist', label: `Checklist (${checklist.length})` },
-          { key: 'rsvp', label: `RSVP (${rsvps.length})` },
-          { key: 'weather', label: 'Thời tiết' },
+          ...(demoExtras ? [
+            { key: 'checklist', label: `Checklist (${checklist.length})` },
+            { key: 'rsvp', label: `RSVP (${rsvps.length})` },
+            { key: 'weather', label: 'Thời tiết' },
+          ] : []),
         ]}
-      />
+      />}
 
       {tab === 'timeline' && itinerary && (
         <div className="grid gap-6 lg:grid-cols-12">
           <div className="space-y-3 lg:col-span-8">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-[var(--color-text-secondary)]">
-                Kéo thả hoặc nhấn nút sửa để điều chỉnh hoạt động. Các chặng di chuyển giữa hoạt
-                động được tính tự động.
+                Giờ Việt Nam. Khoảng trống giữa hai hoạt động chưa tính thời gian di chuyển.
               </p>
-              {recalculatingTravel && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-primary-soft)] px-2.5 py-1 text-xs font-medium text-[var(--color-primary)]">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Đang tính toán lại lịch trình...
-                </span>
+              {realPlan && (
+                <Button variant="ai" size="sm" loading={regenMutation.isPending}
+                  disabled={timelineBusy || unlockedCount === 0} onClick={() => setReplanOpen(true)}>
+                  <RefreshCw className="h-4 w-4" />
+                  Tạo lại phần chưa khóa
+                </Button>
               )}
             </div>
 
-            {(infeasibleCount > 0 || budget?.overBudget || (weather && weather.rainProbability >= 50)) && (
+            {demoExtras && (budget?.overBudget || (weather && weather.rainProbability >= 50)) && (
               <AiInsightCard
                 withMascot
                 phase="MVP_ACTIVE"
                 title="AI Smart Replanning · Phát hiện điểm cần tối ưu"
                 summary={
-                  infeasibleCount > 0
-                    ? `Có ${infeasibleCount} chặng di chuyển đang thiếu thời gian chuyển tiếp.`
-                    : budget?.overBudget
+                  budget?.overBudget
                       ? 'Chi phí dự kiến đang vượt hạn mức ngân sách đã đặt.'
                       : 'Thời tiết có khả năng mưa — nên cân nhắc hoạt động trong nhà.'
                 }
                 actions={
-                  <Button size="sm" variant="ai" onClick={() => setReplanOpen(true)}>
+                  <Button size="sm" variant="ai" disabled={timelineBusy || unlockedCount === 0} onClick={() => setReplanOpen(true)}>
                     <Sparkles className="h-3.5 w-3.5" />
                     So sánh phương án thay thế
                   </Button>
@@ -500,207 +502,161 @@ export function ItineraryDetailPage() {
               />
             )}
 
-            {itinerary.items.map((item, idx) => {
-              const legInfo = legs[idx];
-              const leg = legInfo?.leg;
-              const isExpanded = legInfo ? Boolean(expandedLegs[legInfo.key]) : false;
-              const LegIcon = leg ? getTransportIcon(leg.transportMode) : Route;
-              const itemMedia = resolvePlaceMedia({
-                name: item.placeName || item.title,
-                category: item.category,
-                imageUrl: item.thumbnailUrl,
-                imageSource: item.imageSource,
-              });
-
-              return (
-                <div key={item.id} className="space-y-2">
-                  <div
-                    draggable
-                    onDragStart={() => setDragId(item.id)}
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={() => handleDrop(item.id)}
-                    className={`rounded-2xl border bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-xs)] transition ${
-                      item.locked
-                        ? 'border-[var(--color-primary)]/50 bg-[var(--color-primary-soft)]/20'
-                        : 'border-[var(--color-border)] hover:border-[var(--color-border-strong)]'
-                    }`}
-                  >
-                    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-                      <div className="flex items-start gap-3">
-                        <GripVertical className="mt-1 h-4 w-4 shrink-0 cursor-grab text-[var(--color-text-muted)]" />
-                        <div className="hidden h-16 w-20 shrink-0 overflow-hidden rounded-xl border border-[var(--color-border)] sm:block">
-                          <SmartImage
-                            src={itemMedia.url}
-                            alt={item.placeName || item.title}
-                            aspect="4/3"
-                            className="h-full w-full"
-                          />
+            <PaginatedList key={id} items={itinerary.items} pageSize={5} label="Phân trang hoạt động lịch trình">
+              {(visibleItems, firstIndex) => (
+                <div className="space-y-4" aria-busy={regenMutation.isPending}>
+                  {visibleItems.map((item, index) => {
+                    if (regenMutation.isPending && !item.locked) {
+                      return (
+                        <div key={item.id} className="space-y-3 rounded-2xl border border-[var(--color-border)] p-4"
+                          aria-label={`Đang tạo lại ${item.title}`}>
+                          <Skeleton className="h-6 w-2/3" />
+                          <Skeleton className="h-4 w-1/2" />
                         </div>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-md bg-[var(--color-primary-soft)] px-2 py-0.5 text-xs font-bold text-[var(--color-primary)] tabular-nums">
-                              {format(new Date(item.startTimeUtc), 'HH:mm')} –{' '}
-                              {format(new Date(item.endTimeUtc), 'HH:mm')}
-                            </span>
-                            <h3 className="text-sm font-semibold">{item.title}</h3>
-                            {item.locked && <Badge tone="primary">Đã khóa</Badge>}
-                          </div>
-                          {item.placeName && (
-                            <p className="mt-1.5 flex items-center gap-1 text-xs text-[var(--color-text-secondary)]">
-                              <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" />
-                              <span>
-                                {item.placeName}
-                                {item.address ? ` · ${item.address}` : ''}
-                              </span>
-                            </p>
-                          )}
-                          {item.notes && (
-                            <p className="mt-1 text-xs text-[var(--color-text-muted)]">{item.notes}</p>
-                          )}
-                        </div>
-                      </div>
+                      );
+                    }
+                    const idx = firstIndex + index;
+                    const next = itinerary.items[idx + 1];
+                    const gap = next && Math.floor((Date.parse(next.startTimeUtc) - Date.parse(item.endTimeUtc)) / 60_000);
+                    const itemMedia = resolvePlaceMedia({
+                      name: item.placeName || item.title,
+                      category: item.category,
+                      imageUrl: item.thumbnailUrl,
+                      imageSource: item.imageSource,
+                    });
 
-                      <div className="flex shrink-0 items-center justify-between gap-2 sm:flex-col sm:items-end">
-                        <span className="text-sm font-bold text-[var(--color-text-primary)] tabular-nums">
-                          {formatVnd(item.estimatedCost)}
-                        </span>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            aria-label="Sửa hoạt động"
-                            onClick={() => openEditActivity(item)}
-                            className="rounded-lg p-1.5 hover:bg-[var(--color-bg-elevated)]"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label="Lên trên"
-                            disabled={idx === 0}
-                            onClick={() => moveItem(idx, -1)}
-                            className="rounded-lg p-1.5 hover:bg-[var(--color-bg-elevated)] disabled:opacity-30"
-                          >
-                            <ArrowUp className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label="Xuống dưới"
-                            disabled={idx === itinerary.items.length - 1}
-                            onClick={() => moveItem(idx, 1)}
-                            className="rounded-lg p-1.5 hover:bg-[var(--color-bg-elevated)] disabled:opacity-30"
-                          >
-                            <ArrowDown className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={item.locked ? 'Mở khóa' : 'Khóa hoạt động'}
-                            onClick={() => lockMutation.mutate({ itemId: item.id, locked: !item.locked })}
-                            className={`rounded-lg p-1.5 transition ${
-                              item.locked
-                                ? 'bg-[var(--color-primary)] text-white'
-                                : 'hover:bg-[var(--color-bg-elevated)]'
-                            }`}
-                          >
-                            {item.locked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-                          </button>
-                          <button
-                            type="button"
-                            aria-label="Xóa hoạt động"
-                            onClick={() => removeItemMutation.mutate(item.id)}
-                            className="rounded-lg p-1.5 text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {legInfo && leg && (
-                    <div
-                      className={`ml-4 rounded-xl border border-dashed px-3.5 py-2.5 text-xs ${
-                        leg.feasible
-                          ? 'border-[var(--color-border-strong)] bg-[var(--color-bg-elevated)]/55'
-                          : 'border-[var(--color-warning)] bg-[var(--color-warning-soft)]/70'
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedLegs((prev) => ({ ...prev, [legInfo.key]: !isExpanded }))
-                          }
-                          className="flex flex-wrap items-center gap-2 text-left font-medium"
+                    return (
+                      <div key={item.id} className="space-y-2">
+                        <div
+                          role="region"
+                          aria-label={item.title}
+                          draggable={!timelineBusy}
+                          onDragStart={() => setDragId(item.id)}
+                          onDragOver={(e) => e.preventDefault()}
+                          onDrop={() => handleDrop(item.id)}
+                          className={`rounded-2xl border bg-[var(--color-bg-surface)] p-4 shadow-[var(--shadow-xs)] transition ${
+                            item.locked
+                              ? 'border-[var(--color-primary)]/50 bg-[var(--color-primary-soft)]/20'
+                              : 'border-[var(--color-border)] hover:border-[var(--color-border-strong)]'
+                          }`}
                         >
-                          <LegIcon className="h-3.5 w-3.5 text-[var(--color-primary)]" />
-                          <span>
-                            Di chuyển {leg.distanceKm} km · {leg.durationMinutes} phút (
-                            {getTransportLabel(leg.transportMode)})
-                          </span>
-                          {!leg.feasible ? (
-                            <Badge tone="warning">
-                              Thiếu {leg.shortageMinutes} phút di chuyển
-                            </Badge>
-                          ) : (
-                            <Badge tone="success">Khả thi</Badge>
-                          )}
-                          {isExpanded ? (
-                            <ChevronUp className="h-3.5 w-3.5" />
-                          ) : (
-                            <ChevronDown className="h-3.5 w-3.5" />
-                          )}
-                        </button>
+                          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                            <div className="flex items-start gap-3">
+                              <GripVertical className="mt-1 h-4 w-4 shrink-0 cursor-grab text-[var(--color-text-muted)]" />
+                              <div className="hidden h-16 w-20 shrink-0 overflow-hidden rounded-xl border border-[var(--color-border)] sm:block">
+                                <SmartImage
+                                  src={itemMedia.url}
+                                  alt={item.placeName || item.title}
+                                  aspect="4/3"
+                                  className="h-full w-full"
+                                />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="rounded-md bg-[var(--color-primary-soft)] px-2 py-0.5 text-xs font-bold text-[var(--color-primary)] tabular-nums">
+                                    {itineraryClock(item.startTimeUtc)} – {itineraryClock(item.endTimeUtc)}
+                                  </span>
+                                  <h3 className="text-sm font-semibold">{item.title}</h3>
+                                  {item.locked && <Badge tone="primary">Đã khóa</Badge>}
+                                </div>
+                                {item.placeName && (
+                                  <p className="mt-1.5 flex items-center gap-1 text-xs text-[var(--color-text-secondary)]">
+                                    <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" />
+                                    <span>
+                                      {item.placeName}
+                                      {item.address ? ` · ${item.address}` : ''}
+                                    </span>
+                                  </p>
+                                )}
+                                {item.notes && (
+                                  <p className="mt-1 text-xs text-[var(--color-text-muted)]">{item.notes}</p>
+                                )}
+                                {realPlan && item.dataSource && <p className="mt-1 text-xs">Nguồn: {item.dataSource}</p>}
+                              </div>
+                            </div>
 
-                        <Select
-                          aria-label="Chọn phương tiện chặng"
-                          value={leg.transportMode}
-                          onChange={(e) => {
-                            const nextMode = e.target.value as TransportMode;
-                            setLegModes((prev) => ({ ...prev, [legInfo.key]: nextMode }));
-                            triggerRecalcBanner();
-                          }}
-                          className="h-7 w-40 py-0.5 text-xs"
-                          options={TRANSPORT_OPTIONS}
-                        />
-                      </div>
-
-                      {isExpanded && (
-                        <div className="mt-2.5 grid gap-2 border-t border-[var(--color-border)] pt-2.5 sm:grid-cols-3">
-                          <div>
-                            <div className="text-xs text-[var(--color-text-muted)]">Tuyến đường</div>
-                            <div className="mt-0.5 flex items-center gap-1 font-medium">
-                              <span>{leg.fromPlace}</span>
-                              <ArrowRight className="h-3 w-3 shrink-0" />
-                              <span>{leg.toPlace}</span>
-                            </div>
-                          </div>
-                          <div>
-                            <div className="text-xs text-[var(--color-text-muted)]">
-                              Xuất phát → Dự kiến đến
-                            </div>
-                            <div className="mt-0.5 font-medium tabular-nums">
-                              {format(new Date(leg.departureTimeUtc), 'HH:mm')} →{' '}
-                              {format(new Date(leg.arrivalTimeUtc), 'HH:mm')}
-                            </div>
-                          </div>
-                          <div>
-                            <div className="text-xs text-[var(--color-text-muted)]">
-                              Thời gian trống thực tế
-                            </div>
-                            <div className="mt-0.5 font-medium tabular-nums">
-                              {leg.availableGapMinutes} phút (cần {leg.durationMinutes} phút)
+                            <div className="flex shrink-0 items-center justify-between gap-2 sm:flex-col sm:items-end">
+                              <span className="text-sm font-bold text-[var(--color-text-primary)] tabular-nums">
+                                {formatVnd(item.estimatedCost)}
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  aria-label="Sửa hoạt động"
+                                  disabled={timelineBusy || item.locked}
+                                  onClick={() => openEditActivity(item)}
+                                  className="rounded-lg p-1.5 hover:bg-[var(--color-bg-elevated)]"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Lên trên"
+                                  disabled={timelineBusy || idx === 0}
+                                  onClick={() => moveItem(idx, -1)}
+                                  className="rounded-lg p-1.5 hover:bg-[var(--color-bg-elevated)] disabled:opacity-30"
+                                >
+                                  <ArrowUp className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Xuống dưới"
+                                  disabled={timelineBusy || idx === itinerary.items.length - 1}
+                                  onClick={() => moveItem(idx, 1)}
+                                  className="rounded-lg p-1.5 hover:bg-[var(--color-bg-elevated)] disabled:opacity-30"
+                                >
+                                  <ArrowDown className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={item.locked ? 'Mở khóa' : 'Khóa hoạt động'}
+                                  disabled={timelineBusy}
+                                  onClick={() => lockMutation.mutate({ itemId: item.id, locked: !item.locked })}
+                                  className={`min-h-9 min-w-9 rounded-lg p-2.5 transition ${
+                                    item.locked
+                                      ? 'bg-[var(--color-brand-action)] text-white'
+                                      : 'hover:bg-[var(--color-bg-elevated)]'
+                                  }`}
+                                >
+                                  {item.locked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Xóa hoạt động"
+                                  disabled={timelineBusy || item.locked}
+                                  onClick={() => setRemoveActivity(item)}
+                                  className="rounded-lg p-1.5 text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                             </div>
                           </div>
                         </div>
-                      )}
-                    </div>
-                  )}
+
+                        {next && Number.isFinite(gap) && (
+                          <p className="ml-4 mt-2 rounded-xl border border-dashed border-[var(--color-border)] p-3 text-xs">
+                            {gap >= 0 ? `Trống ${gap} phút` : `Chồng lịch ${-gap} phút`} trước hoạt động tiếp theo. Chưa có dữ liệu định tuyến.
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
+              )}
+            </PaginatedList>
           </div>
 
-          <Card className="h-fit space-y-4 lg:col-span-4">
+          {realPlan ? (
+            <Card className="h-fit space-y-2 lg:col-span-4">
+              <h2 className="text-base font-semibold">Tổng quan kế hoạch</h2>
+              <p className="text-sm">{itinerary.items.length} hoạt động</p>
+              <p className="text-sm">Ước tính từ hoạt động {formatVnd(itinerary.items.reduce((sum, item) => sum + item.estimatedCost, 0))}</p>
+              {budget && <p className="text-sm">Dự kiến từ khoản chi đã nhập {formatVnd(budget.totalEstimated)}</p>}
+              {budgetError && <p role="alert">Không thể tải ngân sách.</p>}
+              <p className="text-xs">Phân công, xác nhận tham gia và dự báo thời tiết chưa khả dụng.</p>
+            </Card>
+          ) : <Card className="h-fit space-y-4 lg:col-span-4">
             <h2 className="text-base font-semibold">Tổng quan kế hoạch</h2>
             <div className="space-y-2.5 text-sm">
               <div className="flex justify-between">
@@ -721,19 +677,7 @@ export function ItineraryDetailPage() {
                   {itinerary.items.filter((i) => i.locked).length}/{itinerary.items.length} mục
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-[var(--color-text-secondary)]">Chặng di chuyển</span>
-                <Badge tone={infeasibleCount > 0 ? 'warning' : 'success'}>
-                  {infeasibleCount > 0 ? `${infeasibleCount} chặng thiếu giờ` : 'Tất cả khả thi'}
-                </Badge>
               </div>
-            </div>
-            {infeasibleCount > 0 && (
-              <Alert tone="warning">
-                Có chặng di chuyển chưa đủ thời gian chuyển tiếp. Hãy nới giờ bắt đầu hoạt động kế
-                tiếp hoặc đổi phương tiện nhanh hơn.
-              </Alert>
-            )}
             {weather && (
               <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)]/60 p-3 text-xs">
                 <div className="font-semibold">
@@ -742,19 +686,36 @@ export function ItineraryDetailPage() {
                 <p className="mt-1 text-[var(--color-text-secondary)]">{weather.summary}</p>
               </div>
             )}
-          </Card>
+          </Card>}
         </div>
       )}
 
-      {tab === 'budget' && budget && (
-        <div className="space-y-5">
+      {tab === 'budget' && budgetLoading && <p role="status">Đang tải ngân sách…</p>}
+      {tab === 'budget' && budgetError && (
+        <Alert tone="danger">
+          {budgetError.message}
+          <Button size="sm" variant="secondary" className="ml-2" onClick={() => void reloadBudget()}>Thử lại</Button>
+        </Alert>
+      )}
+      {tab === 'budget' && !budgetError && budget && (
+        <div className="min-w-0 space-y-5 wrap-anywhere">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold">Ngân sách kế hoạch</h2>
+            <Button variant="secondary" size="sm" onClick={() => {
+              updateBudgetSettings.reset();
+              setValidateBudget(false);
+              setBLimit(String(budget.budgetLimit));
+              setBCount(String(budget.participantCount));
+              setBudgetSettingsOpen(true);
+            }}>Thiết lập ngân sách</Button>
+          </div>
           {budget.overBudget && (
             <Alert variant="warning">
-              <div className="flex items-center gap-2 font-medium">
-                <AlertTriangle className="h-4 w-4" />
-                Tổng chi phí dự kiến đang vượt hạn mức ngân sách {formatVnd(budget.budgetLimit)}!
-              </div>
+              Tổng dự kiến đang vượt hạn mức ngân sách {formatVnd(budget.excessVnd ?? 0)}.
             </Alert>
+          )}
+          {(budget.missingEstimateCount ?? 0) > 0 && (
+            <Alert tone="info">Có {budget.missingEstimateCount} khoản chưa có giá dự kiến. Tổng dự kiến chỉ tính các khoản đã nhập giá.</Alert>
           )}
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -763,14 +724,27 @@ export function ItineraryDetailPage() {
               <p className="mt-1 text-lg font-bold tabular-nums">
                 {formatVnd(budget.totalEstimated)} / {formatVnd(budget.budgetLimit)}
               </p>
-              <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[var(--color-bg-elevated)]">
-                <div
-                  className={`h-full rounded-full transition-all ${
-                    budget.overBudget ? 'bg-[var(--color-danger)]' : 'bg-[var(--color-primary)]'
-                  }`}
-                  style={{ width: `${budgetPct}%` }}
-                />
-              </div>
+              {budget.usagePercent == null ? (
+                <p className="mt-2 text-xs text-[var(--color-text-secondary)]">Hạn mức bằng 0, chưa thể tính tỷ lệ.</p>
+              ) : (
+                <>
+                  <p className="mt-2 text-xs">Dự kiến dùng {budgetPct.toLocaleString('vi-VN')}% hạn mức</p>
+                  <div
+                    role="progressbar"
+                    aria-label="Mức sử dụng ngân sách"
+                    aria-valuenow={Math.min(100, budgetPct)}
+                    aria-valuetext={`${budgetPct.toLocaleString('vi-VN')}% hạn mức`}
+                    className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[var(--color-bg-elevated)]"
+                  >
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        budget.overBudget ? 'bg-[var(--color-danger)]' : 'bg-[var(--color-primary)]'
+                      }`}
+                      style={{ width: `${Math.min(100, budgetPct)}%` }}
+                    />
+                  </div>
+                </>
+              )}
             </Card>
             <Card>
               <p className="text-xs text-[var(--color-text-secondary)]">
@@ -779,17 +753,23 @@ export function ItineraryDetailPage() {
               <p className="mt-1 text-xl font-bold text-[var(--color-primary)] tabular-nums">
                 {formatVnd(budget.perPersonEstimated)}
               </p>
+              {!!budget.remainderVnd && (
+                <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
+                  Dư {formatVnd(budget.remainderVnd)}. {budget.remainderVnd} người góp {formatVnd(budget.perPersonEstimated + 1)},
+                  {' '}{budget.participantCount - budget.remainderVnd} người góp {formatVnd(budget.perPersonEstimated)}.
+                </p>
+              )}
             </Card>
             <Card>
-              <p className="text-xs text-[var(--color-text-secondary)]">Ngân sách còn lại</p>
+              <p className="text-xs text-[var(--color-text-secondary)]">{budget.overBudget ? 'Vượt hạn mức' : 'Ngân sách còn lại'}</p>
               <p
                 className={`mt-1 text-xl font-bold tabular-nums ${
-                  budget.budgetLimit - budget.totalEstimated < 0
+                  budget.overBudget
                     ? 'text-[var(--color-danger)]'
                     : 'text-[var(--color-info)]'
                 }`}
               >
-                {formatVnd(budget.budgetLimit - budget.totalEstimated)}
+                {formatVnd((budget.overBudget ? budget.excessVnd : budget.remainingVnd) ?? 0)}
               </p>
             </Card>
             <Card>
@@ -800,7 +780,7 @@ export function ItineraryDetailPage() {
             </Card>
           </div>
 
-          <AiInsightCard
+          {demoExtras && <AiInsightCard
             phase="RULE_BASED"
             title="Gợi ý cân đối ngân sách"
             summary={
@@ -817,20 +797,12 @@ export function ItineraryDetailPage() {
             bullets={[
               budget.items.length > 0
                 ? `Hạng mục chiếm chi phí cao nhất: "${
-                    [...budget.items].sort((a, b) => b.estimatedAmount - a.estimatedAmount)[0].title
+                    [...budget.items].sort((a, b) => (b.estimatedAmount ?? 0) - (a.estimatedAmount ?? 0))[0].title
                   }" (${formatVnd(
-                    [...budget.items].sort((a, b) => b.estimatedAmount - a.estimatedAmount)[0]
-                      .estimatedAmount,
+                    [...budget.items].sort((a, b) => (b.estimatedAmount ?? 0) - (a.estimatedAmount ?? 0))[0]
+                      .estimatedAmount ?? 0,
                   )}).`
                 : 'Chưa có hạng mục chi phí nào được thêm.',
-              budget.overBudget
-                ? `Tiết kiệm dự kiến nếu thay thế 1 hoạt động chưa khóa: ~${formatVnd(
-                    Math.min(
-                      180000,
-                      Math.max(50000, budget.totalEstimated - budget.budgetLimit),
-                    ),
-                  )}.`
-                : 'Còn dư khoảng đệm chi phí dự phòng cho phát sinh di chuyển hoặc đồ uống.',
             ]}
             actions={
               <Button size="sm" variant="ai" onClick={() => setReplanOpen(true)}>
@@ -838,16 +810,18 @@ export function ItineraryDetailPage() {
                 Đề xuất phương án tiết kiệm
               </Button>
             }
-          />
+          />}
 
           <div className="grid gap-6 lg:grid-cols-12">
             <Card className="space-y-4 lg:col-span-5">
               <h2 className="text-base font-semibold">Cơ cấu chi phí theo nhóm</h2>
-              <div className="h-52 w-full">
+              {budgetBreakdown.length === 0 && <p className="text-sm">Chưa có chi phí dự kiến để phân nhóm.</p>}
+              {budgetBreakdown.length > 0 && <div className="h-52 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
                       data={budgetBreakdown}
+                      isAnimationActive={false}
                       dataKey="amount"
                       nameKey="label"
                       innerRadius={52}
@@ -864,7 +838,7 @@ export function ItineraryDetailPage() {
                     />
                   </PieChart>
                 </ResponsiveContainer>
-              </div>
+              </div>}
               <div className="space-y-2 text-xs">
                 {budgetBreakdown.map((b) => (
                   <div key={b.category} className="flex items-center justify-between">
@@ -882,43 +856,58 @@ export function ItineraryDetailPage() {
             </Card>
 
             <Card className="space-y-4 lg:col-span-7">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-semibold">Danh sách hạng mục chi phí</h2>
-                <Button size="sm" onClick={() => setBudgetItemOpen(true)}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-semibold">Khoản chi</h2>
+                <Button size="sm" onClick={() => openBudgetItem()}>
                   <Plus className="h-4 w-4" />
                   Thêm khoản chi
                 </Button>
               </div>
-              <div className="divide-y divide-[var(--color-border)]">
-                {budget.items.map((item) => {
-                  const catMeta =
-                    BUDGET_CATEGORY_META[item.category] || BUDGET_CATEGORY_META.OTHER;
-                  return (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between py-2.5 first:pt-0 last:pb-0"
-                    >
-                      <div className="space-y-1">
-                        <div className="text-sm font-medium">{item.title}</div>
-                        <Badge tone="neutral">{catMeta.label}</Badge>
+              {budget.items.length === 0 ? <p className="text-sm">Chưa có khoản chi.</p> : (
+                <PaginatedList key={id} items={budget.items} pageSize={8} label="Phân trang khoản chi">
+                  {(visibleItems) => (
+                      <div className="divide-y divide-[var(--color-border)]">
+                        {visibleItems.map((item) => {
+                          const catMeta =
+                            BUDGET_CATEGORY_META[item.category] || BUDGET_CATEGORY_META.OTHER;
+                          return (
+                            <div
+                              key={item.id}
+                              role="region"
+                              aria-label={item.title}
+                              className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 first:pt-0 last:pb-0 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
+                            >
+                              <div className="min-w-0 space-y-1">
+                                <div className="text-sm font-medium">{item.title}</div>
+                                <Badge tone="neutral">{catMeta.label}</Badge>
+                              </div>
+                              <div className="flex min-w-0 flex-col gap-1 sm:items-end sm:text-right">
+                                <span className="text-sm font-semibold tabular-nums">
+                                  {item.estimatedAmount == null ? 'Chưa có giá' : `Dự kiến ${formatVnd(item.estimatedAmount)}`}
+                                </span>
+                                {item.actualAmount != null && <span className="text-sm tabular-nums">Thực chi {formatVnd(item.actualAmount)}</span>}
+                              </div>
+                              <div className="col-start-2 row-span-2 row-start-1 flex items-center gap-1 sm:col-start-3 sm:row-span-1">
+                                <button type="button" aria-label="Sửa khoản chi" onClick={() => openBudgetItem(item)}
+                                  className="rounded-lg p-3 hover:bg-[var(--color-bg-elevated)]">
+                                  <Pencil className="h-4 w-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Xóa khoản chi"
+                                  onClick={() => setRemoveExpense(item)}
+                                  className="rounded-lg p-3 text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
-                      <div className="flex items-center gap-3">
-                        <span className="text-sm font-semibold tabular-nums">
-                          {formatVnd(item.estimatedAmount)}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label="Xóa khoản chi"
-                          onClick={() => deleteBudgetMutation.mutate(item.id)}
-                          className="rounded-lg p-1 text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+                  )}
+                </PaginatedList>
+              )}
             </Card>
           </div>
         </div>
@@ -959,49 +948,49 @@ export function ItineraryDetailPage() {
               placeholder="Thêm đầu việc cần chuẩn bị..."
               className="flex-1"
             />
-            <Select
+            <Input
               value={newAssignee}
-              onChange={(e) => setNewAssignee(e.target.value)}
+              onChange={(event) => setNewAssignee(event.target.value)}
+              placeholder="Người phụ trách (minh họa)"
               className="sm:w-44"
-              options={[
-                { value: 'Minh Nguyễn', label: 'Minh Nguyễn' },
-                { value: 'Nguyễn Thu Hà', label: 'Nguyễn Thu Hà' },
-                { value: 'Phạm Minh Đức', label: 'Phạm Minh Đức' },
-              ]}
             />
             <Button type="submit" size="sm" loading={addCheckMutation.isPending}>
               Thêm việc
             </Button>
           </form>
 
-          <div className="divide-y divide-[var(--color-border)]">
-            {checklist.map((item) => (
-              <div key={item.id} className="flex items-center justify-between gap-2 py-2.5">
-                <button
-                  type="button"
-                  onClick={() => toggleCheckMutation.mutate({ itemId: item.id, done: !item.done })}
-                  className="flex items-center gap-2.5 text-left"
-                >
-                  <CheckCircle2
-                    className={`h-5 w-5 shrink-0 ${
-                      item.done ? 'text-[var(--color-success)]' : 'text-[var(--color-border-strong)]'
-                    }`}
-                  />
-                  <span className={`text-sm ${item.done ? 'line-through opacity-60' : 'font-medium'}`}>
-                    {item.title}
-                  </span>
-                </button>
-                {item.assigneeName && (
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Avatar name={item.assigneeName} size="xs" />
-                    <span className="hidden text-xs text-[var(--color-text-secondary)] sm:inline">
-                      {item.assigneeName}
-                    </span>
+          <PaginatedList key={id} items={checklist} pageSize={8} label="Phân trang việc cần làm">
+            {(visibleItems) => (
+              <div className="divide-y divide-[var(--color-border)]">
+                {visibleItems.map((item) => (
+                  <div key={item.id} className="flex items-center justify-between gap-2 py-2.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleCheckMutation.mutate({ itemId: item.id, done: !item.done })}
+                      className="flex items-center gap-2.5 text-left"
+                    >
+                      <CheckCircle2
+                        className={`h-5 w-5 shrink-0 ${
+                          item.done ? 'text-[var(--color-success)]' : 'text-[var(--color-border-strong)]'
+                        }`}
+                      />
+                      <span className={`text-sm ${item.done ? 'line-through opacity-60' : 'font-medium'}`}>
+                        {item.title}
+                      </span>
+                    </button>
+                    {item.assigneeName && (
+                      <div className="flex shrink-0 items-center gap-2">
+                        <Avatar name={item.assigneeName} size="xs" />
+                        <span className="hidden text-xs text-[var(--color-text-secondary)] sm:inline">
+                          {item.assigneeName}
+                        </span>
+                      </div>
+                    )}
                   </div>
-                )}
+                ))}
               </div>
-            ))}
-          </div>
+            )}
+          </PaginatedList>
         </Card>
       )}
 
@@ -1130,6 +1119,8 @@ export function ItineraryDetailPage() {
       <Modal
         open={Boolean(editItem)}
         onClose={() => setEditItem(null)}
+        formValues={[editTitle, editPlace, editStart, editEnd, editCost]}
+        preventClose={updateItemMutation.isPending}
         title="Chỉnh sửa hoạt động"
         size="sm"
       >
@@ -1137,43 +1128,44 @@ export function ItineraryDetailPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              const baseDate = format(new Date(editItem.startTimeUtc), 'yyyy-MM-dd');
+              const start = itineraryInstant(itinerary.planDate, editStart);
+              const end = editEnd === '00:00' ? new Date(Date.parse(itineraryInstant(itinerary.planDate, '00:00')) + 86_400_000).toISOString()
+                : itineraryInstant(itinerary.planDate, editEnd);
               updateItemMutation.mutate({
                 itemId: editItem.id,
                 patch: {
                   title: editTitle.trim(),
                   placeName: editPlace.trim(),
-                  startTimeUtc: new Date(`${baseDate}T${editStart}:00`).toISOString(),
-                  endTimeUtc: new Date(`${baseDate}T${editEnd}:00`).toISOString(),
-                  estimatedCost: Number(editCost) || 0,
+                  startTimeUtc: start,
+                  endTimeUtc: end,
+                  estimatedCost: Number(editCost),
                 },
               });
             }}
             className="space-y-3"
           >
-            <FormField label="Tên hoạt động" required>
-              <Input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} />
+            {updateItemMutation.error && <Alert tone="danger">{updateItemMutation.error.message}</Alert>}
+            <FormField label="Tên hoạt động" htmlFor="edit-activity-title" required>
+              <Input id="edit-activity-title" required value={editTitle} onChange={(e) => setEditTitle(e.target.value)} />
             </FormField>
             <FormField label="Địa điểm">
               <Input value={editPlace} onChange={(e) => setEditPlace(e.target.value)} />
             </FormField>
             <div className="grid grid-cols-2 gap-3">
-              <FormField label="Bắt đầu">
-                <Input type="time" value={editStart} onChange={(e) => setEditStart(e.target.value)} />
+              <FormField label="Bắt đầu (giờ Việt Nam)" htmlFor="edit-activity-start" required>
+                <Input id="edit-activity-start" type="time" required value={editStart} onChange={(e) => setEditStart(e.target.value)} />
               </FormField>
-              <FormField label="Kết thúc">
-                <Input type="time" value={editEnd} onChange={(e) => setEditEnd(e.target.value)} />
+              <FormField label="Kết thúc (giờ Việt Nam)" htmlFor="edit-activity-end" required>
+                <Input id="edit-activity-end" type="time" required value={editEnd} onChange={(e) => setEditEnd(e.target.value)} />
               </FormField>
             </div>
             <FormField label="Chi phí dự kiến (VND)">
-              <Input type="number" value={editCost} onChange={(e) => setEditCost(e.target.value)} />
+              <Input type="number" min={0} step={1} required value={editCost} onChange={(e) => setEditCost(e.target.value)} />
             </FormField>
             <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="secondary" onClick={() => setEditItem(null)}>
-                Hủy
-              </Button>
+              <ModalCancelButton />
               <Button type="submit" loading={updateItemMutation.isPending}>
-                Lưu &amp; Tính lại di chuyển
+                Lưu hoạt động
               </Button>
             </div>
           </form>
@@ -1183,19 +1175,28 @@ export function ItineraryDetailPage() {
       <Modal
         open={budgetItemOpen}
         onClose={() => setBudgetItemOpen(false)}
-        title="Thêm khoản chi mới"
+        formValues={[bTitle, bCategory, bAmount, bActual]}
+        preventClose={saveBudgetItem.isPending}
+        title={bEditId == null ? 'Thêm khoản chi mới' : 'Sửa khoản chi'}
         size="sm"
       >
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!bTitle.trim()) return;
-            addBudgetMutation.mutate();
+            setValidateBudget(true);
+            if (budgetSubmitting.current || titleError || estimateError || actualError) return;
+            budgetSubmitting.current = true;
+            saveBudgetItem.mutate();
           }}
+          noValidate
           className="space-y-4"
         >
-          <FormField label="Tên hạng mục" required>
+          {saveBudgetItem.error && <Alert tone="danger">{saveBudgetItem.error.message}</Alert>}
+          <FormField label="Tên hạng mục" htmlFor="budget-expense-title" required error={validateBudget ? titleError : undefined}>
             <Input
+              id="budget-expense-title"
+              maxLength={200}
+              required
               value={bTitle}
               onChange={(e) => setBTitle(e.target.value)}
               placeholder="Ví dụ: Gửi xe & di chuyển"
@@ -1214,35 +1215,94 @@ export function ItineraryDetailPage() {
               ]}
             />
           </FormField>
-          <FormField label="Chi phí dự kiến (VND)" required>
+          <FormField label="Chi phí dự kiến (VND)" htmlFor="budget-estimated" error={validateBudget ? estimateError : undefined}>
             <Input
-              type="number"
-              step={10000}
+              id="budget-estimated"
+              inputMode="numeric"
               value={bAmount}
               onChange={(e) => setBAmount(e.target.value)}
             />
           </FormField>
+          <p className="text-xs text-[var(--color-text-secondary)]">Để trống nếu chưa biết giá. Nhập 0 nếu khoản này miễn phí.</p>
+          <FormField label="Thực chi (VND)" htmlFor="budget-actual" error={validateBudget ? actualError : undefined}>
+            <Input id="budget-actual" inputMode="numeric"
+              value={bActual} onChange={(e) => setBActual(e.target.value)} />
+          </FormField>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="secondary" onClick={() => setBudgetItemOpen(false)}>
-              Hủy
-            </Button>
-            <Button type="submit" loading={addBudgetMutation.isPending}>
-              Thêm khoản chi
+            <ModalCancelButton />
+            <Button type="submit" loading={saveBudgetItem.isPending}>
+              {bEditId == null ? 'Thêm khoản chi' : 'Lưu khoản chi'}
             </Button>
           </div>
         </form>
       </Modal>
 
-      <SmartReplanningModal
+      <Modal open={budgetSettingsOpen} onClose={() => setBudgetSettingsOpen(false)} title="Thiết lập ngân sách"
+        formValues={[bLimit, bCount]} preventClose={updateBudgetSettings.isPending} size="sm">
+        <form className="space-y-4" noValidate onSubmit={(e) => {
+          e.preventDefault();
+          setValidateBudget(true);
+          if (budgetSubmitting.current || limitError || countError) return;
+          budgetSubmitting.current = true;
+          updateBudgetSettings.mutate();
+        }}>
+          {updateBudgetSettings.error && <Alert tone="danger">{updateBudgetSettings.error.message}</Alert>}
+          <FormField label="Hạn mức (VND)" htmlFor="budget-limit" required error={validateBudget ? limitError : undefined}>
+            <Input id="budget-limit" inputMode="numeric"
+              required value={bLimit} onChange={(e) => setBLimit(e.target.value)} />
+          </FormField>
+          <FormField label="Số người chia" htmlFor="budget-participants" required error={validateBudget ? countError : undefined}>
+            <Input id="budget-participants" inputMode="numeric"
+              required value={bCount} onChange={(e) => setBCount(e.target.value)} />
+          </FormField>
+          <div className="flex justify-end gap-2">
+            <ModalCancelButton />
+            <Button type="submit" loading={updateBudgetSettings.isPending}>Lưu thiết lập</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {realPlan ? <ConfirmDialog
+        open={replanOpen}
+        onClose={() => setReplanOpen(false)}
+        title="Tạo lại hoạt động?"
+        description={`AI sẽ đề xuất nội dung mới trong khung giờ của ${unlockedCount} hoạt động chưa khóa. Các hoạt động đã khóa được giữ nguyên.`}
+        variant="ai"
+        confirmLabel="Tạo lại phần chưa khóa"
+        cancelLabel="Giữ lịch trình hiện tại"
+        confirmDisabled={timelineBusy || unlockedCount === 0}
+        onConfirm={() => regenMutation.mutateAsync()}
+      /> : <SmartReplanningModal
         open={replanOpen}
         onClose={() => setReplanOpen(false)}
         scenario={replanScenario}
-        loading={regenMutation.isPending}
-        onConfirm={() => {
-          regenMutation.mutate(undefined, {
-            onSuccess: () => setReplanOpen(false),
-          });
-        }}
+        itineraryName={itinerary?.title ?? 'lịch trình này'}
+        onConfirm={() => regenMutation.mutateAsync()}
+      />}
+      <ConfirmDialog
+        open={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+        title="Xác nhận lịch trình"
+        description="Kiểm tra các hoạt động và giờ thực hiện trước khi xác nhận kế hoạch."
+        confirmLabel="Xác nhận"
+        variant="primary"
+        onConfirm={() => confirmPlan.mutateAsync()}
+      />
+      <ConfirmDialog
+        open={Boolean(removeActivity)}
+        onClose={() => setRemoveActivity(null)}
+        title={`Xóa hoạt động “${removeActivity?.title ?? ''}”?`}
+        description="Hoạt động sẽ bị xóa khỏi lịch trình."
+        confirmLabel="Xóa hoạt động"
+        onConfirm={async () => { if (removeActivity) await removeItemMutation.mutateAsync(removeActivity.id); }}
+      />
+      <ConfirmDialog
+        open={Boolean(removeExpense)}
+        onClose={() => setRemoveExpense(null)}
+        title={`Xóa khoản chi “${removeExpense?.title ?? ''}”?`}
+        description="Khoản chi sẽ bị xóa và tổng ngân sách sẽ được tính lại."
+        confirmLabel="Xóa khoản chi"
+        onConfirm={async () => { if (removeExpense) await deleteBudgetMutation.mutateAsync(removeExpense.id); }}
       />
     </div>
   );

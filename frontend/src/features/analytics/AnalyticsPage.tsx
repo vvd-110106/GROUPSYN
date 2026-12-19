@@ -30,18 +30,20 @@ const CHART_TOOLTIP_STYLE = {
 export function AnalyticsPage() {
   const [period, setPeriod] = useState<'WEEK' | 'MONTH' | 'QUARTER'>('WEEK');
 
-  const { data } = useQuery({
+  const { data, isError } = useQuery({
     queryKey: ['analytics', period],
     queryFn: () => notificationsApi.analytics(period),
   });
 
+  if (!data || isError) return <div><h1 className="gs-page-title">Thống kê thời gian</h1>
+    {isError ? <p role="alert">Không thể tải thống kê.</p> : <p>Đang tải…</p>}</div>;
   const personalHours = Math.max(0, (data?.totalHours ?? 0) - (data?.groupHours ?? 0));
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Thống kê thời gian</h1>
+          <h1 className="gs-page-title">Thống kê thời gian</h1>
           <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
             Phân tích hiệu suất học tập, làm việc và phân bổ thời gian cá nhân so với hoạt động nhóm.
           </p>
@@ -61,7 +63,7 @@ export function AnalyticsPage() {
               onClick={() => setPeriod(p.id)}
               className={`rounded-lg px-3 py-1.5 transition ${
                 period === p.id
-                  ? 'bg-[var(--color-primary)] text-white shadow-xs'
+                  ? 'bg-[var(--color-brand-action)] text-white'
                   : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
               }`}
             >
@@ -108,7 +110,7 @@ export function AnalyticsPage() {
         <Card className="flex items-center justify-between gap-3">
           <div>
             <p className="text-xs text-[var(--color-text-secondary)]">Ngày bận nhất</p>
-            <p className="mt-1 text-2xl font-bold">{data?.busiestDay || 'Thứ 5'}</p>
+            <p className="mt-1 text-2xl font-bold">{data?.busiestDay || 'Chưa xác định'}</p>
           </div>
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--color-warning-soft)] text-[var(--color-warning)]">
             <Flame className="h-5 w-5" />
@@ -120,10 +122,6 @@ export function AnalyticsPage() {
         phase="RULE_BASED"
         title="Tổng quan sử dụng thời gian"
         summary={`Tổng thời lượng ghi nhận ${data?.totalHours ?? 0} giờ (${personalHours} giờ cá nhân · ${data?.groupHours ?? 0} giờ nhóm), tỷ lệ hoàn thành đạt ${data?.completedRate ?? 0}%.`}
-        bullets={[
-          `Cân bằng lịch trình: Ngày bận nhất là ${data?.busiestDay || 'Thứ 5'} — nên giữ thêm 15–20 phút đệm di chuyển giữa các buổi họp trực tiếp.`,
-          'Tận dụng thời gian rảnh: Cuối tuần còn nhiều khung giờ trống sáng, phù hợp để chốt lịch nhóm hoặc tạo kế hoạch đi chơi.',
-        ]}
         actions={
           <>
             <Link to={ROUTES.CALENDAR}>

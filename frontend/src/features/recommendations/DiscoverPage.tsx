@@ -10,6 +10,7 @@ import {
   Navigation,
   Palette,
   Plus,
+  SlidersHorizontal,
   Sparkles,
   Ticket,
   Trees,
@@ -17,19 +18,21 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AiRecommendationBanner, AiStatePanel } from '@/components/ai';
 import { ImageGalleryLightbox } from '@/components/media/ImageGalleryLightbox';
 import { SmartImage } from '@/components/media/SmartImage';
 import { resolvePlaceMedia } from '@/components/media/mediaCatalog';
 import {
+  Alert,
   Badge,
   Button,
   Card,
   Drawer,
   EmptyState,
   FormField,
-  Modal,
+  Input,
+  ConfirmDialog,
   SearchInput,
   Select,
   Skeleton,
@@ -39,6 +42,7 @@ import {
 import { itinerariesApi } from '@/services/endpoints/itineraries.api';
 import type { PlaceRecommendationDto } from '@/types/itinerary';
 import { formatVnd } from '@/utils/format';
+import { itineraryInstant } from '@/utils/itineraryTime';
 
 const INTERESTS = [
   { id: 'Tất cả', icon: Compass },
@@ -49,16 +53,39 @@ const INTERESTS = [
   { id: 'Giải trí', icon: Ticket },
   { id: 'Học tập', icon: BookOpen },
 ] as const;
+const EMPTY_PLACES: PlaceRecommendationDto[] = [];
+const AI_TITLES = {
+  GEMINI: 'Gợi ý từ Gemini',
+  MOCK: 'Gợi ý từ chế độ mô phỏng',
+  FALLBACK: 'Gợi ý dự phòng',
+} as const;
 
 function buildProposalReason(place: PlaceRecommendationDto): string {
   if (place.aiReason) return place.aiReason;
-  const env = place.indoor ? 'không gian trong nhà ổn định' : 'không gian ngoài trời thoáng đãng';
-  return `Cách ${place.distanceKm} km, chi phí khoảng ${formatVnd(place.estimatedCostVnd)}/người, phù hợp với ${env}.`;
+  return `${place.category} · ${distanceLabel(place.distanceKm)} · ${costLabel(place)}`;
+}
+
+function distanceLabel(km: number | null): string {
+  return km == null ? 'Chưa rõ khoảng cách' : `${km.toLocaleString('vi-VN')} km`;
+}
+
+function costLabel(place: PlaceRecommendationDto): string {
+  return place.estimatedCostVnd == null ? 'Chưa rõ chi phí'
+    : `${place.costIsEstimated ? '~' : ''}${formatVnd(place.estimatedCostVnd)}/người`;
+}
+
+function PlaceSource({ source }: { source: string }) {
+  return source === 'OpenStreetMap' ? (
+    <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline underline-offset-2">
+      © OpenStreetMap contributors
+    </a>
+  ) : source;
 }
 
 export function DiscoverPage() {
   const toast = useToast();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
   const initialInterest = searchParams.get('interest') || 'Tất cả';
@@ -77,36 +104,58 @@ export function DiscoverPage() {
   const [favorites, setFavorites] = useState<Record<string, boolean>>({});
   const [selectedPlace, setSelectedPlace] = useState<PlaceRecommendationDto | null>(null);
   const [addModalPlace, setAddModalPlace] = useState<PlaceRecommendationDto | null>(null);
-  const [targetItineraryId, setTargetItineraryId] = useState('1');
+  const [targetItineraryId, setTargetItineraryId] = useState('');
+  const [manualCost, setManualCost] = useState('');
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState(0);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
-  const { data: places = [], isLoading, isError, refetch } = useQuery({
+  const { data: search, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['recommendations', interest, maxDistanceKm, maxBudgetVnd],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       itinerariesApi.searchRecommendations({
         interest,
         maxDistanceKm: Number(maxDistanceKm),
         maxBudgetVnd: Number(maxBudgetVnd),
-      }),
+      }, signal),
+    retry: false,
+    staleTime: 60_000,
   });
+  const places = search?.places ?? EMPTY_PLACES;
+  const aiSource = places[0]?.aiSource;
 
   const { data: itineraries = [] } = useQuery({
     queryKey: ['itineraries'],
     queryFn: itinerariesApi.list,
   });
+  const targetItinerary = itineraries.find((plan) => String(plan.id) === targetItineraryId) ?? itineraries[0];
+
+  function openAddPlace(place: PlaceRecommendationDto) {
+    setManualCost('');
+    setAddModalPlace(place);
+  }
 
   const addToItinerary = useMutation({
     mutationFn: (place: PlaceRecommendationDto) => {
+      if (!targetItinerary) throw new Error('Vui lòng chọn một lịch trình.');
+      const cost = place.estimatedCostVnd ?? Number(manualCost);
+      if ((place.estimatedCostVnd == null && !manualCost) || !Number.isSafeInteger(cost) || cost < 0) {
+        throw new Error('Vui lòng nhập chi phí dự kiến bằng VND.');
+      }
+      const dayStart = Date.parse(itineraryInstant(targetItinerary.planDate, '00:00'));
+      const start = Math.max(Date.parse(itineraryInstant(targetItinerary.planDate, '09:00')),
+        ...targetItinerary.items.map((item) => Date.parse(item.endTimeUtc)));
+      const end = start + 60 * 60_000;
+      if (end > dayStart + 86_400_000) throw new Error('Ngày này không còn đủ 60 phút sau hoạt động cuối.');
       const media = resolvePlaceMedia(place);
-      return itinerariesApi.addItem(Number(targetItineraryId), {
-        title: `Trải nghiệm tại ${place.name}`,
-        placeName: place.name,
-        address: place.address,
-        startTimeUtc: '2026-12-20T08:00:00Z',
-        endTimeUtc: '2026-12-20T09:30:00Z',
-        estimatedCost: place.estimatedCostVnd,
-        costIsEstimated: true,
+      return itinerariesApi.addItem(targetItinerary.id, {
+        title: `Trải nghiệm tại ${place.name}`.slice(0, 200),
+        placeName: place.name.slice(0, 200),
+        address: place.address.slice(0, 300),
+        startTimeUtc: new Date(start).toISOString(),
+        endTimeUtc: new Date(end).toISOString(),
+        estimatedCost: cost,
+        costIsEstimated: place.estimatedCostVnd == null || place.costIsEstimated,
         dataSource: place.dataSource,
         locked: false,
         category: place.category,
@@ -114,12 +163,13 @@ export function DiscoverPage() {
         imageSource: media.imageSource,
       });
     },
-    onSuccess: () => {
+    onSuccess: (saved) => {
       queryClient.invalidateQueries({ queryKey: ['itineraries'] });
-      queryClient.invalidateQueries({ queryKey: ['itinerary', Number(targetItineraryId)] });
+      queryClient.setQueryData(['itinerary', saved.id], saved);
       toast.success('Đã thêm địa điểm vào lịch trình!');
       setAddModalPlace(null);
       setSelectedPlace(null);
+      navigate(`/app/itineraries/${saved.id}`);
     },
   });
 
@@ -133,8 +183,8 @@ export function DiscoverPage() {
         p.category.toLowerCase().includes(q) ||
         (p.tags || []).some((t) => t.toLowerCase().includes(q)),
     );
-    if (sortBy === 'distance') return filtered.sort((a, b) => a.distanceKm - b.distanceKm);
-    if (sortBy === 'cost') return filtered.sort((a, b) => a.estimatedCostVnd - b.estimatedCostVnd);
+    if (sortBy === 'distance') return filtered.sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity));
+    if (sortBy === 'cost') return filtered.sort((a, b) => (a.estimatedCostVnd ?? Infinity) - (b.estimatedCostVnd ?? Infinity));
     return filtered.sort((a, b) => b.score - a.score);
   }, [places, keyword, sortBy]);
 
@@ -143,20 +193,56 @@ export function DiscoverPage() {
   }
 
   const selectedMedia = selectedPlace ? resolvePlaceMedia(selectedPlace) : null;
+  const renderFilters = (variant: 'inline' | 'drawer') => (
+    <div className="min-w-0 space-y-4">
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Sở thích">
+        {INTERESTS.map(({ id, icon: Icon }) => (
+          <button key={id} type="button" onClick={() => setInterest(id)} aria-pressed={interest === id}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+              interest === id ? 'bg-[var(--color-brand-action)] text-white'
+                : 'bg-[var(--color-bg-elevated)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-surface)]'}`}>
+            <Icon className="h-3.5 w-3.5" />{id}
+          </button>
+        ))}
+      </div>
+      <div className={variant === 'inline' ? 'grid grid-cols-4 gap-3' : 'grid gap-3'}>
+        <FormField label="Tìm theo tên hoặc khu vực" htmlFor={`discover-${variant}-keyword`}>
+          <SearchInput id={`discover-${variant}-keyword`} value={keyword} onChange={setKeyword}
+            placeholder="Cà phê, Ba Đình, bảo tàng..." />
+        </FormField>
+        <FormField label="Khoảng cách tối đa" htmlFor={`discover-${variant}-distance`}>
+          <Select id={`discover-${variant}-distance`} value={maxDistanceKm} onChange={(e) => setMaxDistanceKm(e.target.value)}
+            options={['3', '5', '10'].map((km) => ({ value: km, label: `Trong bán kính ${km} km` }))} />
+        </FormField>
+        <FormField label="Ngân sách tối đa / người" htmlFor={`discover-${variant}-budget`}>
+          <Select id={`discover-${variant}-budget`} value={maxBudgetVnd} onChange={(e) => setMaxBudgetVnd(e.target.value)}
+            options={['70000', '100000', '200000', '500000'].map((vnd) => ({ value: vnd, label: `Đến ${formatVnd(Number(vnd))}` }))} />
+        </FormField>
+        <FormField label="Sắp xếp theo">
+          <SortSelect value={sortBy} onChange={setSortBy} options={[
+            { value: 'score', label: 'Phù hợp tiêu chí nhất' },
+            { value: 'distance', label: 'Gần nhất trước' },
+            { value: 'cost', label: 'Chi phí thấp nhất' },
+          ]} />
+        </FormField>
+      </div>
+    </div>
+  );
+
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight">Khám phá &amp; Đề xuất hoạt động</h1>
+            <h1 className="gs-page-title">Khám phá &amp; Đề xuất hoạt động</h1>
             <Badge tone="ai">
               <Sparkles className="h-3 w-3" />
               Xếp hạng theo ngữ cảnh
             </Badge>
           </div>
           <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
-            Tìm địa điểm phù hợp theo sở thích, bán kính di chuyển và chi phí ước tính từ OpenStreetMap.
+            Tìm hoạt động quanh Hồ Hoàn Kiếm, Hà Nội. Khoảng cách tính theo đường chim bay.
           </p>
         </div>
         <span className="text-xs font-medium text-[var(--color-text-muted)] tabular-nums">
@@ -164,89 +250,32 @@ export function DiscoverPage() {
         </span>
       </div>
 
-      <Card className="space-y-4">
-        <div className="flex flex-wrap gap-1.5">
-          {INTERESTS.map((item) => {
-            const Icon = item.icon;
-            const active = interest === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setInterest(item.id)}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
-                  active
-                    ? 'bg-[var(--color-primary)] text-white shadow-xs'
-                    : 'bg-[var(--color-bg-elevated)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {item.id}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <FormField label="Tìm theo tên hoặc khu vực">
-            <SearchInput
-              value={keyword}
-              onChange={setKeyword}
-              placeholder="Cà phê, Ba Đình, bảo tàng..."
-            />
-          </FormField>
-
-          <FormField label="Khoảng cách tối đa">
-            <Select
-              value={maxDistanceKm}
-              onChange={(e) => setMaxDistanceKm(e.target.value)}
-              options={[
-                { value: '3', label: 'Trong bán kính 3 km' },
-                { value: '5', label: 'Trong bán kính 5 km' },
-                { value: '10', label: 'Trong bán kính 10 km' },
-              ]}
-            />
-          </FormField>
-
-          <FormField label="Ngân sách tối đa / người">
-            <Select
-              value={maxBudgetVnd}
-              onChange={(e) => setMaxBudgetVnd(e.target.value)}
-              options={[
-                { value: '70000', label: 'Dưới 70.000 ₫' },
-                { value: '100000', label: 'Dưới 100.000 ₫' },
-                { value: '200000', label: 'Dưới 200.000 ₫' },
-                { value: '500000', label: 'Dưới 500.000 ₫' },
-              ]}
-            />
-          </FormField>
-
-          <FormField label="Sắp xếp theo">
-            <SortSelect
-              value={sortBy}
-              onChange={setSortBy}
-              options={[
-                { value: 'score', label: 'Phù hợp tiêu chí nhất' },
-                { value: 'distance', label: 'Gần nhất trước' },
-                { value: 'cost', label: 'Chi phí thấp nhất' },
-              ]}
-            />
-          </FormField>
-        </div>
+      <Card className="hidden min-w-0 lg:block">{renderFilters('inline')}</Card>
+      <Card className="flex min-w-0 flex-wrap items-center justify-between gap-2 lg:hidden">
+        <span className="min-w-0 text-sm">{interest} · {maxDistanceKm} km · {formatVnd(Number(maxBudgetVnd))}/người</span>
+        <Button variant="secondary" size="sm" onClick={() => setFiltersOpen(true)}>
+          <SlidersHorizontal className="h-4 w-4" /> Bộ lọc
+        </Button>
       </Card>
+      <Drawer open={filtersOpen} onClose={() => setFiltersOpen(false)} title="Bộ lọc Khám phá">
+        {renderFilters('drawer')}
+        <Button className="mt-4 w-full" onClick={() => setFiltersOpen(false)}>Xem kết quả</Button>
+      </Drawer>
+
+      {search?.notice && <Alert tone="warning">{search.notice}</Alert>}
 
       {isError ? (
         <AiStatePanel
           state="error"
-          title="Không thể tải danh sách đề xuất AI"
-          description="Kết nối đến dịch vụ gợi ý địa điểm tạm thời gián đoạn. Vui lòng thử lại."
+          title="Không thể tải địa điểm"
+          description={error?.message || 'Kết nối đến dịch vụ gợi ý địa điểm tạm thời gián đoạn. Vui lòng thử lại.'}
           onRetry={() => refetch()}
         />
       ) : isLoading ? (
         <div className="space-y-4">
           <AiStatePanel
             state="loading"
-            title="Syncy AI đang xếp hạng địa điểm theo sở thích và ngân sách..."
+            title="Đang tìm địa điểm phù hợp…"
           />
           <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
             <Skeleton className="h-80 w-full" />
@@ -275,18 +304,21 @@ export function DiscoverPage() {
         />
       ) : (
         <div className="space-y-6">
+          {places.some((place) => place.estimatedCostVnd == null) && (
+            <p className="text-sm text-[var(--color-text-secondary)]">Địa điểm chưa rõ chi phí cần được xác nhận trước khi áp dụng ngân sách.</p>
+          )}
           <AiRecommendationBanner
-            title="Syncy AI đề xuất dành riêng cho bạn"
+            title={aiSource ? AI_TITLES[aiSource] : 'Syncy AI đề xuất dành riêng cho bạn'}
             subtitle={`Ưu tiên theo "${interest}", bán kính ≤ ${maxDistanceKm} km và ngân sách ≤ ${formatVnd(Number(maxBudgetVnd))}/người.`}
             phase="MVP_ACTIVE"
           >
-            <div className="grid gap-3 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               {sortedPlaces.slice(0, 2).map((topPlace) => {
                 const topMedia = resolvePlaceMedia(topPlace);
                 return (
                   <div
                     key={`ai-top-${topPlace.id}`}
-                    className="flex items-center gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-2.5 shadow-xs"
+                    className="flex min-w-0 items-center gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-2.5 shadow-xs"
                   >
                     <div className="h-16 w-20 shrink-0 overflow-hidden rounded-lg">
                       <SmartImage
@@ -306,13 +338,13 @@ export function DiscoverPage() {
                       <p className="line-clamp-1 text-xs text-[var(--color-text-secondary)]">
                         {buildProposalReason(topPlace)}
                       </p>
-                      <div className="flex items-center justify-between text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
                         <span className="text-[var(--color-text-muted)] tabular-nums">
-                          {topPlace.distanceKm} km · ~{formatVnd(topPlace.estimatedCostVnd)}
+                          {distanceLabel(topPlace.distanceKm)} · {costLabel(topPlace)}
                         </span>
                         <button
                           type="button"
-                          onClick={() => setAddModalPlace(topPlace)}
+                          onClick={() => openAddPlace(topPlace)}
                           className="font-semibold text-[var(--color-ai-accent)] hover:underline"
                         >
                           + Thêm vào kế hoạch
@@ -325,16 +357,16 @@ export function DiscoverPage() {
             </div>
           </AiRecommendationBanner>
 
-          <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+          <div className="grid min-w-0 gap-5 md:grid-cols-2 lg:grid-cols-3" role="region" aria-label="Kết quả Khám phá">
           {sortedPlaces.map((place) => {
             const media = resolvePlaceMedia(place);
             const liked = Boolean(favorites[place.id]);
             return (
+              <section key={place.id} aria-label={place.name} className="min-w-0">
               <Card
-                key={place.id}
                 padding="none"
                 interactive
-                className="group flex flex-col justify-between overflow-hidden"
+                className="group flex h-full min-w-0 flex-col justify-between overflow-hidden"
               >
                 <div>
                   <SmartImage
@@ -368,12 +400,12 @@ export function DiscoverPage() {
                   <div className="space-y-3 p-4">
                     <div>
                       <div className="flex items-start justify-between gap-2">
-                        <h2 className="text-base font-bold tracking-tight">{place.name}</h2>
+                        <h2 className="min-w-0 wrap-anywhere text-base font-bold tracking-tight">{place.name}</h2>
                         <Badge tone="ai">Điểm {place.score}</Badge>
                       </div>
                       <p className="mt-1 flex items-start gap-1 text-xs text-[var(--color-text-secondary)]">
                         <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" />
-                        <span>{place.address}</span>
+                        <span className="min-w-0 wrap-anywhere">{place.address || 'Chưa có địa chỉ'}</span>
                       </p>
                     </div>
 
@@ -386,33 +418,33 @@ export function DiscoverPage() {
                       <div className="flex items-center gap-2">
                         <span className="inline-flex items-center gap-1 tabular-nums">
                           <Navigation className="h-3.5 w-3.5 text-[var(--color-info)]" />
-                          {place.distanceKm} km
+                          {distanceLabel(place.distanceKm)}
                         </span>
-                        <Badge tone="neutral">{place.indoor ? 'Trong nhà' : 'Ngoài trời'}</Badge>
+                        {place.indoor != null && <Badge tone="neutral">{place.indoor ? 'Trong nhà' : 'Ngoài trời'}</Badge>}
                       </div>
                       <span className="inline-flex items-center gap-1 font-bold text-[var(--color-text-primary)] tabular-nums">
-                        <Wallet className="h-3.5 w-3.5 text-[var(--color-primary)]" />~
-                        {formatVnd(place.estimatedCostVnd)}/người
+                        <Wallet className="h-3.5 w-3.5 text-[var(--color-primary)]" />{costLabel(place)}
                       </span>
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 border-t border-[var(--color-divider)] px-4 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--color-divider)] px-4 py-3">
                   <span className="text-xs text-[var(--color-text-muted)]">
-                    Nguồn: {place.dataSource}
+                    Nguồn: <PlaceSource source={place.dataSource} />
                   </span>
                   <div className="flex gap-1.5">
                     <Button variant="secondary" size="sm" onClick={() => setSelectedPlace(place)}>
                       Chi tiết
                     </Button>
-                    <Button size="sm" onClick={() => setAddModalPlace(place)}>
+                    <Button size="sm" onClick={() => openAddPlace(place)}>
                       <Plus className="h-3.5 w-3.5" />
                       Thêm
                     </Button>
                   </div>
                 </div>
               </Card>
+              </section>
             );
           })}
           </div>
@@ -453,7 +485,7 @@ export function DiscoverPage() {
             <div className="flex flex-wrap gap-2">
               <Badge tone="primary">{selectedPlace.category}</Badge>
               <Badge tone="ai">Điểm tiêu chí {selectedPlace.score}/100</Badge>
-              <Badge tone="neutral">{selectedPlace.dataSource}</Badge>
+              <Badge tone="neutral"><PlaceSource source={selectedPlace.dataSource} /></Badge>
             </div>
 
             <p className="text-sm leading-relaxed text-[var(--color-text-secondary)]">
@@ -463,17 +495,16 @@ export function DiscoverPage() {
             <div className="space-y-2.5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)]/50 p-3.5 text-xs">
               <div className="flex items-start gap-2">
                 <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-primary)]" />
-                <span>{selectedPlace.address}</span>
+                <span className="min-w-0 wrap-anywhere">{selectedPlace.address || 'Chưa có địa chỉ'}</span>
               </div>
               <div className="flex items-center gap-2">
                 <Clock className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
-                <span>Giờ mở cửa: {selectedPlace.openHours || '08:00 – 21:00'}</span>
+                <span>Giờ mở cửa: {selectedPlace.openHours || 'Chưa rõ'}</span>
               </div>
               <div className="flex items-center gap-2">
                 <Compass className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
                 <span>
-                  Khoảng cách: {selectedPlace.distanceKm} km · Chi phí ước tính:{' '}
-                  <strong>{formatVnd(selectedPlace.estimatedCostVnd)}/người</strong>
+                  {distanceLabel(selectedPlace.distanceKm)} · <strong>{costLabel(selectedPlace)}</strong>
                 </span>
               </div>
             </div>
@@ -488,7 +519,7 @@ export function DiscoverPage() {
               </div>
             )}
 
-            <Button className="w-full" size="lg" onClick={() => setAddModalPlace(selectedPlace)}>
+            <Button className="w-full" size="lg" onClick={() => openAddPlace(selectedPlace)}>
               <Plus className="h-4 w-4" />
               Thêm vào lịch trình
             </Button>
@@ -512,38 +543,37 @@ export function DiscoverPage() {
         />
       )}
 
-      <Modal
+      <ConfirmDialog
         open={Boolean(addModalPlace)}
         onClose={() => setAddModalPlace(null)}
-        title="Thêm địa điểm vào lịch trình"
-        size="sm"
+        title={`Thêm “${addModalPlace?.name ?? ''}” vào lịch trình`}
+        description="Chọn lịch trình. Hoạt động mới kéo dài 60 phút sau mục cuối cùng và bạn có thể sửa giờ sau khi thêm."
+        formValues={[targetItineraryId, manualCost]}
+        confirmLabel="Thêm vào lịch trình"
+        variant="primary"
+        confirmDisabled={!targetItinerary || (addModalPlace?.estimatedCostVnd == null && !manualCost)}
+        onConfirm={async () => { if (addModalPlace) await addToItinerary.mutateAsync(addModalPlace); }}
       >
         {addModalPlace && (
           <div className="space-y-4">
-            <p className="text-sm text-[var(--color-text-secondary)]">
-              Chọn lịch trình bạn muốn thêm <strong>{addModalPlace.name}</strong>:
-            </p>
-            <FormField label="Lịch trình đích">
+            {addModalPlace.estimatedCostVnd == null && (
+              <FormField label="Chi phí dự kiến (VND)" htmlFor="discover-place-cost" required>
+                <Input id="discover-place-cost" type="number" min={0} step={1} value={manualCost}
+                  onChange={(e) => setManualCost(e.target.value)} />
+              </FormField>
+            )}
+            {!targetItinerary && <Alert tone="info">Bạn cần tạo một lịch trình trước khi thêm địa điểm.</Alert>}
+            <FormField label="Lịch trình đích" htmlFor="discover-target-plan">
               <Select
-                value={targetItineraryId}
+                id="discover-target-plan"
+                value={targetItinerary ? String(targetItinerary.id) : ''}
                 onChange={(e) => setTargetItineraryId(e.target.value)}
                 options={itineraries.map((i) => ({ value: String(i.id), label: i.title }))}
               />
             </FormField>
-            <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setAddModalPlace(null)}>
-                Hủy
-              </Button>
-              <Button
-                loading={addToItinerary.isPending}
-                onClick={() => addToItinerary.mutate(addModalPlace)}
-              >
-                Xác nhận thêm
-              </Button>
-            </div>
           </div>
         )}
-      </Modal>
+      </ConfirmDialog>
     </div>
   );
 }

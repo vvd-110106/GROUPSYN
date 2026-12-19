@@ -2,6 +2,7 @@ export const ROUTES = {
   LANDING: '/',
   SHARED_CALENDAR: '/shared/:token',
   GUEST_INVITE: '/guest/invite/:token',
+  GUEST_POLL: '/guest/polls/:pollId/:token',
 
   LOGIN: '/login',
   REGISTER: '/register',

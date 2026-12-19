@@ -7,7 +7,6 @@ export const travelApi = {
     origin: string;
     destination: string;
     transportMode: TransportMode;
-    simulateTimeout?: boolean;
   }): Promise<TravelEstimateResponse> {
     const res = await apiClient.post<ApiResponse<TravelEstimateResponse>>('/travel/estimate', payload);
     return res.data.data;

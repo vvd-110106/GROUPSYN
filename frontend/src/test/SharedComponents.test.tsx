@@ -83,12 +83,13 @@ describe('Shared Components Foundation', () => {
           data={rows}
           rowKey={(r) => r.id}
         />
-        <Pagination page={0} totalPages={3} totalItems={45} onPageChange={onPageChange} />
+        <Pagination page={0} totalPages={3} totalItems={45} pageSize={15} onPageChange={onPageChange} />
       </>,
     );
 
     expect(screen.getByText('GROUPSYNC Dev Team')).toBeInTheDocument();
-    expect(screen.getByText('Trang 1 / 3 · Tổng 45 mục')).toBeInTheDocument();
+    expect(screen.getByText('Trang 1 / 3')).toBeInTheDocument();
+    expect(screen.getByText('1–15 / 45 mục')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /sau/i }));
     expect(onPageChange).toHaveBeenCalledWith(1);

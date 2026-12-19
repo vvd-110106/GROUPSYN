@@ -5,7 +5,7 @@ import { env } from '@/app/env';
 import '@/styles/index.css';
 
 async function enableMockingIfNeeded() {
-  if (env.isDev && env.apiMode === 'mock') {
+  if (import.meta.env.DEV && import.meta.env.MODE === 'development' && env.apiMode === 'mock') {
     const { worker } = await import('@/mocks/browser');
     await worker.start({ onUnhandledRequest: 'bypass' });
   }

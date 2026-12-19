@@ -5,6 +5,8 @@ import { adminApi } from '@/services/endpoints/admin.api';
 import type { AuditLogDto } from '@/types/admin';
 import { formatDateTime } from '@/utils/format';
 
+const PAGE_SIZE = 10;
+
 const AUDIT_ACTION_LABELS: Record<string, string> = {
   USER_LOCKED: 'Khóa tài khoản',
   USER_UNLOCKED: 'Mở khóa tài khoản',
@@ -17,15 +19,16 @@ export function AdminAuditLogsPage() {
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<AuditLogDto | null>(null);
 
-  const { data } = useQuery({
+  const { data, isPending, isPlaceholderData, error, refetch } = useQuery({
     queryKey: ['admin', 'audit-logs', page, action],
-    queryFn: () => adminApi.listAuditLogs({ page, size: 25, action }),
+    queryFn: () => adminApi.listAuditLogs({ page, size: PAGE_SIZE, action }),
+    placeholderData: (previous, query) => query?.queryKey[3] === action ? previous : undefined,
   });
 
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Nhật ký quản trị (Audit Logs)</h1>
+        <h1 className="gs-page-title">Nhật ký quản trị (Audit Logs)</h1>
         <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
           Truy vết đầy đủ mọi thao tác quản trị theo thời gian UTC, không thể sửa đổi.
         </p>
@@ -33,9 +36,13 @@ export function AdminAuditLogsPage() {
 
       <Card className="space-y-4">
         <Select
+          aria-label="Lọc nhật ký theo hành động"
           value={action}
-          onChange={(e) => setAction(e.target.value)}
-          className="w-60"
+          onChange={(e) => {
+            setAction(e.target.value);
+            setPage(0);
+          }}
+          className="sm:w-60"
           options={[
             { value: '', label: 'Tất cả hành động' },
             { value: 'USER_LOCKED', label: 'Khóa tài khoản' },
@@ -46,6 +53,9 @@ export function AdminAuditLogsPage() {
         />
 
         <Table
+          loading={isPending}
+          error={error?.message}
+          onRetry={() => void refetch()}
           data={data?.items || []}
           rowKey={(l) => l.id}
           columns={[
@@ -91,7 +101,16 @@ export function AdminAuditLogsPage() {
           ]}
         />
 
-        <Pagination page={page} totalPages={data?.totalPages || 1} onPageChange={setPage} />
+        {data && (
+          <Pagination
+            page={data.page}
+            pending={isPlaceholderData}
+            totalPages={data.totalPages}
+            totalItems={data.totalItems}
+            pageSize={PAGE_SIZE}
+            onPageChange={setPage}
+          />
+        )}
       </Card>
 
       <Modal

@@ -29,6 +29,8 @@ export interface ItineraryDto {
   planDate: string;
   status: ItineraryStatus;
   aiGenerated: boolean;
+  promptVersion?: string;
+  canConfirm?: boolean;
   coverImageUrl?: string;
   imageSource?: ImageSourceType;
   items: ItineraryItemDto[];
@@ -38,8 +40,8 @@ export interface BudgetItemDto {
   id: number;
   title: string;
   category: BudgetCategory;
-  estimatedAmount: number;
-  actualAmount?: number;
+  estimatedAmount: number | null;
+  actualAmount?: number | null;
   estimated: boolean;
 }
 
@@ -51,6 +53,11 @@ export interface BudgetSummaryDto {
   totalEstimated: number;
   totalActual: number;
   perPersonEstimated: number;
+  remainderVnd?: number;
+  missingEstimateCount?: number;
+  remainingVnd?: number;
+  excessVnd?: number;
+  usagePercent?: number | null;
   overBudget: boolean;
   items: BudgetItemDto[];
 }
@@ -78,9 +85,9 @@ export interface PlaceRecommendationDto {
   category: string;
   categories?: string[];
   address: string;
-  distanceKm: number;
+  distanceKm: number | null;
   travelMinutesEstimate?: number;
-  estimatedCostVnd: number;
+  estimatedCostVnd: number | null;
   costIsEstimated: boolean;
   score: number;
   dataSource: string;
@@ -93,6 +100,7 @@ export interface PlaceRecommendationDto {
   imageSource: ImageSourceType;
   imageCaption?: string;
   aiReason?: string;
+  aiSource?: 'GEMINI' | 'MOCK' | 'FALLBACK';
   recommendedTransport?: string;
   isFavorite?: boolean;
   rating?: number | null;

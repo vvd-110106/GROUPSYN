@@ -5,8 +5,9 @@ import {
   Badge,
   Button,
   Card,
+  ConfirmDialog,
   FormField,
-  Modal,
+  Pagination,
   Select,
   Table,
   Textarea,
@@ -16,18 +17,22 @@ import { adminApi } from '@/services/endpoints/admin.api';
 import type { PilotFeedbackDto } from '@/types/admin';
 import { formatDateTime } from '@/utils/format';
 
+const PAGE_SIZE = 10;
+
 export function AdminFeedbacksPage() {
   const toast = useToast();
   const queryClient = useQueryClient();
 
   const [statusFilter, setStatusFilter] = useState('');
+  const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<PilotFeedbackDto | null>(null);
   const [nextStatus, setNextStatus] = useState<PilotFeedbackDto['status']>('IN_REVIEW');
   const [adminNote, setAdminNote] = useState('');
 
-  const { data } = useQuery({
-    queryKey: ['admin', 'feedbacks', statusFilter],
-    queryFn: () => adminApi.listFeedbacks({ status: statusFilter }),
+  const { data, isPending, isPlaceholderData, error, refetch } = useQuery({
+    queryKey: ['admin', 'feedbacks', page, statusFilter],
+    queryFn: () => adminApi.listFeedbacks({ page, size: PAGE_SIZE, status: statusFilter }),
+    placeholderData: (previous, query) => query?.queryKey[3] === statusFilter ? previous : undefined,
   });
 
   const updateMutation = useMutation({
@@ -36,6 +41,7 @@ export function AdminFeedbacksPage() {
       return adminApi.updateFeedback(selected.id, { status: nextStatus, adminNote });
     },
     onSuccess: () => {
+      if (statusFilter) setPage(0);
       queryClient.invalidateQueries({ queryKey: ['admin', 'feedbacks'] });
       queryClient.invalidateQueries({ queryKey: ['admin', 'dashboard'] });
       toast.show('Đã cập nhật trạng thái phản hồi!', 'success');
@@ -46,7 +52,7 @@ export function AdminFeedbacksPage() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Phản hồi Pilot</h1>
+        <h1 className="gs-page-title">Phản hồi Pilot</h1>
         <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
           Tiếp nhận, phân loại và xử lý góp ý trải nghiệm từ người dùng thử nghiệm.
         </p>
@@ -54,9 +60,13 @@ export function AdminFeedbacksPage() {
 
       <Card className="space-y-4">
         <Select
+          aria-label="Lọc phản hồi theo trạng thái"
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="w-52"
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            setPage(0);
+          }}
+          className="sm:w-52"
           options={[
             { value: '', label: 'Tất cả trạng thái' },
             { value: 'NEW', label: 'Mới tiếp nhận' },
@@ -67,6 +77,9 @@ export function AdminFeedbacksPage() {
         />
 
         <Table
+          loading={isPending}
+          error={error?.message}
+          onRetry={() => void refetch()}
           data={data?.items || []}
           rowKey={(f) => f.id}
           columns={[
@@ -137,22 +150,30 @@ export function AdminFeedbacksPage() {
             },
           ]}
         />
+        {data && (
+          <Pagination
+            page={data.page}
+            pending={isPlaceholderData}
+            totalPages={data.totalPages}
+            totalItems={data.totalItems}
+            pageSize={PAGE_SIZE}
+            onPageChange={setPage}
+          />
+        )}
       </Card>
 
-      <Modal
+      <ConfirmDialog
         open={Boolean(selected)}
         onClose={() => setSelected(null)}
-        title={`Phản hồi #${selected?.id}`}
-        size="sm"
+        title={`Cập nhật phản hồi #${selected?.id ?? ''}`}
+        description="Lưu trạng thái xử lý và ghi chú cho phản hồi này vào cổng quản trị."
+        confirmLabel="Lưu trạng thái phản hồi"
+        variant="primary"
+        formValues={[nextStatus, adminNote]}
+        onConfirm={() => updateMutation.mutateAsync()}
       >
         {selected && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              updateMutation.mutate();
-            }}
-            className="space-y-4"
-          >
+          <div className="space-y-4">
             <div className="rounded-xl bg-[var(--color-bg-elevated)] p-3 text-xs leading-relaxed">
               <div className="font-semibold">{selected.userEmail}</div>
               <p className="mt-1">{selected.message}</p>
@@ -183,17 +204,9 @@ export function AdminFeedbacksPage() {
               />
             </FormField>
 
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="secondary" onClick={() => setSelected(null)}>
-                Hủy
-              </Button>
-              <Button type="submit" loading={updateMutation.isPending}>
-                Lưu cập nhật
-              </Button>
-            </div>
-          </form>
+          </div>
         )}
-      </Modal>
+      </ConfirmDialog>
     </div>
   );
 }

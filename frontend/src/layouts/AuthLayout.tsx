@@ -1,9 +1,9 @@
-import { CalendarRange, Clock, Moon, Navigation, Sparkles, Sun, Users } from 'lucide-react';
+import { CalendarRange, Clock, Navigation, Sparkles, Users } from 'lucide-react';
 import { Link, Outlet } from 'react-router-dom';
 import { SmartImage } from '@/components/media/SmartImage';
 import { HERO_MEDIA } from '@/components/media/mediaCatalog';
+import { ThemeToggle } from '@/components/ui';
 import { ROUTES } from '@/constants/routes';
-import { useThemeStore } from '@/stores/themeStore';
 
 const HIGHLIGHTS = [
   {
@@ -24,35 +24,23 @@ const HIGHLIGHTS = [
 ];
 
 export function AuthLayout() {
-  const { mode, toggleMode } = useThemeStore();
-
   return (
     <div className="relative flex min-h-screen flex-col bg-[var(--color-bg-canvas)]">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-[image:var(--gradient-hero-glow)]"
-      />
-
-      <header className="gs-glass sticky top-0 z-20 flex h-[var(--header-height)] items-center justify-between border-b border-[var(--color-border)] px-4 md:px-8">
-        <Link to={ROUTES.LANDING} className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[image:var(--gradient-ai)] text-white shadow-xs">
-            <CalendarRange className="h-4 w-4" />
-          </span>
-          <span className="text-base font-bold tracking-tight">GROUPSYNC</span>
-        </Link>
-        <button
-          type="button"
-          onClick={toggleMode}
-          aria-label="Chuyển giao diện sáng tối"
-          className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-2 text-[var(--color-text-secondary)] transition hover:bg-[var(--color-bg-elevated)] hover:text-[var(--color-text-primary)]"
-        >
-          {mode === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-        </button>
+      <header className="gs-glass sticky top-0 z-20 border-b border-[var(--color-border)]">
+        <div className="mx-auto flex h-[var(--header-height)] max-w-7xl items-center justify-between gap-2 px-3 sm:px-4 md:px-6">
+          <Link to={ROUTES.LANDING} className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--color-brand-action)] text-white">
+              <CalendarRange className="h-4 w-4" />
+            </span>
+            <span className="text-base font-bold tracking-tight">GROUPSYNC</span>
+          </Link>
+          <ThemeToggle />
+        </div>
       </header>
 
-      <main className="relative mx-auto grid w-full max-w-6xl flex-1 items-center gap-10 px-4 py-8 lg:grid-cols-12 lg:px-8">
+      <main className="mx-auto grid w-full max-w-6xl flex-1 items-start gap-10 px-4 py-8 sm:items-center sm:px-6 lg:grid-cols-12 lg:px-8">
         <section className="hidden space-y-5 lg:col-span-6 lg:block">
-          <div className="relative overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] shadow-[var(--shadow-md)]">
+          <div className="relative overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)]">
             <SmartImage
               src={HERO_MEDIA.teamCollab}
               alt="Nhóm bạn và đồng nghiệp cùng lên kế hoạch trên GROUPSYNC"
@@ -81,10 +69,7 @@ export function AuthLayout() {
             {HIGHLIGHTS.map((item) => {
               const Icon = item.icon;
               return (
-                <div
-                  key={item.title}
-                  className="flex items-start gap-3.5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-3.5 shadow-[var(--shadow-xs)]"
-                >
+                <div key={item.title} className="flex items-start gap-3.5">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-primary-soft)] text-[var(--color-primary)]">
                     <Icon className="h-4 w-4" />
                   </span>
@@ -100,12 +85,8 @@ export function AuthLayout() {
           </div>
         </section>
 
-        <section className="mx-auto w-full max-w-md lg:col-span-6">
-          <div className="gs-modal-enter relative overflow-hidden rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-6 shadow-[var(--shadow-md)] sm:p-8">
-            <div
-              aria-hidden="true"
-              className="absolute inset-x-0 top-0 h-1 bg-[image:var(--gradient-ai)]"
-            />
+        <section className="mx-auto w-full min-w-0 max-w-lg lg:col-span-6">
+          <div className="sm:rounded-xl sm:border sm:border-[var(--color-border)] sm:bg-[var(--color-bg-surface)] sm:p-8">
             <Outlet />
           </div>
         </section>

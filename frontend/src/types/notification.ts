@@ -16,7 +16,16 @@ export interface NotificationDto {
   body: string;
   read: boolean;
   relatedPath?: string;
+  referenceType?: string;
+  referenceId?: number;
   createdAt: string;
+}
+
+export interface NotificationPageDto {
+  items: NotificationDto[];
+  unreadCount: number;
+  totalItems: number;
+  hasNext: boolean;
 }
 
 export interface NotificationPreferencesDto {

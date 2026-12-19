@@ -5,15 +5,18 @@ import { Badge, Card, Pagination, SearchInput, Table } from '@/components/ui';
 import { adminApi } from '@/services/endpoints/admin.api';
 import { formatDateTime } from '@/utils/format';
 
+const PAGE_SIZE = 10;
+
 export function AdminGroupsPage() {
   const [search, setSearch] = useState('');
   const [sortKey, setSortKey] = useState<'name' | 'memberCount' | 'createdAt'>('createdAt');
   const [sortAsc, setSortAsc] = useState(false);
   const [page, setPage] = useState(0);
 
-  const { data } = useQuery({
+  const { data, isPending, isPlaceholderData, error, refetch } = useQuery({
     queryKey: ['admin', 'groups', page, search],
-    queryFn: () => adminApi.listGroups({ page, size: 20, search }),
+    queryFn: () => adminApi.listGroups({ page, size: PAGE_SIZE, search }),
+    placeholderData: (previous, query) => query?.queryKey[3] === search ? previous : undefined,
   });
 
   const sortedItems = [...(data?.items || [])].sort((a, b) => {
@@ -27,7 +30,7 @@ export function AdminGroupsPage() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Quản lý nhóm (Metadata)</h1>
+        <h1 className="gs-page-title">Quản lý nhóm (Metadata)</h1>
         <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
           Chế độ chỉ đọc metadata nhóm — không hiển thị nội dung lịch riêng hay bình chọn chi tiết.
         </p>
@@ -36,12 +39,18 @@ export function AdminGroupsPage() {
       <Card className="space-y-4">
         <SearchInput
           value={search}
-          onChange={setSearch}
+          onChange={(value) => {
+            setSearch(value);
+            setPage(0);
+          }}
           placeholder="Tìm theo tên nhóm hoặc email trưởng nhóm..."
-          className="w-72"
+          className="w-full sm:w-72"
         />
 
         <Table
+          loading={isPending}
+          error={error?.message}
+          onRetry={() => void refetch()}
           data={sortedItems}
           rowKey={(g) => g.id}
           sortKey={sortKey}
@@ -92,7 +101,16 @@ export function AdminGroupsPage() {
           ]}
         />
 
-        <Pagination page={page} totalPages={data?.totalPages || 1} onPageChange={setPage} />
+        {data && (
+          <Pagination
+            page={data.page}
+            pending={isPlaceholderData}
+            totalPages={data.totalPages}
+            totalItems={data.totalItems}
+            pageSize={PAGE_SIZE}
+            onPageChange={setPage}
+          />
+        )}
       </Card>
     </div>
   );

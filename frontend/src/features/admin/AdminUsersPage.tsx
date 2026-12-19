@@ -8,8 +8,8 @@ import {
   Badge,
   Button,
   Card,
+  ConfirmDialog,
   FormField,
-  Modal,
   Pagination,
   SearchInput,
   Select,
@@ -17,9 +17,13 @@ import {
   Textarea,
   useToast,
 } from '@/components/ui';
+import { ROUTES } from '@/constants/routes';
 import { adminApi } from '@/services/endpoints/admin.api';
 import type { AdminUserDto } from '@/types/admin';
+import type { NormalizedApiError, PageResponse } from '@/types/api';
 import { formatDateTime } from '@/utils/format';
+
+const PAGE_SIZE = 5;
 
 export function AdminUsersPage() {
   const toast = useToast();
@@ -27,85 +31,132 @@ export function AdminUsersPage() {
 
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
+  const [role, setRole] = useState('');
   const [sortKey, setSortKey] = useState<'fullName' | 'status' | 'createdAt'>('createdAt');
   const [sortAsc, setSortAsc] = useState(false);
   const [page, setPage] = useState(0);
   const [targetUser, setTargetUser] = useState<AdminUserDto | null>(null);
   const [reason, setReason] = useState('');
-  const [error, setError] = useState('');
 
-  const { data } = useQuery({
-    queryKey: ['admin', 'users', page, search, status],
-    queryFn: () => adminApi.listUsers({ page, size: 10, search, status }),
+  const sortParam = `${sortKey},${sortAsc ? 'asc' : 'desc'}`;
+
+  const { data, isPending, isPlaceholderData, error, refetch } = useQuery<
+    PageResponse<AdminUserDto>,
+    NormalizedApiError
+  >({
+    queryKey: ['admin', 'users', page, search, status, role, sortParam],
+    queryFn: () =>
+      adminApi.listUsers({
+        page,
+        size: PAGE_SIZE,
+        search: search.trim() || undefined,
+        status: status || undefined,
+        role: role || undefined,
+        sort: sortParam,
+      }),
+    retry: (failureCount, err) => err.status !== 403 && err.status !== 404 && failureCount < 1,
+    placeholderData: (previous, query) =>
+      query?.queryKey[3] === search &&
+      query?.queryKey[4] === status &&
+      query?.queryKey[5] === role &&
+      query?.queryKey[6] === sortParam
+        ? previous
+        : undefined,
   });
+
+  const isForbidden = error?.status === 403;
 
   const statusMutation = useMutation({
     mutationFn: ({ userId, nextStatus, reasonText }: { userId: number; nextStatus: 'ACTIVE' | 'LOCKED'; reasonText: string }) =>
       adminApi.updateUserStatus(userId, { status: nextStatus, reason: reasonText }),
-    onSuccess: () => {
+    onSuccess: (_updated, variables) => {
+      if (status) setPage(0);
       queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'user', variables.userId] });
       queryClient.invalidateQueries({ queryKey: ['admin', 'dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['admin', 'audit-logs'] });
       toast.show('Đã cập nhật trạng thái tài khoản người dùng!', 'success');
       setTargetUser(null);
       setReason('');
-      setError('');
-    },
-    onError: (err: { message?: string }) => {
-      setError(err.message || 'Không thể cập nhật trạng thái người dùng.');
     },
   });
 
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Quản lý người dùng</h1>
+        <h1 className="gs-page-title">Quản lý người dùng</h1>
         <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
           Tìm kiếm, lọc trạng thái và khóa/mở khóa tài khoản có ghi nhận Audit Log bắt buộc.
         </p>
       </div>
 
-      <Card className="space-y-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <SearchInput
-            value={search}
-            onChange={(v) => {
-              setSearch(v);
-              setPage(0);
-            }}
-            placeholder="Tìm theo tên hoặc email..."
-            className="w-64"
-          />
-          <Select
-            value={status}
-            onChange={(e) => {
-              setStatus(e.target.value);
-              setPage(0);
-            }}
-            className="w-44"
-            options={[
-              { value: '', label: 'Tất cả trạng thái' },
-              { value: 'ACTIVE', label: 'Đang hoạt động' },
-              { value: 'LOCKED', label: 'Đã bị khóa' },
-            ]}
-          />
-        </div>
+      {isForbidden ? (
+        <Alert variant="danger">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>{error?.message || 'Bạn không có quyền truy cập danh sách người dùng (403).'}</span>
+            <Link to={ROUTES.FORBIDDEN} className="text-xs font-semibold underline">
+              Xem chi tiết quyền truy cập
+            </Link>
+          </div>
+        </Alert>
+      ) : (
+        <Card className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <SearchInput
+              value={search}
+              onChange={(v) => {
+                setSearch(v);
+                setPage(0);
+              }}
+              placeholder="Tìm theo tên hoặc email..."
+              className="w-full sm:w-64"
+            />
+            <Select
+              aria-label="Lọc người dùng theo trạng thái"
+              value={status}
+              onChange={(e) => {
+                setStatus(e.target.value);
+                setPage(0);
+              }}
+              className="w-full sm:w-48"
+              options={[
+                { value: '', label: 'Tất cả trạng thái' },
+                { value: 'ACTIVE', label: 'Đang hoạt động' },
+                { value: 'LOCKED', label: 'Đã bị khóa' },
+              ]}
+            />
+            <Select
+              aria-label="Lọc người dùng theo vai trò"
+              value={role}
+              onChange={(e) => {
+                setRole(e.target.value);
+                setPage(0);
+              }}
+              className="w-full sm:w-44"
+              options={[
+                { value: '', label: 'Tất cả vai trò' },
+                { value: 'USER', label: 'Người dùng' },
+                { value: 'ADMIN', label: 'Quản trị viên' },
+              ]}
+            />
+          </div>
 
-        <Table
-          data={[...(data?.items || [])].sort((a, b) => {
-            const cmp = String(a[sortKey]).localeCompare(String(b[sortKey]));
-            return sortAsc ? cmp : -cmp;
-          })}
-          rowKey={(u) => u.id}
-          sortKey={sortKey}
-          onSort={(key) => {
-            const k = key as 'fullName' | 'status' | 'createdAt';
-            if (sortKey === k) setSortAsc((v) => !v);
-            else {
-              setSortKey(k);
-              setSortAsc(true);
-            }
-          }}
+          <Table
+            loading={isPending}
+            error={error?.message}
+            onRetry={() => void refetch()}
+            data={data?.items || []}
+            rowKey={(u) => u.id}
+            sortKey={sortKey}
+            onSort={(key) => {
+              const k = key as 'fullName' | 'status' | 'createdAt';
+              if (sortKey === k) setSortAsc((v) => !v);
+              else {
+                setSortKey(k);
+                setSortAsc(true);
+              }
+              setPage(0);
+            }}
           columns={[
             {
               key: 'fullName',
@@ -155,11 +206,10 @@ export function AdminUsersPage() {
               render: (u) => (
                 <Button
                   size="sm"
-                  variant={u.status === 'ACTIVE' ? 'danger' : 'secondary'}
+                  variant="secondary"
                   onClick={() => {
                     setTargetUser(u);
                     setReason('');
-                    setError('');
                   }}
                 >
                   {u.status === 'ACTIVE' ? (
@@ -179,10 +229,20 @@ export function AdminUsersPage() {
           ]}
         />
 
-        <Pagination page={page} totalPages={data?.totalPages || 1} onPageChange={setPage} />
+        {data && (
+          <Pagination
+            page={data.page}
+            pending={isPlaceholderData}
+            totalPages={data.totalPages}
+            totalItems={data.totalItems}
+            pageSize={PAGE_SIZE}
+            onPageChange={setPage}
+          />
+        )}
       </Card>
+      )}
 
-      <Modal
+      <ConfirmDialog
         open={Boolean(targetUser)}
         onClose={() => setTargetUser(null)}
         title={
@@ -190,57 +250,32 @@ export function AdminUsersPage() {
             ? `Khóa tài khoản: ${targetUser.fullName}`
             : `Mở khóa tài khoản: ${targetUser?.fullName}`
         }
-        size="sm"
+        description={targetUser?.status === 'ACTIVE'
+          ? 'Tài khoản này sẽ bị khóa và các phiên đăng nhập hiện tại sẽ bị thu hồi. Lý do sẽ được ghi vào Nhật ký quản trị.'
+          : 'Người dùng có thể đăng nhập lại sau khi mở khóa. Lý do sẽ được ghi vào Nhật ký quản trị.'}
+        confirmLabel={targetUser?.status === 'ACTIVE' ? 'Khóa tài khoản' : 'Mở khóa tài khoản'}
+        variant={targetUser?.status === 'ACTIVE' ? 'danger' : 'primary'}
+        formValues={[reason]}
+        onConfirm={async () => {
+          if (!targetUser) return;
+          if (!reason.trim()) throw new Error('Bắt buộc nhập lý do thay đổi trạng thái.');
+          await statusMutation.mutateAsync({
+            userId: targetUser.id,
+            nextStatus: targetUser.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE',
+            reasonText: reason.trim(),
+          });
+        }}
       >
-        {targetUser && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!reason.trim()) {
-                setError('Bắt buộc nhập lý do thay đổi trạng thái.');
-                return;
-              }
-              setError('');
-              statusMutation.mutate({
-                userId: targetUser.id,
-                nextStatus: targetUser.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE',
-                reasonText: reason.trim(),
-              });
-            }}
-            className="space-y-4"
-          >
-            {targetUser.status === 'ACTIVE' && (
-              <Alert variant="warning">
-                Khóa tài khoản sẽ thu hồi toàn bộ phiên đăng nhập hiện tại của người dùng này ngay
-                lập tức và ghi vào Nhật ký quản trị.
-              </Alert>
-            )}
-            {error && <Alert variant="danger">{error}</Alert>}
-
-            <FormField label="Lý do thực hiện" required>
-              <Textarea
-                rows={3}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="Nhập lý do rõ ràng để lưu vào Audit Log..."
-              />
-            </FormField>
-
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="secondary" onClick={() => setTargetUser(null)}>
-                Hủy
-              </Button>
-              <Button
-                type="submit"
-                variant={targetUser.status === 'ACTIVE' ? 'danger' : 'primary'}
-                loading={statusMutation.isPending}
-              >
-                Xác nhận
-              </Button>
-            </div>
-          </form>
-        )}
-      </Modal>
+        <FormField label="Lý do thực hiện" required>
+          <Textarea
+            aria-label="Lý do thực hiện"
+            rows={3}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="Nhập lý do rõ ràng để lưu vào Audit Log..."
+          />
+        </FormField>
+      </ConfirmDialog>
     </div>
   );
 }

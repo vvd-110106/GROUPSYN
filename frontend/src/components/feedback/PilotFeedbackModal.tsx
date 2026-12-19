@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { env } from '@/app/env';
 import { Star } from 'lucide-react';
 import { useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Button, FormField, Modal, Select, Textarea, useToast } from '@/components/ui';
+import { Alert, Button, FormField, Modal, ModalCancelButton, Select, Textarea, useToast } from '@/components/ui';
 import { notificationsApi } from '@/services/endpoints/notifications.api';
 import type { PilotFeedbackDto } from '@/types/admin';
 
@@ -24,19 +25,26 @@ export function PilotFeedbackModal({ open, onClose }: PilotFeedbackModalProps) {
     mutationFn: notificationsApi.submitFeedback,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin', 'feedbacks'] });
-      toast.show('Cảm ơn bạn! Phản hồi của bạn đã được ghi nhận.', 'success');
+      toast.show('Đã gửi phản hồi trong môi trường mô phỏng.', 'success');
       setMessage('');
       setRating(5);
       setError('');
       onClose();
     },
-    onError: () => {
-      toast.show('Không thể gửi phản hồi lúc này. Vui lòng thử lại.', 'error');
-    },
   });
+
+  function closeForm() {
+    setCategory('UX');
+    setRating(5);
+    setMessage('');
+    setError('');
+    mutation.reset();
+    onClose();
+  }
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (mutation.isPending) return;
     if (message.trim().length < 10) {
       setError('Vui lòng nhập nội dung phản hồi tối thiểu 10 ký tự.');
       return;
@@ -50,9 +58,15 @@ export function PilotFeedbackModal({ open, onClose }: PilotFeedbackModalProps) {
     });
   }
 
+  if (env.apiMode === 'real') {
+    return <Modal open={open} onClose={onClose} title="Gửi phản hồi trải nghiệm" size="sm">
+      <Alert tone="info">Chức năng gửi phản hồi chưa khả dụng.</Alert>
+    </Modal>;
+  }
   return (
-    <Modal open={open} onClose={onClose} title="Gửi phản hồi trải nghiệm" size="sm">
+    <Modal open={open} onClose={closeForm} title="Gửi phản hồi trải nghiệm" size="sm" formValues={[category, rating, message]} preventClose={mutation.isPending}>
       <form onSubmit={handleSubmit} className="space-y-4">
+        {mutation.error && <Alert tone="danger">{mutation.error.message}</Alert>}
         <FormField label="Phân loại phản hồi">
           <Select
             value={category}
@@ -100,9 +114,7 @@ export function PilotFeedbackModal({ open, onClose }: PilotFeedbackModalProps) {
         </FormField>
 
         <div className="flex justify-end gap-2 pt-2">
-          <Button type="button" variant="secondary" onClick={onClose}>
-            Hủy
-          </Button>
+          <ModalCancelButton />
           <Button type="submit" loading={mutation.isPending}>
             Gửi phản hồi
           </Button>

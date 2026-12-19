@@ -1,4 +1,4 @@
-export { Button, IconButton } from '@/components/ui/Button';
+export { Button, ButtonLink, IconButton, ThemeToggle } from '@/components/ui/Button';
 export {
   Checkbox,
   DatePicker,
@@ -22,8 +22,8 @@ export {
   Spinner,
 } from '@/components/ui/Display';
 export { AnimatedNumber, Reveal } from '@/components/ui/Motion';
-export { Pagination, Table } from '@/components/ui/Table';
-export { Drawer, Dropdown, Modal, Popover, Tooltip } from '@/components/ui/Overlay';
+export { PaginatedList, Pagination, Table } from '@/components/ui/Table';
+export { Drawer, Dropdown, Modal, ModalCancelButton, Popover, Tooltip } from '@/components/ui/Overlay';
 export { ConfirmDialog } from '@/components/feedback/ConfirmDialog';
 export { EmptyState } from '@/components/feedback/EmptyState';
 export { ErrorState } from '@/components/feedback/ErrorState';

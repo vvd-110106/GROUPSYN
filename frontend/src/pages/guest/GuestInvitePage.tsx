@@ -1,12 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarCheck, Check, Clock, MapPin, UserCheck, Users } from 'lucide-react';
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { generatePath, Link, useNavigate, useParams } from 'react-router-dom';
+import { env } from '@/app/env';
 import { SmartImage } from '@/components/media/SmartImage';
 import { HERO_MEDIA } from '@/components/media/mediaCatalog';
-import { Badge, Button, Card, FormField, Input, useToast } from '@/components/ui';
+import { Alert, Badge, Button, Card, FormField, Input, Skeleton, useToast } from '@/components/ui';
 import { ROUTES } from '@/constants/routes';
 import { groupsApi } from '@/services/endpoints/groups.api';
+import { useAuthStore } from '@/stores/authStore';
+import type { NormalizedApiError } from '@/types/api';
+import type { GroupInvitePreviewDto } from '@/types/group';
 import { formatDateTime } from '@/utils/format';
 
 const GUEST_SLOTS = [
@@ -19,20 +23,42 @@ const GUEST_SLOTS = [
 ];
 
 export function GuestInvitePage() {
-  const { token } = useParams();
+  const { token = '' } = useParams();
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const navigate = useNavigate();
   const toast = useToast();
   const queryClient = useQueryClient();
 
   const [guestName, setGuestName] = useState('');
   const [nameError, setNameError] = useState('');
-  const [joined, setJoined] = useState(false);
+  const [guestToken, setGuestToken] = useState('');
   const [selectedSlots, setSelectedSlots] = useState<string[]>([GUEST_SLOTS[2]]);
   const [selectedOptions, setSelectedOptions] = useState<number[]>([101]);
 
+  const demoScheduling = env.apiMode === 'mock' && !env.mockPassthrough.includes('groups');
+  const inviteQuery = useQuery<GroupInvitePreviewDto, NormalizedApiError>({
+    queryKey: ['invite-preview', token],
+    queryFn: () => groupsApi.previewInvite(token),
+    retry: false,
+  });
+  const invite = inviteQuery.data;
+  const guestGroupId = invite?.inviteType === 'GUEST_ACCESS' && guestToken === token ? invite.groupId : undefined;
   const { data: polls = [] } = useQuery({
-    queryKey: ['guest-polls'],
-    queryFn: () => groupsApi.listPolls(1),
-    enabled: joined,
+    queryKey: ['guest-polls', guestGroupId],
+    queryFn: () => guestGroupId ? groupsApi.listPolls(guestGroupId) : Promise.resolve([]),
+    enabled: demoScheduling && Boolean(guestGroupId) && !inviteQuery.error,
+  });
+
+  const acceptMutation = useMutation({
+    mutationFn: () => groupsApi.acceptInvite(token),
+    onSuccess: async ({ groupId, alreadyMember }) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['groups'] }),
+        queryClient.invalidateQueries({ queryKey: ['group', groupId] }),
+      ]);
+      toast.success(alreadyMember ? 'Bạn đã là thành viên của nhóm.' : 'Đã tham gia nhóm.');
+      navigate(generatePath(ROUTES.GROUP_DETAIL, { groupId: String(groupId) }), { replace: true });
+    },
   });
 
   const voteMutation = useMutation({
@@ -44,15 +70,17 @@ export function GuestInvitePage() {
     },
   });
 
-  function handleJoin(e: React.FormEvent) {
+  async function handleJoin(e: React.FormEvent) {
     e.preventDefault();
     if (guestName.trim().length < 2) {
       setNameError('Vui lòng nhập tên hiển thị tối thiểu 2 ký tự.');
       return;
     }
     setNameError('');
-    setJoined(true);
-    toast.show(`Chào mừng ${guestName.trim()} tham gia không gian khách!`, 'info');
+    const result = await inviteQuery.refetch();
+    if (result.isSuccess && result.data.inviteType === 'GUEST_ACCESS' && result.data.hasRemainingUses) {
+      setGuestToken(token);
+    }
   }
 
   function toggleSlot(slot: string) {
@@ -61,7 +89,20 @@ export function GuestInvitePage() {
     );
   }
 
-  if (!joined) {
+  if (inviteQuery.isLoading) return <Skeleton className="mx-auto h-56 max-w-md" />;
+  if (!invite || inviteQuery.error) {
+    return (
+      <Card className="mx-auto max-w-md space-y-4">
+        <h1 className="gs-page-title">Không thể mở lời mời</h1>
+        <Alert tone="danger">{inviteQuery.error?.message ?? 'Liên kết mời không hợp lệ.'}</Alert>
+        {inviteQuery.error?.status === 0 && (
+          <Button variant="secondary" onClick={() => void inviteQuery.refetch()}>Thử lại</Button>
+        )}
+      </Card>
+    );
+  }
+
+  if (!guestGroupId) {
     return (
       <div className="mx-auto max-w-md py-6">
         <Card padding="none" className="overflow-hidden shadow-[var(--shadow-md)]">
@@ -75,36 +116,57 @@ export function GuestInvitePage() {
             <div className="absolute bottom-3 left-4 right-4 flex items-center justify-between text-white">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
                 <Users className="h-4 w-4 text-indigo-300" />
-                GROUPSYNC Dev Team
+                {invite.groupName}
               </span>
-              <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-medium backdrop-blur-sm">
-                Không cần đăng nhập
-              </span>
+              {invite.inviteType === 'GUEST_ACCESS' && (
+                <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-[11px] font-medium backdrop-blur-sm">
+                  Không cần đăng nhập
+                </span>
+              )}
             </div>
           </SmartImage>
 
           <div className="space-y-5 p-6">
             <div className="space-y-2 text-center">
-              <h1 className="text-xl font-bold">Lời mời tham gia chọn lịch nhóm</h1>
+              <h1 className="gs-page-title">
+                {invite.inviteType === 'GUEST_ACCESS' ? 'Lời mời tham gia chọn lịch nhóm' : 'Lời mời tham gia nhóm'}
+              </h1>
               <p className="text-sm text-[var(--color-text-secondary)]">
-                Nhóm <strong>GROUPSYNC Dev Team</strong> mời bạn đánh dấu khung giờ rảnh và bình
-                chọn nhanh mà không cần tạo tài khoản.
+                Bạn được mời vào nhóm <strong>{invite.groupName}</strong>.
               </p>
-              <Badge tone="neutral">Mã mời: {token || 'demo-guest-token'}</Badge>
+              <Badge tone="neutral">Hết hạn {formatDateTime(invite.expiresAt)}</Badge>
             </div>
 
-            <form onSubmit={handleJoin} className="space-y-4">
-              <FormField label="Tên hiển thị của bạn" required error={nameError}>
+            {!invite.hasRemainingUses && <Alert tone="warning">Liên kết mời đã hết lượt sử dụng.</Alert>}
+            {acceptMutation.error && <Alert tone="danger">{acceptMutation.error.message}</Alert>}
+            {invite.inviteType === 'MEMBER_JOIN' ? (
+              isAuthenticated ? (
+                <Button className="w-full" size="lg" loading={acceptMutation.isPending} onClick={() => acceptMutation.mutate()}>
+                  Tham gia nhóm
+                </Button>
+              ) : invite.hasRemainingUses && (
+                <div className="flex flex-wrap justify-center gap-4">
+                  <Link to={ROUTES.LOGIN} state={{ inviteToken: token }} className="font-semibold text-[var(--color-primary)]">
+                    Đăng nhập để tham gia
+                  </Link>
+                  <Link to={ROUTES.REGISTER} state={{ inviteToken: token }} className="font-semibold text-[var(--color-primary)]">
+                    Tạo tài khoản
+                  </Link>
+                </div>
+              )
+            ) : invite.hasRemainingUses && <form onSubmit={handleJoin} className="space-y-4">
+              <FormField label="Tên hiển thị của bạn" htmlFor="guest-name" required error={nameError}>
                 <Input
+                  id="guest-name"
                   value={guestName}
                   onChange={(e) => setGuestName(e.target.value)}
                   placeholder="Ví dụ: Hoàng Nam"
                 />
               </FormField>
-              <Button type="submit" className="w-full" size="lg">
+              <Button type="submit" className="w-full" size="lg" loading={inviteQuery.isFetching}>
                 Vào không gian khách mời
               </Button>
-            </form>
+            </form>}
           </div>
         </Card>
       </div>
@@ -122,13 +184,13 @@ export function GuestInvitePage() {
           </span>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold tracking-tight">Xin chào, {guestName}</h1>
+              <h1 className="gs-page-title">Xin chào, {guestName}</h1>
               <Badge tone="success" dot>
                 Khách mời
               </Badge>
             </div>
             <p className="mt-0.5 text-xs text-[var(--color-text-secondary)]">
-              Đang đồng bộ giờ rảnh với nhóm GROUPSYNC Dev Team · Hoàn tất 2 bước bên dưới
+              Không gian khách mời của nhóm {invite.groupName}
             </p>
           </div>
         </div>
@@ -139,7 +201,7 @@ export function GuestInvitePage() {
         </Link>
       </Card>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      {demoScheduling ? <div className="grid gap-6 lg:grid-cols-2">
         <Card className="space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold">1. Đánh dấu khung giờ rảnh của bạn</h2>
@@ -240,7 +302,13 @@ export function GuestInvitePage() {
             </p>
           )}
         </Card>
-      </div>
+      </div> : (
+        <Card>
+          <p className="text-sm text-[var(--color-text-secondary)]">
+            Chưa có tính năng nhập giờ rảnh và bình chọn dành cho khách mời.
+          </p>
+        </Card>
+      )}
     </div>
   );
 }

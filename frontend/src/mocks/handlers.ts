@@ -2,13 +2,68 @@ import { delay, http, HttpResponse } from 'msw';
 import { env } from '@/app/env';
 import { mockDb } from '@/mocks/db';
 import type { PilotFeedbackDto } from '@/types/admin';
-import type { CalendarEventDto, CalendarShareDto, TravelConflictDto } from '@/types/calendar';
-import type { GroupDto, GroupInviteDto, PollDto } from '@/types/group';
+import type { PageResponse } from '@/types/api';
+import type { AuthUser, ThemePreference } from '@/types/auth';
+import type { CalendarEventDto, CalendarShareDto, SharedCalendarDto, TravelConflictDto } from '@/types/calendar';
+import type { AvailabilitySlotDto, GroupAvailabilityDto, GroupDto, GroupInviteDto, PollDto } from '@/types/group';
 import type { BudgetCategory, ItineraryDto, ItineraryItemDto, RsvpResponse } from '@/types/itinerary';
 import type { NotificationPreferencesDto } from '@/types/notification';
 import type { SavedPlaceDto, TransportMode } from '@/types/travel';
 
 const API = env.apiBaseUrl;
+const profilePreferences = new Map<number, { timezone: string; themePreference: ThemePreference }>();
+const mockResetCodes = new Map<string, number>();
+const mockResetTokens = new Map<string, number>();
+
+const mockAvailability = new Map<string, AvailabilitySlotDto[]>();
+
+function availabilityKey(groupId: number, userId: number, date: string) {
+  return [groupId, userId, date].join(':');
+}
+
+function mockAvailabilityDay(date: string) {
+  const start = new Date(date + 'T00:00:00+07:00').getTime();
+  return [new Date(start).toISOString(), new Date(start + 86_400_000).toISOString()] as const;
+}
+
+function readMockAvailability(group: GroupDto, userId: number, date: string): GroupAvailabilityDto {
+  const [dayStart, dayEnd] = mockAvailabilityDay(date);
+  const members = group.members ?? [];
+  const slotsByMember = members.map((member, index) => {
+    const stored = mockAvailability.get(availabilityKey(group.id, member.userId, date));
+    if (stored) return stored;
+    if (group.id !== 1) return [];
+    return mockDb.commonSlots
+      .filter((slot) => index < slot.availableCount && slot.startTimeUtc >= dayStart && slot.endTimeUtc <= dayEnd)
+      .map(({ startTimeUtc, endTimeUtc }) => ({ startTimeUtc, endTimeUtc }));
+  });
+  const points = [...new Set([dayStart, dayEnd, ...slotsByMember.flatMap((slots) =>
+    slots.flatMap((slot) => [slot.startTimeUtc, slot.endTimeUtc]))])].sort();
+  const heatmap = points.slice(0, -1).map((startTimeUtc, index) => {
+    const endTimeUtc = points[index + 1];
+    const availableCount = slotsByMember.filter((slots) =>
+      slots.some((slot) => slot.startTimeUtc <= startTimeUtc && slot.endTimeUtc >= endTimeUtc)).length;
+    return {
+      startTimeUtc, endTimeUtc, availableCount, totalParticipants: members.length,
+      score: members.length ? Math.round(100 * availableCount / members.length) : 0,
+    };
+  });
+  return {
+    date, timezone: 'Asia/Ho_Chi_Minh', totalParticipants: members.length, heatmap,
+    missingMembers: members.filter((_, index) => slotsByMember[index].length === 0)
+      .map(({ userId, fullName }) => ({ userId, fullName })),
+    mySlots: slotsByMember[members.findIndex((member) => member.userId === userId)] ?? [],
+    rankedSlots: heatmap.filter((slot) => slot.availableCount > 0).sort((a, b) =>
+      b.availableCount - a.availableCount ||
+      (Date.parse(b.endTimeUtc) - Date.parse(b.startTimeUtc)) - (Date.parse(a.endTimeUtc) - Date.parse(a.startTimeUtc)) ||
+      a.startTimeUtc.localeCompare(b.startTimeUtc)),
+  };
+}
+
+function findProfileUser(request: Request) {
+  const token = request.headers.get('Authorization')?.match(/^Bearer mock-jwt-(?:user|admin)-(\d+)$/);
+  return mockDb.users.find((user) => user.id === Number(token?.[1]));
+}
 
 function ok<T>(data: T, message = 'OK', status = 200) {
   return HttpResponse.json(
@@ -21,6 +76,21 @@ function ok<T>(data: T, message = 'OK', status = 200) {
     },
     { status },
   );
+}
+
+function paginate<T>(items: T[], params: URLSearchParams, defaultSize: number): PageResponse<T> {
+  const requestedPage = Number(params.get('page'));
+  const requestedSize = Number(params.get('size'));
+  const page = Number.isInteger(requestedPage) && requestedPage >= 0 ? requestedPage : 0;
+  const size = Number.isInteger(requestedSize) && requestedSize > 0 ? requestedSize : defaultSize;
+  const start = page * size;
+  return {
+    items: items.slice(start, start + size),
+    page,
+    size,
+    totalItems: items.length,
+    totalPages: Math.max(1, Math.ceil(items.length / size)),
+  };
 }
 
 function fail(
@@ -40,6 +110,38 @@ function fail(
   );
 }
 
+function readMockCalendarShare(token: string) {
+  const share = mockDb.shares.find((item) => item.shareUrl.endsWith('/shared/' + token));
+  if (!share) return fail('NOT_FOUND', 'Không tìm thấy liên kết chia sẻ lịch.', 404);
+  if (share.expiresAt && new Date(share.expiresAt).getTime() <= Date.now()) {
+    return fail('SHARE_EXPIRED', 'Liên kết chia sẻ lịch đã hết hạn.', 410);
+  }
+
+  const showDetails = share.permission === 'READ_DETAILS';
+  const calendar: SharedCalendarDto = {
+    permission: share.permission,
+    timezone: 'Asia/Ho_Chi_Minh',
+    events: mockDb.events.filter((event) => event.status !== 'CANCELLED').map((event) => ({
+      uid: 'mock-' + event.id,
+      startTimeUtc: event.startTimeUtc,
+      endTimeUtc: event.endTimeUtc,
+      allDay: event.allDay,
+      title: showDetails ? event.title : undefined,
+      description: showDetails ? event.description : undefined,
+      location: showDetails ? event.location : undefined,
+    })),
+  };
+  return calendar;
+}
+
+function formatMockIcsDate(value: string) {
+  return new Date(value).toISOString().replace(/\.\d{3}Z$/, 'Z').replace(/[-:]/g, '');
+}
+
+function escapeMockIcsText(value: string) {
+  return value.replace(/\\/g, '\\\\').replace(/\r\n?|\n/g, '\\n').replace(/([;,])/g, '\\$1');
+}
+
 // Hỗ trợ mô phỏng lỗi tập trung qua query ?mockScenario=401|403|429|500|network|empty khi kiểm thử UI.
 function checkScenario(request: Request) {
   const url = new URL(request.url);
@@ -54,9 +156,11 @@ function checkScenario(request: Request) {
 
 function recalcBudget() {
   const b = mockDb.budget;
-  b.totalEstimated = b.items.reduce((sum, i) => sum + i.estimatedAmount, 0);
+  b.totalEstimated = b.items.reduce((sum, i) => sum + (i.estimatedAmount ?? 0), 0);
   b.totalActual = b.items.reduce((sum, i) => sum + (i.actualAmount ?? 0), 0);
-  b.perPersonEstimated = b.participantCount > 0 ? Math.round(b.totalEstimated / b.participantCount) : 0;
+  b.perPersonEstimated = b.participantCount > 0 ? Math.floor(b.totalEstimated / b.participantCount) : 0;
+  b.remainderVnd = b.participantCount > 0 ? b.totalEstimated % b.participantCount : 0;
+  b.missingEstimateCount = b.items.filter((item) => item.estimatedAmount == null).length;
   b.overBudget = b.totalEstimated > b.budgetLimit;
 }
 
@@ -177,27 +281,62 @@ export const handlers = [
   }),
 
   http.post(`${API}/auth/logout`, () => ok({ loggedOut: true })),
-  http.post(`${API}/auth/forgot-password`, async () => {
+  http.post(`${API}/auth/refresh`, () => fail('TOKEN_EXPIRED', 'Phiên đăng nhập đã hết hạn', 401)),
+  http.post(`${API}/auth/forgot-password`, async ({ request }) => {
+    const { email } = (await request.json()) as { email: string };
     await delay(150);
-    return ok({ sent: true }, 'Nếu email tồn tại, hướng dẫn đặt lại mật khẩu đã được gửi');
+    mockResetCodes.set(email.trim().toLowerCase(), Date.now() + 600_000);
+    return ok({ retryAfterSeconds: 60 }, 'Nếu email này đã đăng ký với GROUPSYNC, bạn sẽ nhận được mã xác minh.');
   }),
-  http.post(`${API}/auth/reset-password`, async () => {
+  http.post(`${API}/auth/verify-reset-code`, async ({ request }) => {
+    const { email, code } = (await request.json()) as { email: string; code: string };
+    const address = email.trim().toLowerCase();
+    if ((mockResetCodes.get(address) ?? 0) <= Date.now()) {
+      return fail('TOKEN_EXPIRED', 'Mã không còn hiệu lực. Vui lòng yêu cầu mã mới.', 401);
+    }
+    if (code !== '012345' || !mockDb.users.some((user) => user.email.toLowerCase() === address && user.status !== 'LOCKED')) {
+      return fail('UNAUTHORIZED', 'Mã xác minh không đúng. Vui lòng nhập lại.', 401);
+    }
+    mockResetCodes.delete(address);
+    const token = crypto.randomUUID();
+    mockResetTokens.set(token, Date.now() + 300_000);
+    return ok({ token });
+  }),
+  http.post(`${API}/auth/reset-password`, async ({ request }) => {
+    const { token } = (await request.json()) as { token: string };
     await delay(150);
+    if ((mockResetTokens.get(token) ?? 0) <= Date.now()) {
+      return fail('UNAUTHORIZED', 'Phiên đặt lại mật khẩu không còn hiệu lực.', 401);
+    }
+    mockResetTokens.delete(token);
     return ok({ reset: true }, 'Đặt lại mật khẩu thành công');
   }),
-  http.put(`${API}/users/me`, async ({ request }) => {
-    const body = (await request.json()) as { fullName?: string; timezone?: string };
-    const u = mockDb.users[0];
-    if (body.fullName) u.fullName = body.fullName;
-    return ok({
-      id: u.id,
-      email: u.email,
-      fullName: u.fullName,
-      role: u.role,
-      timezone: body.timezone || 'Asia/Ho_Chi_Minh',
+  http.get(`${API}/users/me`, ({ request }) => {
+    const user = findProfileUser(request);
+    if (!user) return fail('UNAUTHORIZED', 'Vui lòng đăng nhập để tiếp tục', 401);
+    const preferences = profilePreferences.get(user.id);
+    return ok<AuthUser>({
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      role: user.role,
+      timezone: preferences?.timezone ?? 'Asia/Ho_Chi_Minh',
+      themePreference: preferences?.themePreference ?? 'SYSTEM',
     });
   }),
-  http.post(`${API}/users/me/change-password`, async () => {
+  http.put(`${API}/users/me`, async ({ request }) => {
+    const user = findProfileUser(request);
+    if (!user) return fail('UNAUTHORIZED', 'Vui lòng đăng nhập để tiếp tục', 401);
+    const { fullName, timezone, themePreference } = (await request.json()) as {
+      fullName: string;
+      timezone: string;
+      themePreference: ThemePreference;
+    };
+    user.fullName = fullName;
+    profilePreferences.set(user.id, { timezone, themePreference });
+    return ok<AuthUser>({ id: user.id, email: user.email, fullName, role: user.role, timezone, themePreference });
+  }),
+  http.put(`${API}/users/me/password`, async () => {
     await delay(150);
     return ok({ changed: true }, 'Đổi mật khẩu thành công');
   }),
@@ -253,7 +392,12 @@ export const handlers = [
     if (err) return err;
     const url = new URL(request.url);
     if (url.searchParams.get('mockScenario') === 'empty') return ok([]);
-    return ok(mockDb.events);
+    const from = url.searchParams.get('from');
+    const to = url.searchParams.get('to');
+    return ok(mockDb.events.filter((event) =>
+      (!from || new Date(event.endTimeUtc) > new Date(from))
+      && (!to || new Date(event.startTimeUtc) < new Date(to)),
+    ));
   }),
 
   http.post(`${API}/events`, async ({ request }) => {
@@ -372,6 +516,26 @@ export const handlers = [
     mockDb.shares = mockDb.shares.filter((s) => s.id !== id);
     return ok({ revokedId: id }, 'Đã thu hồi liên kết chia sẻ');
   }),
+  http.get(`${API}/public/shares/:token`, ({ params }) => {
+    const calendar = readMockCalendarShare(String(params.token));
+    return calendar instanceof HttpResponse ? calendar : ok(calendar);
+  }),
+  http.get(`${API}/public/shares/:token/ics`, ({ params }) => {
+    const calendar = readMockCalendarShare(String(params.token));
+    if (calendar instanceof HttpResponse) return calendar;
+    const stamp = formatMockIcsDate(new Date().toISOString());
+    const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//GROUPSYNC//Demo Calendar//VI'];
+    for (const event of calendar.events) {
+      lines.push('BEGIN:VEVENT', 'UID:' + event.uid + '@groupsync.vn', 'DTSTAMP:' + stamp,
+        'DTSTART:' + formatMockIcsDate(event.startTimeUtc), 'DTEND:' + formatMockIcsDate(event.endTimeUtc),
+        'SUMMARY:' + escapeMockIcsText(event.title ?? 'Bận'));
+      if (event.description) lines.push('DESCRIPTION:' + escapeMockIcsText(event.description));
+      if (event.location) lines.push('LOCATION:' + escapeMockIcsText(event.location));
+      lines.push('END:VEVENT');
+    }
+    lines.push('END:VCALENDAR', '');
+    return HttpResponse.text(lines.join('\r\n'), { headers: { 'Content-Type': 'text/calendar; charset=UTF-8' } });
+  }),
 
   http.get(`${API}/groups`, ({ request }) => {
     const search = new URL(request.url).searchParams.get('search')?.toLowerCase() || '';
@@ -426,26 +590,120 @@ export const handlers = [
     return ok(created, 'Tạo nhóm thành công', 201);
   }),
 
-  http.get(`${API}/groups/:groupId/common-slots`, () => ok(mockDb.commonSlots)),
-  http.get(`${API}/groups/:groupId/invites`, () => ok(mockDb.invites)),
-  http.post(`${API}/groups/:groupId/invites`, async ({ request }) => {
-    const body = (await request.json()) as { inviteType: 'MEMBER_JOIN' | 'GUEST_ACCESS'; maxUses?: number };
+  http.put(`${API}/groups/:groupId`, async ({ params, request }) => {
+    const group = mockDb.groups.find((item) => item.id === Number(params.groupId));
+    if (!group) return fail('NOT_FOUND', 'Không tìm thấy nhóm', 404);
+    const { name, description } = (await request.json()) as { name: string; description: string };
+    Object.assign(group, { name, description });
+    return ok(group);
+  }),
+  http.delete(`${API}/groups/:groupId`, ({ params }) => {
+    const groupId = Number(params.groupId);
+    mockDb.groups = mockDb.groups.filter((item) => item.id !== groupId);
+    mockDb.invites.filter((invite) => invite.groupId === groupId).forEach((invite) => { invite.revoked = true; });
+    return ok(null);
+  }),
+  http.post(`${API}/groups/:groupId/leave`, ({ params }) => {
+    mockDb.groups = mockDb.groups.filter((item) => item.id !== Number(params.groupId) || item.myRole === 'OWNER');
+    return ok(null);
+  }),
+  http.delete(`${API}/groups/:groupId/members/:userId`, ({ params }) => {
+    const group = mockDb.groups.find((item) => item.id === Number(params.groupId));
+    if (!group) return fail('NOT_FOUND', 'Không tìm thấy nhóm', 404);
+    group.members = group.members?.filter((member) => member.userId !== Number(params.userId) || member.role === 'OWNER');
+    group.memberCount = group.members?.length ?? group.memberCount;
+    return ok(null);
+  }),
+
+  http.get(`${API}/groups/:groupId/common-slots`, ({ params, request }) => {
+    const group = mockDb.groups.find((item) => item.id === Number(params.groupId));
+    const user = findProfileUser(request);
+    if (!group || !user || !group.members?.some((member) => member.userId === user.id)) {
+      return fail('FORBIDDEN', 'Bạn không có quyền truy cập nhóm này.', 403);
+    }
+    const date = new URL(request.url).searchParams.get('date') ?? new Intl.DateTimeFormat('sv-SE', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+    }).format(new Date());
+    if (Number.isNaN(Date.parse(date + 'T00:00:00+07:00'))) {
+      return fail('VALIDATION_ERROR', 'Ngày nhập giờ rảnh không hợp lệ.', 400);
+    }
+    return ok(readMockAvailability(group, user.id, date));
+  }),
+  http.put(`${API}/groups/:groupId/availability`, async ({ params, request }) => {
+    const group = mockDb.groups.find((item) => item.id === Number(params.groupId));
+    const user = findProfileUser(request);
+    if (!group || !user || !group.members?.some((member) => member.userId === user.id)) {
+      return fail('FORBIDDEN', 'Bạn không có quyền truy cập nhóm này.', 403);
+    }
+    const { date, slots } = await request.json() as { date: string; slots: AvailabilitySlotDto[] };
+    if (Number.isNaN(Date.parse(date + 'T00:00:00+07:00'))) {
+      return fail('VALIDATION_ERROR', 'Ngày nhập giờ rảnh không hợp lệ.', 400);
+    }
+    const [start, end] = mockAvailabilityDay(date);
+    if (slots.some((slot) => slot.startTimeUtc < start || slot.endTimeUtc > end || slot.startTimeUtc >= slot.endTimeUtc)) {
+      return fail('VALIDATION_ERROR', 'Giờ kết thúc phải sau giờ bắt đầu và nằm trong ngày đã chọn.', 400);
+    }
+    mockAvailability.set(availabilityKey(group.id, user.id, date), slots);
+    return ok(readMockAvailability(group, user.id, date));
+  }),
+  http.get(`${API}/groups/:groupId/invites`, ({ params }) =>
+    ok(mockDb.invites.filter((invite) => invite.groupId === Number(params.groupId) && !invite.revoked)),
+  ),
+  http.post(`${API}/groups/:groupId/invites`, async ({ params, request }) => {
+    const body = (await request.json()) as Pick<GroupInviteDto, 'inviteType' | 'expiresAt' | 'maxUses'>;
     const token = Math.random().toString(36).slice(2, 10);
-    const created: GroupInviteDto = {
+    const created = {
       id: Date.now(),
+      groupId: Number(params.groupId),
       inviteType: body.inviteType,
-      inviteUrl: `${window.location.origin}/guest/invite/${token}`,
-      expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+      inviteUrl: `/guest/invite/${token}`,
+      expiresAt: body.expiresAt,
       usedCount: 0,
-      maxUses: body.maxUses ?? 10,
+      maxUses: body.maxUses,
     };
     mockDb.invites.unshift(created);
     return ok(created, 'Tạo liên kết mời thành công', 201);
   }),
-  http.delete(`${API}/invites/:inviteId`, ({ params }) => {
-    const id = Number(params.inviteId);
-    mockDb.invites = mockDb.invites.filter((i) => i.id !== id);
-    return ok({ deletedId: id }, 'Đã thu hồi liên kết mời');
+  http.delete(`${API}/groups/:groupId/invites/:inviteId`, ({ params }) => {
+    const invite = mockDb.invites.find((item) => item.id === Number(params.inviteId) && item.groupId === Number(params.groupId));
+    if (!invite) return fail('NOT_FOUND', 'Liên kết mời không hợp lệ.', 404);
+    invite.revoked = true;
+    return ok(null, 'Đã thu hồi liên kết mời');
+  }),
+  http.get(`${API}/public/invites/:token`, ({ params }) => {
+    const invite = mockDb.invites.find((item) => item.inviteUrl?.endsWith(`/${params.token}`));
+    if (!invite) return fail('NOT_FOUND', 'Liên kết mời không hợp lệ.', 404);
+    if (invite.revoked) return fail('INVITE_REVOKED', 'Liên kết mời đã bị thu hồi.', 410);
+    if (Date.parse(invite.expiresAt) <= Date.now()) return fail('INVITE_EXPIRED', 'Liên kết mời đã hết hạn.', 410);
+    const group = mockDb.groups.find((item) => item.id === invite.groupId);
+    if (!group) return fail('NOT_FOUND', 'Liên kết mời không hợp lệ.', 404);
+    return ok({
+      groupId: group.id, groupName: group.name, inviteType: invite.inviteType, expiresAt: invite.expiresAt,
+      hasRemainingUses: invite.maxUses == null || invite.usedCount < invite.maxUses,
+    });
+  }),
+  http.post(`${API}/public/invites/:token/accept`, ({ params, request }) => {
+    const user = findProfileUser(request);
+    if (!user) return fail('UNAUTHORIZED', 'Vui lòng đăng nhập để tham gia.', 401);
+    const invite = mockDb.invites.find((item) => item.inviteUrl?.endsWith(`/${params.token}`));
+    if (!invite) return fail('NOT_FOUND', 'Liên kết mời không hợp lệ.', 404);
+    if (invite.revoked) return fail('INVITE_REVOKED', 'Liên kết mời đã bị thu hồi.', 410);
+    if (Date.parse(invite.expiresAt) <= Date.now()) return fail('INVITE_EXPIRED', 'Liên kết mời đã hết hạn.', 410);
+    if (invite.inviteType !== 'MEMBER_JOIN') return fail('FORBIDDEN', 'Liên kết này chỉ mở không gian khách mời.', 403);
+    const group = mockDb.groups.find((item) => item.id === invite.groupId);
+    if (!group) return fail('NOT_FOUND', 'Liên kết mời không hợp lệ.', 404);
+    const alreadyMember = Boolean(group.members?.some((member) => member.userId === user.id));
+    if (!alreadyMember) {
+      if (invite.maxUses != null && invite.usedCount >= invite.maxUses) {
+        return fail('INVITE_EXHAUSTED', 'Liên kết mời đã hết lượt sử dụng.', 410);
+      }
+      group.members = [...(group.members ?? []), {
+        userId: user.id, fullName: user.fullName, email: user.email, role: 'MEMBER', joinedAt: new Date().toISOString(),
+      }];
+      group.memberCount += 1;
+      invite.usedCount += 1;
+    }
+    return ok({ groupId: group.id, alreadyMember });
   }),
 
   http.get(`${API}/groups/:groupId/polls`, ({ params }) => {
@@ -458,6 +716,7 @@ export const handlers = [
     const body = (await request.json()) as {
       title: string;
       description?: string;
+      closesAt: string;
       options: Array<{ startTimeUtc: string; endTimeUtc: string; locationHint?: string }>;
     };
     const nextPollId = Math.max(0, ...mockDb.polls.map((p) => p.id)) + 1;
@@ -467,14 +726,14 @@ export const handlers = [
       title: body.title,
       description: body.description,
       status: 'OPEN',
-      closesAt: new Date(Date.now() + 3 * 86_400_000).toISOString(),
+      closesAt: body.closesAt,
       options: body.options.map((o, idx) => ({
         id: Date.now() + idx,
         startTimeUtc: o.startTimeUtc,
         endTimeUtc: o.endTimeUtc,
         locationHint: o.locationHint,
-        voteCount: 1,
-        votedByMe: true,
+        voteCount: 0,
+        votedByMe: false,
       })),
     };
     mockDb.polls.unshift(created);
@@ -486,7 +745,9 @@ export const handlers = [
     const { optionIds } = (await request.json()) as { optionIds: number[] };
     const poll = mockDb.polls.find((p) => p.id === pollId);
     if (!poll) return fail('NOT_FOUND', 'Không tìm thấy phiên bình chọn', 404);
-    if (poll.status !== 'OPEN') return fail('POLL_CLOSED', 'Phiên bình chọn đã đóng', 409);
+    if (poll.status !== 'OPEN' || (poll.closesAt && Date.parse(poll.closesAt) <= Date.now())) {
+      return fail('POLL_CLOSED', 'Phiên bình chọn đã ngừng nhận phiếu.', 409);
+    }
 
     poll.options = poll.options.map((opt) => {
       const selected = optionIds.includes(opt.id);
@@ -501,6 +762,12 @@ export const handlers = [
     const { winningOptionId } = (await request.json()) as { winningOptionId: number };
     const poll = mockDb.polls.find((p) => p.id === pollId);
     if (!poll) return fail('NOT_FOUND', 'Không tìm thấy phiên bình chọn', 404);
+    if (poll.status === 'FINALIZED' && poll.winningOptionId === winningOptionId) return ok(poll);
+    if (poll.status !== 'OPEN') return fail('POLL_CLOSED', 'Phiên bình chọn đã đóng.', 409);
+    const highest = Math.max(0, ...poll.options.map((option) => option.voteCount));
+    if (highest === 0 || poll.options.find((option) => option.id === winningOptionId)?.voteCount !== highest) {
+      return fail('CONFLICT', 'Chỉ có thể chốt khung giờ dẫn đầu có ít nhất một phiếu.', 409);
+    }
     poll.status = 'FINALIZED';
     poll.winningOptionId = winningOptionId;
     const chosen = poll.options.find((o) => o.id === winningOptionId);
@@ -522,6 +789,13 @@ export const handlers = [
     }
     return ok(poll, 'Đã chốt lịch và đồng bộ vào lịch cá nhân');
   }),
+  http.post(`${API}/polls/:pollId/cancel`, ({ params }) => {
+    const poll = mockDb.polls.find((item) => item.id === Number(params.pollId));
+    if (!poll) return fail('NOT_FOUND', 'Không tìm thấy phiên bình chọn.', 404);
+    if (poll.status === 'FINALIZED') return fail('POLL_CLOSED', 'Phiên bình chọn đã chốt.', 409);
+    poll.status = 'CANCELLED';
+    return ok(poll, 'Đã hủy phiên bình chọn.');
+  }),
 
   http.post(`${API}/recommendations/search`, async ({ request }) => {
     await delay(150);
@@ -536,8 +810,8 @@ export const handlers = [
         body.interest === 'Tất cả' ||
         p.category.toLowerCase().includes(body.interest.toLowerCase()) ||
         p.name.toLowerCase().includes(body.interest.toLowerCase());
-      const matchDist = !body.maxDistanceKm || p.distanceKm <= body.maxDistanceKm;
-      const matchBudget = !body.maxBudgetVnd || p.estimatedCostVnd <= body.maxBudgetVnd;
+      const matchDist = body.maxDistanceKm == null || (p.distanceKm != null && p.distanceKm <= body.maxDistanceKm);
+      const matchBudget = body.maxBudgetVnd == null || p.estimatedCostVnd == null || p.estimatedCostVnd <= body.maxBudgetVnd;
       return matchInterest && matchDist && matchBudget;
     });
     return ok(filtered);
@@ -682,7 +956,7 @@ export const handlers = [
   }),
 
   http.get(`${API}/itineraries/:id/budget`, () => ok(mockDb.budget)),
-  http.patch(`${API}/itineraries/:id/budget`, async ({ request }) => {
+  http.put(`${API}/itineraries/:id/budget`, async ({ request }) => {
     const body = (await request.json()) as { budgetLimit?: number; participantCount?: number };
     if (typeof body.budgetLimit === 'number') mockDb.budget.budgetLimit = body.budgetLimit;
     if (typeof body.participantCount === 'number') mockDb.budget.participantCount = body.participantCount;
@@ -693,8 +967,8 @@ export const handlers = [
     const body = (await request.json()) as {
       title: string;
       category: BudgetCategory;
-      estimatedAmount: number;
-      actualAmount?: number;
+      estimatedAmount: number | null;
+      actualAmount?: number | null;
     };
     mockDb.budget.items.push({
       id: Date.now(),
@@ -702,10 +976,20 @@ export const handlers = [
       category: body.category,
       estimatedAmount: body.estimatedAmount,
       actualAmount: body.actualAmount,
-      estimated: body.actualAmount === undefined,
+      estimated: body.estimatedAmount != null,
     });
     recalcBudget();
     return ok(mockDb.budget, 'Đã thêm khoản chi', 201);
+  }),
+  http.put(`${API}/itineraries/:id/budget/items/:itemId`, async ({ params, request }) => {
+    const item = mockDb.budget.items.find((entry) => entry.id === Number(params.itemId));
+    if (!item) return fail('NOT_FOUND', 'Không tìm thấy khoản chi', 404);
+    const body = (await request.json()) as {
+      title: string; category: BudgetCategory; estimatedAmount: number | null; actualAmount: number | null;
+    };
+    Object.assign(item, body, { estimated: body.estimatedAmount != null });
+    recalcBudget();
+    return ok(mockDb.budget, 'Đã cập nhật khoản chi');
   }),
   http.delete(`${API}/itineraries/:id/budget/items/:itemId`, ({ params }) => {
     const itemId = Number(params.itemId);
@@ -762,14 +1046,22 @@ export const handlers = [
 
   http.get(`${API}/itineraries/:id/weather`, () => ok(mockDb.weather)),
 
-  http.get(`${API}/notifications`, () => ok(mockDb.notifications)),
+  http.get(`${API}/notifications`, ({ request }) => {
+    const params = new URL(request.url).searchParams;
+    const page = Number(params.get('page') ?? 0);
+    const size = Number(params.get('size') ?? 20);
+    const unread = mockDb.notifications.filter((item) => !item.read);
+    const all = params.get('unreadOnly') === 'true' ? unread : mockDb.notifications;
+    return ok({ items: all.slice(page * size, (page + 1) * size), totalItems: all.length,
+      hasNext: (page + 1) * size < all.length, unreadCount: unread.length });
+  }),
   http.patch(`${API}/notifications/:id/read`, ({ params }) => {
     const id = Number(params.id);
     const n = mockDb.notifications.find((item) => item.id === id);
     if (n) n.read = true;
     return ok(n);
   }),
-  http.post(`${API}/notifications/read-all`, () => {
+  http.patch(`${API}/notifications/read-all`, () => {
     mockDb.notifications.forEach((n) => {
       n.read = true;
     });
@@ -855,10 +1147,10 @@ export const handlers = [
 
   http.get(`${API}/admin/users`, ({ request }) => {
     const url = new URL(request.url);
-    const page = Number(url.searchParams.get('page') || 0);
-    const size = Number(url.searchParams.get('size') || 20);
     const search = (url.searchParams.get('search') || '').toLowerCase();
     const status = url.searchParams.get('status') || '';
+    const role = url.searchParams.get('role') || '';
+    const sort = url.searchParams.get('sort') || 'createdAt,desc';
 
     const filtered = mockDb.users.filter((u) => {
       const matchSearch =
@@ -866,17 +1158,18 @@ export const handlers = [
         u.email.toLowerCase().includes(search) ||
         u.fullName.toLowerCase().includes(search);
       const matchStatus = !status || u.status === status;
-      return matchSearch && matchStatus;
+      const matchRole = !role || u.role === role;
+      return matchSearch && matchStatus && matchRole;
     });
 
-    const start = page * size;
-    return ok({
-      items: filtered.slice(start, start + size),
-      page,
-      size,
-      totalItems: filtered.length,
-      totalPages: Math.max(1, Math.ceil(filtered.length / size)),
+    const [sortField = 'createdAt', sortDir = 'desc'] = sort.split(',');
+    const dir = sortDir === 'asc' ? 1 : -1;
+    filtered.sort((a, b) => {
+      const left = String(a[sortField as keyof typeof a] ?? '');
+      const right = String(b[sortField as keyof typeof b] ?? '');
+      return left.localeCompare(right) * dir;
     });
+    return ok(paginate(filtered, url.searchParams, 20));
   }),
 
   http.get(`${API}/admin/users/:id`, ({ params }) => {
@@ -922,13 +1215,8 @@ export const handlers = [
             g.name.toLowerCase().includes(search) || g.ownerEmail.toLowerCase().includes(search),
         )
       : mockDb.adminGroups;
-    return ok({
-      items: filtered,
-      page: 0,
-      size: 20,
-      totalItems: filtered.length,
-      totalPages: 1,
-    });
+    const sorted = [...filtered].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return ok(paginate(sorted, url.searchParams, 20));
   }),
 
   http.get(`${API}/admin/groups/:id`, ({ params }) => {
@@ -944,30 +1232,19 @@ export const handlers = [
     const filtered = action
       ? mockDb.auditLogs.filter((l) => l.action === action)
       : mockDb.auditLogs;
-    return ok({
-      items: filtered,
-      page: 0,
-      size: 25,
-      totalItems: filtered.length,
-      totalPages: 1,
-    });
+    return ok(paginate(filtered, url.searchParams, 25));
   }),
 
   http.get(`${API}/admin/ai-usage`, () => ok(mockDb.aiUsage)),
   http.get(`${API}/admin/health`, () => ok(mockDb.serviceHealth)),
 
   http.get(`${API}/admin/feedbacks`, ({ request }) => {
-    const status = new URL(request.url).searchParams.get('status') || '';
+    const { searchParams } = new URL(request.url);
+    const status = searchParams.get('status') || '';
     const filtered = status
       ? mockDb.feedbacks.filter((f) => f.status === status)
       : mockDb.feedbacks;
-    return ok({
-      items: filtered,
-      page: 0,
-      size: 20,
-      totalItems: filtered.length,
-      totalPages: 1,
-    });
+    return ok(paginate(filtered, searchParams, 20));
   }),
 
   http.patch(`${API}/admin/feedbacks/:id`, async ({ params, request }) => {

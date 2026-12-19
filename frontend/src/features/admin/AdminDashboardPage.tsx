@@ -24,42 +24,47 @@ const CHART_TOOLTIP_STYLE = {
 };
 
 export function AdminDashboardPage() {
-  const { data: stats } = useQuery({
+  const { data: stats, isError } = useQuery({
     queryKey: ['admin', 'dashboard'],
     queryFn: adminApi.dashboard,
   });
 
-  const { data: logsPage } = useQuery({
+  const { data: logsPage, isError: logsError } = useQuery({
     queryKey: ['admin', 'audit-logs', 'recent'],
     queryFn: () => adminApi.listAuditLogs({ page: 0, size: 5 }),
   });
 
+  if (isError || logsError || !stats || !logsPage) {
+    return <div className="space-y-4"><h1 className="gs-page-title">Tổng quan quản trị</h1>
+      {isError || logsError ? <p role="alert">Không thể tải dữ liệu quản trị.</p> : <p>Đang tải…</p>}
+    </div>;
+  }
   const kpis = [
     {
       label: 'Tổng người dùng',
-      value: stats?.totalUsers ?? 0,
-      sub: `${stats?.activeUsers ?? 0} đang hoạt động`,
+      value: stats.totalUsers,
+      sub: `${stats.activeUsers} đang hoạt động`,
       icon: Users,
       tone: 'text-[var(--color-primary)] bg-[var(--color-primary-soft)]',
     },
     {
       label: 'Tài khoản bị khóa',
-      value: stats?.lockedUsers ?? 0,
+      value: stats.lockedUsers,
       sub: 'Đã thu hồi toàn bộ phiên',
       icon: Lock,
       tone: 'text-[var(--color-danger)] bg-[var(--color-danger-soft)]',
     },
     {
       label: 'Tổng số nhóm',
-      value: stats?.totalGroups ?? 0,
+      value: stats.totalGroups,
       sub: 'Chỉ đọc metadata',
       icon: UsersRound,
       tone: 'text-[var(--color-info)] bg-[var(--color-info-soft)]',
     },
     {
       label: 'Lượt gọi AI hôm nay',
-      value: stats?.aiCallsToday ?? 0,
-      sub: `${stats?.newFeedbackCount ?? 0} phản hồi mới`,
+      value: stats.aiCallsToday,
+      sub: `${stats.newFeedbackCount} phản hồi mới`,
       icon: Cpu,
       tone: 'text-[var(--color-ai-accent)] bg-[var(--color-ai-soft)]',
     },
@@ -69,7 +74,7 @@ export function AdminDashboardPage() {
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Tổng quan quản trị</h1>
+          <h1 className="gs-page-title">Tổng quan quản trị</h1>
           <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
             Giám sát người dùng, metadata nhóm, hạn mức AI và trạng thái vận hành hệ thống.
           </p>
@@ -79,7 +84,7 @@ export function AdminDashboardPage() {
           className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--color-primary)] shadow-xs transition hover:bg-[var(--color-bg-elevated)]"
         >
           <MessageSquare className="h-3.5 w-3.5" />
-          Xem phản hồi pilot mới ({stats?.newFeedbackCount ?? 0})
+          Xem phản hồi pilot mới ({stats.newFeedbackCount})
         </Link>
       </div>
 
@@ -119,8 +124,8 @@ export function AdminDashboardPage() {
                   type="monotone"
                   dataKey="aiCalls"
                   name="Lượt gọi AI"
-                  stroke="var(--color-ai-accent)"
-                  fill="var(--color-ai-accent)"
+                  stroke="var(--color-chart-ai)"
+                  fill="var(--color-chart-ai)"
                   fillOpacity={0.18}
                   strokeWidth={2}
                 />

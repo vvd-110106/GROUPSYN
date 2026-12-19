@@ -23,14 +23,14 @@ export class ErrorBoundary extends Component<Props, State> {
     if (this.state.hasError) {
       return (
         <div className="flex min-h-screen flex-col items-center justify-center p-6 text-center">
-          <h1 className="text-2xl font-bold">Đã xảy ra lỗi giao diện</h1>
+          <h1 className="gs-page-title">Đã xảy ra lỗi giao diện</h1>
           <p className="mt-2 text-sm text-[var(--color-text-secondary)]">
             Vui lòng tải lại trang hoặc quay về trang chủ.
           </p>
           <button
             type="button"
             onClick={() => window.location.assign('/')}
-            className="mt-4 rounded-lg bg-[var(--color-primary)] px-4 py-2 text-sm font-medium text-white hover:bg-[var(--color-primary-hover)]"
+            className="mt-4 rounded-lg bg-[var(--color-brand-action)] px-4 py-2 text-sm font-medium text-white hover:bg-[var(--color-brand-action-hover)]"
           >
             Quay về trang chủ
           </button>

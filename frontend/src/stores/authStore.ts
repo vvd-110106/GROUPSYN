@@ -23,38 +23,45 @@ interface AuthState {
   user: AuthUser | null;
   accessToken: string | null;
   isAuthenticated: boolean;
+  sessionVersion: number;
   setSession: (user: AuthUser, accessToken: string) => void;
+  updateSession: (user: AuthUser, accessToken: string) => void;
   clearSession: () => void;
 }
 
 const initial = typeof window !== 'undefined' ? readStoredSession() : null;
 
+function saveSession(user: AuthUser, accessToken: string) {
+  try {
+    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ user, accessToken }));
+  } catch {
+    // Vẫn giữ phiên trong bộ nhớ nếu trình duyệt chặn sessionStorage.
+  }
+  return { user, accessToken, isAuthenticated: true };
+}
+
 export const useAuthStore = create<AuthState>((set) => ({
   user: initial?.user ?? null,
   accessToken: initial?.accessToken ?? null,
   isAuthenticated: Boolean(initial),
-  setSession: (user, accessToken) => {
-    try {
-      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ user, accessToken }));
-    } catch {
-      // Bỏ qua nếu trình duyệt chặn sessionStorage.
-    }
-    set({
-      user,
-      accessToken,
-      isAuthenticated: true,
-    });
-  },
+  sessionVersion: 0,
+  setSession: (user, accessToken) =>
+    set((state) => ({
+      ...saveSession(user, accessToken),
+      sessionVersion: state.sessionVersion + 1,
+    })),
+  updateSession: (user, accessToken) => set(saveSession(user, accessToken)),
   clearSession: () => {
     try {
       window.sessionStorage.removeItem(STORAGE_KEY);
     } catch {
       // Bỏ qua nếu trình duyệt chặn sessionStorage.
     }
-    set({
+    set((state) => ({
       user: null,
       accessToken: null,
       isAuthenticated: false,
-    });
+      sessionVersion: state.sessionVersion + 1,
+    }));
   },
 }));

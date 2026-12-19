@@ -306,7 +306,6 @@ export const mockDb = {
       id: 1,
       shareUrl: 'http://localhost:5173/shared/demo-share-token',
       permission: 'FREE_BUSY',
-      expiresAt: '2027-01-15T00:00:00Z',
       createdAt: '2026-12-08T03:00:00Z',
     },
     {
@@ -371,21 +370,23 @@ export const mockDb = {
   invites: [
     {
       id: 1,
+      groupId: 1,
       inviteType: 'GUEST_ACCESS',
       inviteUrl: 'http://localhost:5173/guest/invite/demo-guest-token',
-      expiresAt: '2026-12-25T16:59:00Z',
+      expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
       usedCount: 2,
       maxUses: 10,
     },
     {
       id: 2,
+      groupId: 1,
       inviteType: 'MEMBER_JOIN',
       inviteUrl: 'http://localhost:5173/guest/invite/team-join-2026',
-      expiresAt: '2026-12-30T16:59:00Z',
+      expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
       usedCount: 3,
       maxUses: 20,
     },
-  ] as GroupInviteDto[],
+  ] as Array<GroupInviteDto & { groupId: number; revoked?: boolean }>,
 
   commonSlots: [
     {

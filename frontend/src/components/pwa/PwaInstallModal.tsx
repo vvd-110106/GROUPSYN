@@ -17,7 +17,7 @@ export function PwaInstallModal({ open, onClose }: PwaInstallModalProps) {
     if (canPrompt) {
       const outcome = await triggerInstall();
       if (outcome === 'accepted') {
-        toast.success('Đã cài đặt GROUPSYNC lên thiết bị của bạn!');
+        toast.info('Bạn đã chấp nhận yêu cầu cài đặt. Hãy kiểm tra biểu tượng trên thiết bị.');
       }
       return;
     }

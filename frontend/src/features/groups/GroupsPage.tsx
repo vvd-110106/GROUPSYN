@@ -6,6 +6,7 @@ import { SmartImage } from '@/components/media/SmartImage';
 import { resolveGroupCover } from '@/components/media/mediaCatalog';
 import {
   AvatarGroup,
+  Alert,
   Badge,
   Button,
   Card,
@@ -13,6 +14,7 @@ import {
   FormField,
   Input,
   Modal,
+  ModalCancelButton,
   SearchInput,
   Skeleton,
   Textarea,
@@ -29,9 +31,10 @@ export function GroupsPage() {
   const [description, setDescription] = useState('');
   const [error, setError] = useState('');
 
-  const { data: groups = [], isLoading } = useQuery({
+  const { data: groups = [], isLoading, error: loadError, refetch } = useQuery({
     queryKey: ['groups', search],
     queryFn: () => groupsApi.list(search || undefined),
+    retry: false,
   });
 
   const createMutation = useMutation({
@@ -60,7 +63,7 @@ export function GroupsPage() {
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Nhóm của tôi</h1>
+          <h1 className="gs-page-title">Nhóm của tôi</h1>
           <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
             Tìm giờ rảnh chung, tổ chức bình chọn và đồng bộ lịch cùng các nhóm của bạn.
           </p>
@@ -86,10 +89,15 @@ export function GroupsPage() {
           <Skeleton className="h-64 w-full" />
           <Skeleton className="h-64 w-full" />
         </div>
+      ) : loadError ? (
+        <Alert tone="danger">
+          <p>{loadError.message}</p>
+          <Button size="sm" variant="secondary" onClick={() => void refetch()}>Thử lại</Button>
+        </Alert>
       ) : groups.length === 0 ? (
         <EmptyState
           icon={<Users className="h-6 w-6" />}
-          title="Chưa tìm thấy nhóm phù hợp"
+          title={search ? 'Chưa tìm thấy nhóm phù hợp' : 'Bạn chưa có nhóm'}
           description="Hãy tạo nhóm mới hoặc thử từ khóa tìm kiếm khác để bắt đầu đồng bộ lịch."
           action={
             <Button size="sm" onClick={() => setCreateOpen(true)}>
@@ -153,27 +161,43 @@ export function GroupsPage() {
         </div>
       )}
 
-      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Tạo nhóm mới" size="sm">
+      <Modal
+        open={createOpen}
+        onClose={() => {
+          setCreateOpen(false);
+          setName('');
+          setDescription('');
+          setError('');
+          createMutation.reset();
+        }}
+        title="Tạo nhóm mới"
+        size="sm"
+        formValues={[name, description]}
+        preventClose={createMutation.isPending}
+      >
         <form onSubmit={handleCreate} className="space-y-4">
-          <FormField label="Tên nhóm" required error={error}>
+          {createMutation.error && <p role="alert" className="text-sm text-[var(--color-danger)]">{createMutation.error.message}</p>}
+          <FormField label="Tên nhóm" htmlFor="create-group-name" required error={error}>
             <Input
+              id="create-group-name"
               value={name}
+              maxLength={150}
               onChange={(e) => setName(e.target.value)}
               placeholder="Ví dụ: Nhóm đồ án tốt nghiệp"
             />
           </FormField>
-          <FormField label="Mô tả ngắn">
+          <FormField label="Mô tả ngắn" htmlFor="create-group-description">
             <Textarea
+              id="create-group-description"
               rows={3}
+              maxLength={500}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Mục đích hoạt động của nhóm..."
             />
           </FormField>
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>
-              Hủy
-            </Button>
+            <ModalCancelButton />
             <Button type="submit" loading={createMutation.isPending}>
               Tạo nhóm
             </Button>

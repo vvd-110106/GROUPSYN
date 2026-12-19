@@ -1,3 +1,4 @@
+import FullCalendar, { type CalendarRef, type DatesSetInfo } from '@fullcalendar/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   addDays,
@@ -6,17 +7,18 @@ import {
   format,
   isSameDay,
   isSameMonth,
+  startOfDay,
   startOfMonth,
   startOfWeek,
 } from 'date-fns';
 import { vi } from 'date-fns/locale';
 import {
-  AlertTriangle,
   ArrowRight,
   Bell,
   Calendar as CalendarIcon,
   ChevronLeft,
   ChevronRight,
+  Clock,
   ExternalLink,
   Globe,
   MapPin,
@@ -30,10 +32,10 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { AiInsightCard, AiSuggestionCard, SyncyMascot } from '@/components/ai';
-import { SmartTravelCard } from '@/components/travel/SmartTravelCard';
+import { EventTiming, SmartTravelCard } from '@/components/travel/SmartTravelCard';
 import {
   buildMapsDirectionsUrl,
   computeTravelPlan,
@@ -41,7 +43,6 @@ import {
   getTransportIcon,
   getTransportLabel,
   ORIGIN_OPTIONS,
-  POPULAR_PLACE_SUGGESTIONS,
   TRANSPORT_OPTIONS,
 } from '@/components/travel/travelUtils';
 import {
@@ -53,32 +54,46 @@ import {
   FormField,
   Input,
   Modal,
+  ModalCancelButton,
   SearchInput,
   Select,
+  Skeleton,
   Switch,
   Textarea,
   useToast,
 } from '@/components/ui';
 import { ROUTES } from '@/constants/routes';
 import { eventsApi } from '@/services/endpoints/events.api';
+import { env } from '@/app/env';
 import { travelApi } from '@/services/endpoints/travel.api';
 import type { CalendarEventDto, ConflictCheckResponse, EventCategory } from '@/types/calendar';
 import type { EventFormat, OriginType, TransportMode, TravelDataSource } from '@/types/travel';
-import { formatDateTime } from '@/utils/format';
+import { EVENT_CATEGORY_LABELS, EVENT_STATUS_LABELS, formatDateTime, formatEventTimeRange } from '@/utils/format';
 
 type ViewMode = 'MONTH' | 'WEEK' | 'DAY';
+type SuggestedSlot = ConflictCheckResponse['suggestedSlots'][number];
+
+const VIEW_DURATIONS = {
+  MONTH: { months: 1 },
+  WEEK: { weeks: 1 },
+  DAY: { days: 1 },
+};
+
+function eventOverlapsDay(event: CalendarEventDto, day: Date) {
+  const start = startOfDay(day);
+  return new Date(event.startTimeUtc) < addDays(start, 1) && new Date(event.endTimeUtc) > start;
+}
 
 const CATEGORIES: Array<{
   value: EventCategory | 'ALL';
   label: string;
-  badge: 'primary' | 'ai' | 'info' | 'success' | 'warning' | 'neutral';
 }> = [
-  { value: 'ALL', label: 'Tất cả', badge: 'neutral' },
-  { value: 'WORK', label: 'Công việc', badge: 'primary' },
-  { value: 'STUDY', label: 'Học tập', badge: 'ai' },
-  { value: 'GROUP', label: 'Nhóm', badge: 'info' },
-  { value: 'PERSONAL', label: 'Cá nhân', badge: 'success' },
-  { value: 'HEALTH', label: 'Sức khỏe', badge: 'warning' },
+  { value: 'ALL', label: 'Tất cả' },
+  { value: 'WORK', label: EVENT_CATEGORY_LABELS.WORK },
+  { value: 'STUDY', label: EVENT_CATEGORY_LABELS.STUDY },
+  { value: 'GROUP', label: EVENT_CATEGORY_LABELS.GROUP },
+  { value: 'PERSONAL', label: EVENT_CATEGORY_LABELS.PERSONAL },
+  { value: 'HEALTH', label: EVENT_CATEGORY_LABELS.HEALTH },
 ];
 
 const REMINDER_PRESETS = [
@@ -95,30 +110,13 @@ const REMINDER_PRESETS = [
 const BUFFER_PRESETS = [0, 5, 10, 15, 30];
 
 const CATEGORY_ACCENT: Record<EventCategory, string> = {
-  WORK: 'border-l-[3px] border-l-indigo-500 bg-indigo-50/70 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-200',
-  STUDY: 'border-l-[3px] border-l-violet-500 bg-violet-50/70 text-violet-700 dark:bg-violet-950/50 dark:text-violet-200',
-  GROUP: 'border-l-[3px] border-l-sky-500 bg-sky-50/70 text-sky-700 dark:bg-sky-950/50 dark:text-sky-200',
-  PERSONAL: 'border-l-[3px] border-l-emerald-500 bg-emerald-50/70 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-200',
-  HEALTH: 'border-l-[3px] border-l-amber-500 bg-amber-50/70 text-amber-700 dark:bg-amber-950/50 dark:text-amber-200',
-  OTHER: 'border-l-[3px] border-l-slate-400 bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200',
+  WORK: 'border-l-[3px] border-l-[var(--color-primary)] bg-[var(--color-primary-soft)]',
+  STUDY: 'border-l-[3px] border-l-[var(--color-border-strong)] bg-[var(--color-bg-elevated)]',
+  GROUP: 'border-l-[3px] border-l-[var(--color-info)] bg-[var(--color-info-soft)]',
+  PERSONAL: 'border-l-[3px] border-l-[var(--color-success)] bg-[var(--color-success-soft)]',
+  HEALTH: 'border-l-[3px] border-l-[var(--color-warning)] bg-[var(--color-warning-soft)]',
+  OTHER: 'border-l-[3px] border-l-[var(--color-border-strong)] bg-[var(--color-bg-subtle)]',
 };
-
-const CATEGORY_BORDER_LEFT: Record<EventCategory, string> = {
-  WORK: 'border-l-4 border-l-indigo-500',
-  STUDY: 'border-l-4 border-l-violet-500',
-  GROUP: 'border-l-4 border-l-sky-500',
-  PERSONAL: 'border-l-4 border-l-emerald-500',
-  HEALTH: 'border-l-4 border-l-amber-500',
-  OTHER: 'border-l-4 border-l-slate-400',
-};
-
-function getCategoryBadge(cat: EventCategory) {
-  return CATEGORIES.find((c) => c.value === cat)?.badge || 'neutral';
-}
-
-function getCategoryLabel(cat: EventCategory) {
-  return CATEGORIES.find((c) => c.value === cat)?.label || cat;
-}
 
 function reminderToPreset(minutes: number | null | undefined): { preset: string; custom: string } {
   if (minutes === null || minutes === undefined) return { preset: 'NONE', custom: '20' };
@@ -144,21 +142,52 @@ function formatReminderText(minutes: number | null | undefined): string {
 }
 
 export function CalendarPage() {
+  const preview = env.apiMode === 'mock' && !env.mockPassthrough.includes('calendar');
   const toast = useToast();
   const queryClient = useQueryClient();
+  const calendar = useRef<CalendarRef>(null);
 
-  const [viewMode, setViewMode] = useState<ViewMode>('MONTH');
+  const [viewMode, setViewMode] = useState<ViewMode>(() =>
+    window.matchMedia('(width < 640px)').matches ? 'DAY' : 'MONTH',
+  );
   const [anchorDate, setAnchorDate] = useState(new Date());
   const [categoryFilter, setCategoryFilter] = useState<EventCategory | 'ALL'>('ALL');
   const [search, setSearch] = useState('');
 
   const [selectedEvent, setSelectedEvent] = useState<CalendarEventDto | null>(null);
+  const [params, setParams] = useSearchParams();
+  const eventId = Number(params.get('eventId'));
+  const [eventError, setEventError] = useState('');
+
+  useEffect(() => {
+    if (!Number.isSafeInteger(eventId) || eventId <= 0) return;
+    const controller = new AbortController();
+    void eventsApi.get(eventId, controller.signal).then((event) => {
+      if (controller.signal.aborted) return;
+      setEventError('');
+      calendar.current?.getApi().gotoDate(event.startTimeUtc);
+      setSelectedEvent(event);
+    }).catch((error) => {
+      if (controller.signal.aborted) return;
+      setSelectedEvent(null);
+      setEventError(error.status === 403 || error.status === 404
+        ? 'Sự kiện không còn tồn tại hoặc bạn không còn quyền truy cập.'
+        : 'Chưa tải được sự kiện. Hãy mở lại thông báo để thử lại.');
+    }).finally(() => {
+      if (controller.signal.aborted) return;
+      const next = new URLSearchParams(params);
+      next.delete('eventId');
+      setParams(next, { replace: true });
+    });
+    return () => controller.abort();
+  }, [eventId, params, setParams]);
   const [travelLegDetail, setTravelLegDetail] = useState<CalendarEventDto | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CalendarEventDto | null>(null);
   const [aiAssistOpen, setAiAssistOpen] = useState(false);
 
   const [modalOpen, setModalOpen] = useState(false);
-  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editingEvent, setEditingEvent] = useState<CalendarEventDto | null>(null);
+  const editingId = editingEvent?.id ?? null;
 
   const [title, setTitle] = useState('');
   const [formatType, setFormatType] = useState<EventFormat>('IN_PERSON');
@@ -167,8 +196,10 @@ export function CalendarPage() {
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<EventCategory>('WORK');
   const [eventDate, setEventDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [endDate, setEndDate] = useState('');
   const [startTime, setStartTime] = useState('09:00');
   const [endTime, setEndTime] = useState('10:30');
+  const [suggestedSlot, setSuggestedSlot] = useState<SuggestedSlot | null>(null);
 
   const [startReminderPreset, setStartReminderPreset] = useState('15');
   const [startReminderCustom, setStartReminderCustom] = useState('20');
@@ -187,29 +218,39 @@ export function CalendarPage() {
   const [bufferMinutes, setBufferMinutes] = useState(10);
   const [customBufferMode, setCustomBufferMode] = useState(false);
   const [manualTravelMode, setManualTravelMode] = useState(false);
-  const [manualDuration, setManualDuration] = useState('25');
-  const [estimatedDistance, setEstimatedDistance] = useState<number | null>(6.4);
-  const [estimatedDuration, setEstimatedDuration] = useState<number | null>(25);
-  const [estimatedSource, setEstimatedSource] = useState<TravelDataSource>('OPENROUTESERVICE');
+  const [manualDuration, setManualDuration] = useState('');
+  const [estimatedDistance, setEstimatedDistance] = useState<number | null>(null);
+  const [estimatedDuration, setEstimatedDuration] = useState<number | null>(null);
+  const [estimatedSource, setEstimatedSource] = useState<TravelDataSource>('UNSUPPORTED');
   const [estimatingTravel, setEstimatingTravel] = useState(false);
   const [travelTimeoutError, setTravelTimeoutError] = useState<string | null>(null);
-  const [simulateTimeout, setSimulateTimeout] = useState(false);
 
   const [conflictResult, setConflictResult] = useState<ConflictCheckResponse | null>(null);
   const [formError, setFormError] = useState('');
+  const [savingEvent, setSavingEvent] = useState(false);
+  const eventRequestInFlight = useRef(false);
 
-  const { data: events = [] } = useQuery({
-    queryKey: ['events'],
-    queryFn: () => eventsApi.list(),
+  const rangeStart = viewMode === 'DAY'
+    ? startOfDay(anchorDate)
+    : startOfWeek(viewMode === 'MONTH' ? startOfMonth(anchorDate) : anchorDate, { weekStartsOn: 1 });
+  const rangeEnd = viewMode === 'MONTH'
+    ? addDays(startOfWeek(endOfMonth(anchorDate), { weekStartsOn: 1 }), 7)
+    : addDays(rangeStart, viewMode === 'WEEK' ? 7 : 1);
+  const range = { from: rangeStart.toISOString(), to: rangeEnd.toISOString() };
+  const eventsQuery = useQuery({
+    queryKey: ['events', range],
+    queryFn: () => eventsApi.list(range),
   });
+  const events = eventsQuery.data;
 
   const { data: savedPlaces = [] } = useQuery({
     queryKey: ['saved-places'],
     queryFn: travelApi.listPlaces,
+    enabled: preview,
   });
 
   const filteredEvents = useMemo(() => {
-    return events.filter((e) => {
+    return (events ?? []).filter((e) => {
       const matchCat = categoryFilter === 'ALL' || e.category === categoryFilter;
       const matchSearch =
         !search.trim() ||
@@ -220,8 +261,8 @@ export function CalendarPage() {
   }, [events, categoryFilter, search]);
 
   const aiCalendarAnalysis = useMemo(() => {
-    const dayEvents = events
-      .filter((e) => isSameDay(new Date(e.startTimeUtc), anchorDate))
+    const dayEvents = (events ?? [])
+      .filter((e) => e.status !== 'CANCELLED' && eventOverlapsDay(e, anchorDate))
       .sort((a, b) => new Date(a.startTimeUtc).getTime() - new Date(b.startTimeUtc).getTime());
 
     const overlaps: string[] = [];
@@ -235,7 +276,7 @@ export function CalendarPage() {
       const gapMins = Math.round((nextStart - curEnd) / 60_000);
       if (gapMins < 0) {
         overlaps.push(`"${cur.title}" và "${next.title}" bị trùng ${Math.abs(gapMins)} phút.`);
-      } else if (next.travelPlan?.enabled && gapMins < (next.travelPlan.durationMinutes || 20)) {
+      } else if (next.travelPlan?.enabled && gapMins < Number(next.travelPlan.durationMinutes)) {
         tightTransitions.push(
           `Giữa "${cur.title}" và "${next.title}" chỉ trống ${gapMins} phút, chưa đủ ${next.travelPlan.durationMinutes} phút di chuyển.`,
         );
@@ -257,7 +298,7 @@ export function CalendarPage() {
     const dayEndMs = new Date(`${baseStr}T21:00:00`).getTime();
     let cursor = dayStartMs;
     for (const ev of dayEvents) {
-      const evStart = Math.max(dayStartMs, new Date(ev.startTimeUtc).getTime());
+      const evStart = Math.min(dayEndMs, Math.max(dayStartMs, Date.parse(ev.startTimeUtc)));
       const evEnd = Math.min(dayEndMs, new Date(ev.endTimeUtc).getTime());
       if (evStart - cursor >= 60 * 60_000) {
         freeSlots.push({
@@ -286,7 +327,6 @@ export function CalendarPage() {
   const placeSuggestions = useMemo(() => {
     const all = [
       ...savedPlaces.map((p) => `${p.label} — ${p.address}`),
-      ...POPULAR_PLACE_SUGGESTIONS,
     ];
     const q = location.trim().toLowerCase();
     return all.filter((s) => !q || s.toLowerCase().includes(q)).slice(0, 6);
@@ -304,7 +344,7 @@ export function CalendarPage() {
     }
     if (originType === 'PREVIOUS_EVENT') {
       const targetStart = new Date(`${eventDate}T${startTime}:00`).getTime();
-      const prev = [...events]
+      const prev = [...(events ?? [])]
         .filter(
           (e) =>
             e.id !== editingId &&
@@ -322,7 +362,7 @@ export function CalendarPage() {
   }, [originType, savedPlaces, events, eventDate, startTime, editingId, customOrigin, geoWarning]);
 
   const liveTravelPlan = useMemo(() => {
-    const startIso = new Date(`${eventDate}T${startTime}:00`).toISOString();
+    const startIso = buildIso(eventDate, startTime) ?? '';
     const prepMinutes = resolveReminderValue(depReminderPreset, depReminderCustom);
     const activeDuration =
       manualTravelMode || transportMode === 'OTHER'
@@ -369,16 +409,22 @@ export function CalendarPage() {
     bufferMinutes,
   ]);
 
-  async function runTravelEstimate(forceTimeout = simulateTimeout) {
-    if (!travelEnabled || formatType !== 'IN_PERSON' || manualTravelMode) return;
+  async function runTravelEstimate() {
+    if (!preview || !travelEnabled || formatType !== 'IN_PERSON' || manualTravelMode) return;
+    setEstimatedDistance(null);
+    setEstimatedDuration(null);
+    setEstimatedSource('UNSUPPORTED');
+    if (!location.trim()) {
+      setTravelTimeoutError('Nhập địa điểm đến trước khi tính thời gian.');
+      return;
+    }
     setEstimatingTravel(true);
     setTravelTimeoutError(null);
     try {
       const res = await travelApi.estimate({
         origin: resolvedOriginLabel,
-        destination: location.trim() || '144 Xuân Thủy, Cầu Giấy',
+        destination: location.trim(),
         transportMode,
-        simulateTimeout: forceTimeout,
       });
       setEstimatedDistance(res.distanceKm);
       setEstimatedDuration(res.durationMinutes);
@@ -394,13 +440,6 @@ export function CalendarPage() {
     }
   }
 
-  useEffect(() => {
-    if (modalOpen && travelEnabled && formatType === 'IN_PERSON' && !manualTravelMode) {
-      void runTravelEstimate(simulateTimeout);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modalOpen, travelEnabled, formatType, transportMode, originType, simulateTimeout, manualTravelMode]);
-
   const saveMutation = useMutation({
     mutationFn: (payload: Omit<CalendarEventDto, 'id'>) =>
       editingId ? eventsApi.update(editingId, payload) : eventsApi.create(payload),
@@ -408,6 +447,7 @@ export function CalendarPage() {
       queryClient.invalidateQueries({ queryKey: ['events'] });
       toast.success(editingId ? 'Đã cập nhật sự kiện!' : 'Đã tạo sự kiện mới thành công!');
       if (selectedEvent && selectedEvent.id === saved.id) setSelectedEvent(saved);
+      if (!eventOverlapsDay(saved, anchorDate)) calendar.current?.getApi().gotoDate(saved.startTimeUtc);
       setModalOpen(false);
       resetForm();
     },
@@ -429,18 +469,20 @@ export function CalendarPage() {
     onSuccess: (updated) => {
       queryClient.invalidateQueries({ queryKey: ['events'] });
       setSelectedEvent(updated);
-      toast.success('Đã cập nhật thông tin di chuyển & nhắc nhở.');
+      toast.success('Đã cập nhật sự kiện.');
     },
   });
 
   function resetForm() {
-    setEditingId(null);
+    setEditingEvent(null);
+    setSuggestedSlot(null);
     setTitle('');
     setFormatType('IN_PERSON');
     setLocation('');
     setDescription('');
     setCategory('WORK');
-    setEventDate(format(new Date(), 'yyyy-MM-dd'));
+    setEventDate(format(anchorDate, 'yyyy-MM-dd'));
+    setEndDate('');
     setStartTime('09:00');
     setEndTime('10:30');
     setStartReminderPreset('15');
@@ -454,8 +496,10 @@ export function CalendarPage() {
     setBufferMinutes(10);
     setCustomBufferMode(false);
     setManualTravelMode(false);
-    setManualDuration('25');
-    setSimulateTimeout(false);
+    setManualDuration('');
+    setEstimatedDistance(null);
+    setEstimatedDuration(null);
+    setEstimatedSource('UNSUPPORTED');
     setTravelTimeoutError(null);
     setConflictResult(null);
     setFormError('');
@@ -467,7 +511,8 @@ export function CalendarPage() {
   }
 
   function openEditModal(ev: CalendarEventDto) {
-    setEditingId(ev.id);
+    setEditingEvent(ev);
+    setSuggestedSlot(null);
     setTitle(ev.title);
     setFormatType(ev.format || 'IN_PERSON');
     setLocation(ev.location || '');
@@ -476,6 +521,7 @@ export function CalendarPage() {
     const startD = new Date(ev.startTimeUtc);
     const endD = new Date(ev.endTimeUtc);
     setEventDate(format(startD, 'yyyy-MM-dd'));
+    setEndDate(isSameDay(startD, endD) ? '' : format(endD, 'yyyy-MM-dd'));
     setStartTime(format(startD, 'HH:mm'));
     setEndTime(format(endD, 'HH:mm'));
 
@@ -501,7 +547,7 @@ export function CalendarPage() {
       setBufferMinutes(ev.travelPlan.bufferMinutes);
       setCustomBufferMode(!BUFFER_PRESETS.includes(ev.travelPlan.bufferMinutes));
       setManualTravelMode(ev.travelPlan.dataSource === 'MANUAL');
-      setManualDuration(String(ev.travelPlan.durationMinutes ?? 25));
+      setManualDuration(String(ev.travelPlan.durationMinutes ?? ''));
       setEstimatedDistance(ev.travelPlan.distanceKm);
       setEstimatedDuration(ev.travelPlan.durationMinutes);
       setEstimatedSource(ev.travelPlan.dataSource);
@@ -534,18 +580,49 @@ export function CalendarPage() {
     }
   }
 
-  function buildIso(dateStr: string, timeStr: string) {
-    return new Date(`${dateStr}T${timeStr}:00`).toISOString();
+  function buildIso(dateStr: string, timeStr: string, original?: string) {
+    if (original && format(new Date(original), "yyyy-MM-dd'T'HH:mm") === `${dateStr}T${timeStr}`) {
+      return original;
+    }
+    const timestamp = new Date(`${dateStr}T${timeStr}:00`);
+    if (Number.isNaN(timestamp.getTime()) || format(timestamp, "yyyy-MM-dd'T'HH:mm") !== `${dateStr}T${timeStr}`) {
+      return undefined;
+    }
+    return timestamp.toISOString();
   }
 
-  async function handleSubmitEvent(e: React.FormEvent, ignoreConflict = false) {
-    e.preventDefault();
+  function closeConflictDialog() {
+    setConflictResult(null);
+    setFormError('');
+  }
+
+  function applySuggestedSlot(slot: SuggestedSlot) {
+    const start = new Date(slot.startTimeUtc);
+    const end = new Date(slot.endTimeUtc);
+    setSuggestedSlot(slot);
+    setEventDate(format(start, 'yyyy-MM-dd'));
+    setEndDate(isSameDay(start, end) ? '' : format(end, 'yyyy-MM-dd'));
+    setStartTime(format(start, 'HH:mm'));
+    setEndTime(format(end, 'HH:mm'));
+    closeConflictDialog();
+  }
+
+  async function submitEvent(ignoreConflict = false) {
+    if (eventRequestInFlight.current || (!ignoreConflict && conflictResult)) return;
     if (title.trim().length < 2) {
       setFormError('Vui lòng nhập tiêu đề sự kiện tối thiểu 2 ký tự.');
       return;
     }
-    const startIso = buildIso(eventDate, startTime);
-    const endIso = buildIso(eventDate, endTime);
+    if (!eventDate || !startTime || !endTime) {
+      setFormError('Vui lòng nhập ngày, giờ bắt đầu và giờ kết thúc.');
+      return;
+    }
+    const startIso = buildIso(eventDate, startTime, suggestedSlot?.startTimeUtc ?? editingEvent?.startTimeUtc);
+    const endIso = buildIso(endDate || eventDate, endTime, suggestedSlot?.endTimeUtc ?? editingEvent?.endTimeUtc);
+    if (!startIso || !endIso) {
+      setFormError('Ngày hoặc giờ đã chọn không hợp lệ trong múi giờ hiện tại.');
+      return;
+    }
     if (new Date(endIso) <= new Date(startIso)) {
       setFormError('Thời gian kết thúc phải sau thời gian bắt đầu.');
       return;
@@ -555,60 +632,72 @@ export function CalendarPage() {
       return;
     }
     setFormError('');
+    eventRequestInFlight.current = true;
+    setSavingEvent(true);
 
-    if (!ignoreConflict) {
-      const check = await eventsApi.checkConflicts(startIso, endIso, {
-        location: formatType === 'IN_PERSON' ? location.trim() : undefined,
-        travelDurationMinutes:
-          formatType === 'IN_PERSON' && travelEnabled ? (liveTravelPlan.durationMinutes ?? 0) : 0,
-        bufferMinutes: formatType === 'IN_PERSON' && travelEnabled ? bufferMinutes : 0,
-        excludeEventId: editingId ?? undefined,
-      });
-      if (check.hasConflict) {
-        setConflictResult(check);
-        return;
+    try {
+      if (!ignoreConflict) {
+        const check = await eventsApi.checkConflicts(startIso, endIso, {
+          location: formatType === 'IN_PERSON' ? location.trim() : undefined,
+          travelDurationMinutes:
+            formatType === 'IN_PERSON' && travelEnabled ? (liveTravelPlan.durationMinutes ?? 0) : 0,
+          bufferMinutes: formatType === 'IN_PERSON' && travelEnabled ? bufferMinutes : 0,
+          excludeEventId: editingId ?? undefined,
+        });
+        if (check.hasConflict) {
+          setConflictResult(check);
+          return;
+        }
       }
-    }
 
-    const startRem = resolveReminderValue(startReminderPreset, startReminderCustom);
-    const depRem =
-      formatType === 'IN_PERSON' && travelEnabled
+      const startRem = resolveReminderValue(startReminderPreset, startReminderCustom);
+      const depRem = formatType === 'IN_PERSON' && travelEnabled
         ? resolveReminderValue(depReminderPreset, depReminderCustom)
         : null;
 
-    saveMutation.mutate({
-      title: title.trim(),
-      description: description.trim() || undefined,
-      format: formatType,
-      location:
-        formatType === 'NO_LOCATION'
-          ? undefined
-          : formatType === 'ONLINE'
-            ? location.trim() || 'Online Meet'
-            : location.trim() || undefined,
-      category,
-      startTimeUtc: startIso,
-      endTimeUtc: endIso,
-      timezone: 'Asia/Ho_Chi_Minh',
-      allDay: false,
-      status: 'SCHEDULED',
-      reminderMinutes: startRem,
-      departureReminderMinutes: depRem,
-      travelPlan: formatType === 'IN_PERSON' && travelEnabled ? liveTravelPlan : undefined,
-      recurrenceRule: isRecurring
-        ? { frequency, intervalValue: 1, maxOccurrences: Number(maxOccurrences) || 6 }
-        : undefined,
-    });
+      await saveMutation.mutateAsync({
+        title: title.trim(),
+        description: description.trim(),
+        format: formatType,
+        location:
+          formatType === 'NO_LOCATION'
+            ? ''
+            : formatType === 'ONLINE'
+              ? location.trim() || 'Online Meet'
+              : location.trim(),
+        category,
+        startTimeUtc: startIso,
+        endTimeUtc: endIso,
+        timezone: startIso === editingEvent?.startTimeUtc
+          ? editingEvent.timezone
+          : Intl.DateTimeFormat().resolvedOptions().timeZone,
+        allDay: editingEvent?.allDay ?? false,
+        status: editingEvent?.status ?? 'SCHEDULED',
+        reminderMinutes: startRem,
+        departureReminderMinutes: depRem,
+        travelPlan: formatType === 'IN_PERSON' && travelEnabled ? liveTravelPlan : undefined,
+        recurrenceRule: isRecurring
+          ? { frequency, intervalValue: 1, maxOccurrences: Number(maxOccurrences) || 6 }
+          : undefined,
+      });
+    } catch (error) {
+      const message = typeof error === 'object' && error && 'message' in error ? error.message : '';
+      setFormError(typeof message === 'string' && message ? message : 'Không thể lưu sự kiện. Vui lòng thử lại.');
+    } finally {
+      eventRequestInFlight.current = false;
+      setSavingEvent(false);
+    }
   }
 
   function movePeriod(dir: -1 | 1) {
-    if (viewMode === 'MONTH') {
-      setAnchorDate(new Date(anchorDate.getFullYear(), anchorDate.getMonth() + dir, 1));
-    } else if (viewMode === 'WEEK') {
-      setAnchorDate(addDays(anchorDate, dir * 7));
-    } else {
-      setAnchorDate(addDays(anchorDate, dir));
-    }
+    const api = calendar.current?.getApi();
+    if (dir === -1) api?.prev();
+    else api?.next();
+  }
+
+  function syncCalendarDate({ view }: DatesSetInfo) {
+    const date = view.calendar.getDate();
+    setAnchorDate((previous) => isSameDay(previous, date) ? previous : date);
   }
 
   const calendarDays = useMemo(() => {
@@ -628,31 +717,255 @@ export function CalendarPage() {
     return days;
   }, [anchorDate, viewMode]);
 
+  const renderCalendarView = () => (
+    <>
+    {eventsQuery.isError ? (
+      <Alert tone="danger">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <span>Không thể tải lịch cá nhân.</span>
+          <Button size="sm" variant="secondary" loading={eventsQuery.isFetching}
+            onClick={() => void eventsQuery.refetch()}>
+            Thử lại
+          </Button>
+        </div>
+      </Alert>
+    ) : eventsQuery.isPending ? (
+      <div role="status" aria-label="Đang tải lịch cá nhân" className="space-y-3">
+        <Skeleton className="h-12 w-full" />
+        <Skeleton className="h-32 w-full" />
+      </div>
+    ) : viewMode !== 'DAY' ? (
+      <div className="overflow-x-auto" role="region" tabIndex={0} aria-label="Lịch có thể cuộn ngang">
+        <div className="min-w-[680px]">
+          <div className="grid grid-cols-7 border-b border-[var(--color-border)] pb-2 text-center text-xs font-semibold text-[var(--color-text-secondary)]">
+            {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((d) => (
+              <div key={d}>{d}</div>
+            ))}
+          </div>
+          <div className="grid grid-cols-7 divide-x divide-y divide-[var(--color-border)] border-b border-l border-r border-[var(--color-border)]">
+            {calendarDays.map((day) => {
+              const dayEvents = filteredEvents
+                .filter((e) => eventOverlapsDay(e, day))
+                .sort(
+                  (a, b) =>
+                    new Date(a.startTimeUtc).getTime() - new Date(b.startTimeUtc).getTime(),
+                );
+              const isToday = isSameDay(day, new Date());
+              const inMonth = viewMode === 'WEEK' || isSameMonth(day, anchorDate);
+              return (
+                <div
+                  key={day.toISOString()}
+                  className={`min-h-[112px] p-1.5 ${
+                    inMonth
+                      ? 'bg-[var(--color-bg-surface)]'
+                      : 'bg-[var(--color-bg-elevated)]/40 opacity-60'
+                  }`}
+                >
+                  <div className="mb-1 flex items-center justify-between">
+                    <span
+                      className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium ${
+                        isToday
+                          ? 'bg-[var(--color-brand-action)] text-white'
+                          : 'text-[var(--color-text-secondary)]'
+                      }`}
+                    >
+                      {format(day, 'd')}
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    {dayEvents.map((ev) => {
+                      const tp = ev.travelPlan;
+                      const TIcon = tp ? getTransportIcon(tp.transportMode) : null;
+                      return (
+                        <div key={ev.id} className="space-y-0.5">
+                          {viewMode === 'WEEK' && tp?.enabled && tp.departureTimeUtc && (
+                            <button
+                              type="button"
+                              onClick={() => setTravelLegDetail(ev)}
+                              className="flex w-full items-center gap-1 truncate rounded border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-1.5 py-0.5 text-left text-[10px] font-medium text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-elevated)]"
+                            >
+                              {TIcon && <TIcon className="h-3 w-3 shrink-0" />}
+                              <span className="truncate tabular-nums">
+                                {format(new Date(tp.departureTimeUtc), 'HH:mm')} Di chuyển
+                              </span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedEvent(ev)}
+                            className={`flex w-full items-center gap-1 truncate rounded px-1.5 py-1 text-left text-[11px] font-medium transition hover:opacity-85 ${CATEGORY_ACCENT[ev.category]}`}
+                          >
+                            {viewMode === 'MONTH' && tp?.enabled && TIcon && (
+                              <TIcon className="h-3 w-3 shrink-0" />
+                            )}
+                            {ev.groupId && <Users className="h-3 w-3 shrink-0 opacity-80" />}
+                            <span className="truncate tabular-nums">
+                              {format(new Date(ev.startTimeUtc), 'HH:mm')} {ev.title}
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    ) : (
+      <div className="space-y-3">
+        {isSameDay(anchorDate, new Date()) && (
+          <div className="flex items-center gap-2 text-xs font-medium text-[var(--color-primary)]">
+            <span className="h-2 w-2 rounded-full bg-[var(--color-primary)]" />
+            <span className="tabular-nums">Hiện tại · {format(new Date(), 'HH:mm')}</span>
+            <span className="h-px flex-1 bg-[var(--color-primary)]/30" />
+          </div>
+        )}
+        {filteredEvents
+          .filter((e) => eventOverlapsDay(e, anchorDate))
+          .sort((a, b) => new Date(a.startTimeUtc).getTime() - new Date(b.startTimeUtc).getTime())
+          .map((ev, idx) => {
+            const tp = ev.travelPlan;
+            const TIcon = tp ? getTransportIcon(tp.transportMode) : null;
+            return (
+              <div key={ev.id} className="space-y-1.5">
+                {tp?.enabled && tp.departureTimeUtc && (
+                  <div className="space-y-2">
+                    <EventTiming
+                      prepTime={tp.prepReminderTimeUtc}
+                      departureTime={tp.departureTimeUtc}
+                      startTime={ev.startTimeUtc}
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setTravelLegDetail(ev)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-text-primary)] transition hover:bg-[var(--color-bg-elevated)] tabular-nums"
+                      >
+                        {TIcon && <TIcon className="h-3.5 w-3.5" />}
+                        <span>
+                          {format(new Date(tp.departureTimeUtc), 'HH:mm')} –{' '}
+                          {tp.arrivalTimeUtc
+                            ? format(new Date(tp.arrivalTimeUtc), 'HH:mm')
+                            : ''}
+                          : Di chuyển ({tp.durationMinutes}p ·{' '}
+                          {getTransportLabel(tp.transportMode)})
+                        </span>
+                      </button>
+                      {tp.bufferMinutes > 0 && tp.arrivalTimeUtc && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-[var(--color-bg-elevated)] px-2 py-1 text-[11px] text-[var(--color-text-secondary)] tabular-nums">
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                          {format(new Date(tp.arrivalTimeUtc), 'HH:mm')} –{' '}
+                          {format(new Date(ev.startTimeUtc), 'HH:mm')}: Dự phòng (
+                          {tp.bufferMinutes}p)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div
+                  onClick={() => setSelectedEvent(ev)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedEvent(ev);
+                    }
+                  }}
+                  className="flex cursor-pointer flex-col justify-between gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-3 transition hover:border-[var(--color-border-strong)] sm:flex-row sm:items-center"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="wrap-anywhere text-sm font-semibold">{ev.title}</span>
+                      {idx === 0 && ev.status === 'SCHEDULED' && (
+                        <Badge tone="primary" dot>
+                          Sự kiện tiếp theo
+                        </Badge>
+                      )}
+                      {ev.groupId && ev.category !== 'GROUP' && (
+                        <Badge tone="neutral">Nhóm</Badge>
+                      )}
+                      <Badge tone="neutral">{EVENT_CATEGORY_LABELS[ev.category]}</Badge>
+                      {ev.status !== 'SCHEDULED' && (
+                        <Badge tone={ev.status === 'COMPLETED' ? 'success' : 'neutral'}>
+                          {EVENT_STATUS_LABELS[ev.status]}
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-[var(--color-text-secondary)]">
+                      <span className="inline-flex items-center gap-1 tabular-nums">
+                        <Clock className="h-3.5 w-3.5" />
+                        {formatEventTimeRange(ev.startTimeUtc, ev.endTimeUtc)}
+                      </span>
+                      {ev.location && (
+                        <span className="inline-flex items-center gap-1">
+                          {ev.format === 'ONLINE' ? (
+                            <Globe className="h-3.5 w-3.5 text-[var(--color-info)]" />
+                          ) : (
+                            <MapPin className="h-3.5 w-3.5" />
+                          )}
+                          {ev.location}
+                        </span>
+                      )}
+                      {ev.reminderMinutes !== null && ev.reminderMinutes !== undefined && (
+                        <span className="inline-flex items-center gap-1">
+                          <Bell className="h-3.5 w-3.5" />
+                          Nhắc {formatReminderText(ev.reminderMinutes)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        {filteredEvents.filter((e) => eventOverlapsDay(e, anchorDate)).length ===
+          0 && (
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--color-border-strong)] py-10 text-center">
+            <CalendarIcon className="h-8 w-8 text-[var(--color-text-muted)]" />
+            <p className="mt-2 text-sm font-medium text-[var(--color-text-primary)]">
+              Không có sự kiện nào trong ngày này
+            </p>
+            <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
+              Bạn đang hoàn toàn rảnh. Hãy thêm sự kiện mới hoặc tạo kế hoạch AI.
+            </p>
+            <Button size="sm" className="mt-3" onClick={openCreateModal}>
+              <Plus className="h-3.5 w-3.5" />
+              Tạo sự kiện
+            </Button>
+          </div>
+        )}
+      </div>
+    )}
+    </>
+  );
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+      {eventError && <Alert tone="warning">{eventError}</Alert>}
+      <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Lịch cá nhân</h1>
+          <h1 className="gs-page-title">Lịch cá nhân</h1>
           <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
-            Quản lý lịch trình theo Tháng, Tuần, Ngày, thời gian di chuyển thông minh và nhắc giờ xuất phát.
+            Xem lịch theo tháng, tuần, ngày và đặt lời nhắc trong ứng dụng.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Badge tone="neutral">{events.length} sự kiện</Badge>
-          <Badge tone="info">
-            {events.filter((e) => e.travelPlan?.enabled).length} lộ trình di chuyển
-          </Badge>
+            {eventsQuery.isSuccess && <Badge tone="neutral">{eventsQuery.data.length} sự kiện</Badge>}
           <Link to={ROUTES.CALENDAR_SHARE}>
             <Button variant="secondary" size="sm">
               Chia sẻ lịch
             </Button>
           </Link>
-          <Button variant="ai" size="sm" onClick={() => setAiAssistOpen(true)}>
+          <Button disabled={!eventsQuery.isSuccess} variant="secondary" size="sm" onClick={() => setAiAssistOpen(true)}>
             <Sparkles className="h-4 w-4" />
-            AI hỗ trợ sắp xếp
+            Tìm giờ trống
           </Button>
-          <Button size="sm" onClick={openCreateModal}>
+          <Button size="sm" onClick={openCreateModal} className="order-first lg:order-none">
             <Plus className="h-4 w-4" />
             Tạo sự kiện
           </Button>
@@ -662,7 +975,7 @@ export function CalendarPage() {
       <Card className="space-y-4">
         <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={() => setAnchorDate(new Date())}>
+            <Button variant="secondary" size="sm" onClick={() => calendar.current?.getApi().today()}>
               Hôm nay
             </Button>
             <div className="inline-flex rounded-lg border border-[var(--color-border)]">
@@ -708,7 +1021,10 @@ export function CalendarPage() {
                 <button
                   key={v.id}
                   type="button"
-                  onClick={() => setViewMode(v.id)}
+                  onClick={() => {
+                    calendar.current?.getApi().changeView(v.id);
+                    setViewMode(v.id);
+                  }}
                   className={`rounded-md px-2.5 py-1 transition ${
                     viewMode === v.id
                       ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-xs'
@@ -730,7 +1046,7 @@ export function CalendarPage() {
               onClick={() => setCategoryFilter(c.value)}
               className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                 categoryFilter === c.value
-                  ? 'bg-[var(--color-primary)] text-white'
+                  ? 'bg-[var(--color-brand-action)] text-white'
                   : 'bg-[var(--color-bg-elevated)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
               }`}
             >
@@ -739,213 +1055,42 @@ export function CalendarPage() {
           ))}
         </div>
 
-        {viewMode !== 'DAY' ? (
-          <div className="overflow-x-auto">
-            <div className="min-w-[680px]">
-              <div className="grid grid-cols-7 border-b border-[var(--color-border)] pb-2 text-center text-xs font-semibold text-[var(--color-text-secondary)]">
-                {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((d) => (
-                  <div key={d}>{d}</div>
-                ))}
-              </div>
-              <div className="grid grid-cols-7 divide-x divide-y divide-[var(--color-border)] border-b border-l border-r border-[var(--color-border)]">
-                {calendarDays.map((day) => {
-                  const dayEvents = filteredEvents
-                    .filter((e) => isSameDay(new Date(e.startTimeUtc), day))
-                    .sort(
-                      (a, b) =>
-                        new Date(a.startTimeUtc).getTime() - new Date(b.startTimeUtc).getTime(),
-                    );
-                  const isToday = isSameDay(day, new Date());
-                  const inMonth = viewMode === 'WEEK' || isSameMonth(day, anchorDate);
-                  return (
-                    <div
-                      key={day.toISOString()}
-                      className={`min-h-[112px] p-1.5 ${
-                        inMonth
-                          ? 'bg-[var(--color-bg-surface)]'
-                          : 'bg-[var(--color-bg-elevated)]/40 opacity-60'
-                      }`}
-                    >
-                      <div className="mb-1 flex items-center justify-between">
-                        <span
-                          className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-medium ${
-                            isToday
-                              ? 'bg-[var(--color-primary)] text-white'
-                              : 'text-[var(--color-text-secondary)]'
-                          }`}
-                        >
-                          {format(day, 'd')}
-                        </span>
-                      </div>
-                      <div className="space-y-1">
-                        {dayEvents.map((ev) => {
-                          const tp = ev.travelPlan;
-                          const TIcon = tp ? getTransportIcon(tp.transportMode) : null;
-                          return (
-                            <div key={ev.id} className="space-y-0.5">
-                              {viewMode === 'WEEK' && tp?.enabled && tp.departureTimeUtc && (
-                                <button
-                                  type="button"
-                                  onClick={() => setTravelLegDetail(ev)}
-                                  className="flex w-full items-center gap-1 truncate rounded border border-dashed border-[var(--color-info)]/60 bg-[var(--color-info-soft)]/70 px-1.5 py-0.5 text-left text-[10px] font-medium text-[var(--color-info)] hover:opacity-85"
-                                >
-                                  {TIcon && <TIcon className="h-3 w-3 shrink-0" />}
-                                  <span className="truncate tabular-nums">
-                                    {format(new Date(tp.departureTimeUtc), 'HH:mm')} Di chuyển
-                                  </span>
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => setSelectedEvent(ev)}
-                                className={`flex w-full items-center gap-1 truncate rounded px-1.5 py-1 text-left text-[11px] font-medium transition hover:opacity-85 ${CATEGORY_ACCENT[ev.category]}`}
-                              >
-                                {viewMode === 'MONTH' && tp?.enabled && TIcon && (
-                                  <TIcon className="h-3 w-3 shrink-0" />
-                                )}
-                                {ev.groupId && <Users className="h-3 w-3 shrink-0 opacity-80" />}
-                                <span className="truncate tabular-nums">
-                                  {format(new Date(ev.startTimeUtc), 'HH:mm')} {ev.title}
-                                </span>
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {isSameDay(anchorDate, new Date()) && (
-              <div className="flex items-center gap-2 text-xs font-medium text-[var(--color-primary)]">
-                <span className="h-2 w-2 rounded-full bg-[var(--color-primary)]" />
-                <span className="tabular-nums">Hiện tại · {format(new Date(), 'HH:mm')}</span>
-                <span className="h-px flex-1 bg-[var(--color-primary)]/30" />
-              </div>
-            )}
-            {filteredEvents
-              .filter((e) => isSameDay(new Date(e.startTimeUtc), anchorDate))
-              .sort((a, b) => new Date(a.startTimeUtc).getTime() - new Date(b.startTimeUtc).getTime())
-              .map((ev, idx) => {
-                const tp = ev.travelPlan;
-                const TIcon = tp ? getTransportIcon(tp.transportMode) : null;
-                return (
-                  <div key={ev.id} className="space-y-1.5">
-                    {tp?.enabled && tp.departureTimeUtc && (
-                      <div className="ml-2 flex flex-wrap items-center gap-2 border-l-2 border-dashed border-[var(--color-info)] pl-3 py-1">
-                        {tp.prepReminderTimeUtc && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-ai-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--color-ai-accent)] tabular-nums">
-                            <Bell className="h-3 w-3" />
-                            {format(new Date(tp.prepReminderTimeUtc), 'HH:mm')}: Nhắc chuẩn bị
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setTravelLegDetail(ev)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-[var(--color-info)] bg-[var(--color-info-soft)]/70 px-3 py-1.5 text-xs font-medium text-[var(--color-info)] transition hover:opacity-85 tabular-nums"
-                        >
-                          {TIcon && <TIcon className="h-3.5 w-3.5" />}
-                          <span>
-                            {format(new Date(tp.departureTimeUtc), 'HH:mm')} –{' '}
-                            {tp.arrivalTimeUtc ? format(new Date(tp.arrivalTimeUtc), 'HH:mm') : ''}:
-                            Di chuyển ({tp.durationMinutes}p · {getTransportLabel(tp.transportMode)})
-                          </span>
-                        </button>
-                        {tp.bufferMinutes > 0 && tp.arrivalTimeUtc && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-[var(--color-bg-elevated)] px-2 py-1 text-[11px] text-[var(--color-text-secondary)] tabular-nums">
-                            <ShieldCheck className="h-3 w-3 text-[var(--color-success)]" />
-                            {format(new Date(tp.arrivalTimeUtc), 'HH:mm')} –{' '}
-                            {format(new Date(ev.startTimeUtc), 'HH:mm')}: Dự phòng ({tp.bufferMinutes}p)
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    <div
-                      onClick={() => setSelectedEvent(ev)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => e.key === 'Enter' && setSelectedEvent(ev)}
-                      className={`flex cursor-pointer flex-col justify-between gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-4 transition hover:border-[var(--color-primary)] sm:flex-row sm:items-center ${CATEGORY_BORDER_LEFT[ev.category]}`}
-                    >
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-bold text-[var(--color-primary)] tabular-nums">
-                            {format(new Date(ev.startTimeUtc), 'HH:mm')} –{' '}
-                            {format(new Date(ev.endTimeUtc), 'HH:mm')}
-                          </span>
-                          <span className="text-sm font-semibold">{ev.title}</span>
-                          {idx === 0 && ev.status !== 'COMPLETED' && (
-                            <Badge tone="primary" dot>
-                              Sự kiện tiếp theo
-                            </Badge>
-                          )}
-                          {ev.groupId && <Badge tone="info">Nhóm</Badge>}
-                          <Badge tone={getCategoryBadge(ev.category)}>
-                            {getCategoryLabel(ev.category)}
-                          </Badge>
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-[var(--color-text-secondary)]">
-                          {ev.location && (
-                            <span className="inline-flex items-center gap-1">
-                              {ev.format === 'ONLINE' ? (
-                                <Globe className="h-3.5 w-3.5 text-[var(--color-info)]" />
-                              ) : (
-                                <MapPin className="h-3.5 w-3.5" />
-                              )}
-                              {ev.location}
-                            </span>
-                          )}
-                          {ev.reminderMinutes !== null && ev.reminderMinutes !== undefined && (
-                            <span className="inline-flex items-center gap-1">
-                              <Bell className="h-3.5 w-3.5" />
-                              Nhắc {formatReminderText(ev.reminderMinutes)}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            {filteredEvents.filter((e) => isSameDay(new Date(e.startTimeUtc), anchorDate)).length ===
-              0 && (
-              <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--color-border-strong)] py-10 text-center">
-                <CalendarIcon className="h-8 w-8 text-[var(--color-text-muted)]" />
-                <p className="mt-2 text-sm font-medium text-[var(--color-text-primary)]">
-                  Không có sự kiện nào trong ngày này
-                </p>
-                <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-                  Bạn đang hoàn toàn rảnh. Hãy thêm sự kiện mới hoặc tạo kế hoạch AI.
-                </p>
-                <Button size="sm" className="mt-3" onClick={openCreateModal}>
-                  <Plus className="h-3.5 w-3.5" />
-                  Tạo sự kiện
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
+        <FullCalendar
+          ref={calendar}
+          headerToolbar={false}
+          initialView={viewMode}
+          firstDay={1}
+          datesSet={syncCalendarDate}
+          views={{
+            MONTH: { duration: VIEW_DURATIONS.MONTH, content: renderCalendarView },
+            WEEK: { duration: VIEW_DURATIONS.WEEK, content: renderCalendarView },
+            DAY: { duration: VIEW_DURATIONS.DAY, content: renderCalendarView },
+          }}
+        />
       </Card>
 
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
+        preventClose={savingEvent}
+        formValues={[
+          title, formatType, location, description, category, eventDate, endDate, startTime, endTime,
+          startReminderPreset, startReminderPreset === 'CUSTOM' ? startReminderCustom : '',
+          isRecurring, isRecurring ? frequency : '', isRecurring ? maxOccurrences : '',
+          travelEnabled, travelEnabled ? originType : '', travelEnabled && originType === 'CUSTOM' ? customOrigin : '',
+          travelEnabled ? transportMode : '', travelEnabled ? bufferMinutes : 0,
+          travelEnabled && manualTravelMode, travelEnabled && manualTravelMode ? manualDuration : '',
+          travelEnabled ? depReminderPreset : '', travelEnabled && depReminderPreset === 'CUSTOM' ? depReminderCustom : '',
+        ]}
         title={editingId ? 'Chỉnh sửa sự kiện & thời gian di chuyển' : 'Tạo sự kiện mới'}
         size="lg"
         footer={
           <>
-            <Button type="button" variant="secondary" onClick={() => setModalOpen(false)}>
-              Hủy
-            </Button>
+            <ModalCancelButton />
             <Button
               type="submit"
               form="event-smart-form"
-              loading={saveMutation.isPending}
+              loading={savingEvent}
             >
               {editingId ? 'Cập nhật sự kiện' : 'Lưu sự kiện'}
             </Button>
@@ -954,104 +1099,13 @@ export function CalendarPage() {
       >
         <form
           id="event-smart-form"
-          onSubmit={(e) => handleSubmitEvent(e, false)}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submitEvent();
+          }}
           className="space-y-4"
         >
-          {formError && <Alert tone="danger">{formError}</Alert>}
-
-          {conflictResult?.hasConflict && (
-            <div className="space-y-3 rounded-xl border border-[var(--color-warning)] bg-[var(--color-warning-soft)]/70 p-4 text-xs">
-              <div className="flex items-center gap-2 font-semibold text-[var(--color-warning)]">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span>
-                  {conflictResult.conflicts.length > 0
-                    ? `Phát hiện trùng giờ với ${conflictResult.conflicts.length} sự kiện`
-                    : 'Cảnh báo: Không đủ thời gian di chuyển từ sự kiện trước đó!'}
-                </span>
-              </div>
-
-              {conflictResult.conflicts.length > 0 && (
-                <ul className="list-disc pl-5 text-[var(--color-text-primary)]">
-                  {conflictResult.conflicts.map((c) => (
-                    <li key={c.id}>
-                      {c.title} ({formatDateTime(c.startTimeUtc)})
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              {conflictResult.travelConflicts && conflictResult.travelConflicts.length > 0 && (
-                <div className="space-y-1.5 rounded-lg bg-[var(--color-bg-surface)] p-3 text-[var(--color-text-primary)]">
-                  {conflictResult.travelConflicts.map((tc) => (
-                    <div key={tc.previousEventId} className="space-y-1">
-                      <div className="font-semibold">
-                        Sự kiện trước: {tc.previousEventTitle} (kết thúc{' '}
-                        {format(new Date(tc.previousEndTimeUtc), 'HH:mm')} tại {tc.previousLocation})
-                      </div>
-                      <div className="flex flex-wrap gap-3 text-[var(--color-text-secondary)]">
-                        <span>Thời gian trống: <strong>{tc.availableGapMinutes} phút</strong></span>
-                        <span>Di chuyển + dự phòng cần: <strong>{tc.requiredTravelMinutes} phút</strong></span>
-                        <span className="font-semibold text-[var(--color-danger)]">
-                          Thiếu ít nhất {tc.shortageMinutes} phút
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <div className="flex flex-wrap gap-2">
-                {conflictResult.suggestedSlots.slice(0, 2).map((slot, idx) => (
-                  <Button
-                    key={idx}
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      setEventDate(format(new Date(slot.startTimeUtc), 'yyyy-MM-dd'));
-                      setStartTime(format(new Date(slot.startTimeUtc), 'HH:mm'));
-                      setEndTime(format(new Date(slot.endTimeUtc), 'HH:mm'));
-                      setConflictResult(null);
-                    }}
-                  >
-                    Dời sang {format(new Date(slot.startTimeUtc), 'HH:mm dd/MM')}
-                  </Button>
-                ))}
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    setFormatType('ONLINE');
-                    setTravelEnabled(false);
-                    setConflictResult(null);
-                  }}
-                >
-                  Chuyển sang trực tuyến
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    setTransportMode('MOTORBIKE');
-                    setBufferMinutes(0);
-                    setConflictResult(null);
-                  }}
-                >
-                  Đổi xe máy &amp; giảm dự phòng 0p
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="danger"
-                  onClick={(e) => handleSubmitEvent(e, true)}
-                >
-                  Vẫn lưu sau khi xác nhận
-                </Button>
-              </div>
-            </div>
-          )}
+          {!conflictResult && formError && <Alert tone="danger">{formError}</Alert>}
 
           <FormField label="Tiêu đề sự kiện" required>
             <Input
@@ -1064,7 +1118,7 @@ export function CalendarPage() {
           <div className="grid gap-3 sm:grid-cols-2">
             <FormField label="Hình thức sự kiện">
               <div className="grid grid-cols-3 gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-elevated)] p-1">
-                {EVENT_FORMAT_OPTIONS.map((opt) => (
+                {EVENT_FORMAT_OPTIONS.filter((opt) => preview || opt.value !== 'ONLINE').map((opt) => (
                   <button
                     key={opt.value}
                     type="button"
@@ -1096,15 +1150,19 @@ export function CalendarPage() {
             </FormField>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3">
-            <FormField label="Ngày" required>
-              <Input type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} />
+          <div className="grid grid-cols-2 gap-3">
+            <FormField label="Ngày bắt đầu" htmlFor="event-start-date" required>
+              <Input id="event-start-date" type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} />
             </FormField>
-            <FormField label="Bắt đầu" required>
-              <Input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+            <FormField label="Giờ bắt đầu" htmlFor="event-start-time" required>
+              <Input id="event-start-time" type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
             </FormField>
-            <FormField label="Kết thúc" required>
-              <Input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
+            <FormField label="Ngày kết thúc" htmlFor="event-end-date">
+              <Input id="event-end-date" type="date" min={eventDate} value={endDate || eventDate}
+                onChange={(e) => setEndDate(e.target.value === eventDate ? '' : e.target.value)} />
+            </FormField>
+            <FormField label="Giờ kết thúc" htmlFor="event-end-time" required>
+              <Input id="event-end-time" type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
             </FormField>
           </div>
 
@@ -1144,7 +1202,7 @@ export function CalendarPage() {
             </div>
           )}
 
-          {formatType === 'IN_PERSON' && (
+          {preview && formatType === 'IN_PERSON' && (
             <div className="space-y-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)]/40 p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Switch
@@ -1152,14 +1210,10 @@ export function CalendarPage() {
                   onChange={setTravelEnabled}
                   label="Tính thời gian di chuyển"
                 />
-                {travelEnabled && (
-                  <button
-                    type="button"
-                    onClick={() => setSimulateTimeout((v) => !v)}
-                    className="text-[11px] font-medium text-[var(--color-text-secondary)] underline hover:text-[var(--color-primary)]"
-                  >
-                    {simulateTimeout ? 'Tắt mô phỏng timeout bản đồ' : 'Mô phỏng timeout bản đồ'}
-                  </button>
+                {travelEnabled && !manualTravelMode && (
+                  <Button type="button" variant="secondary" size="sm" loading={estimatingTravel} onClick={runTravelEstimate}>
+                    Ước tính minh họa
+                  </Button>
                 )}
               </div>
 
@@ -1212,7 +1266,7 @@ export function CalendarPage() {
                           }}
                           className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
                             !customBufferMode && bufferMinutes === m
-                              ? 'bg-[var(--color-primary)] text-white'
+                              ? 'bg-[var(--color-brand-action)] text-white'
                               : 'bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] border border-[var(--color-border)]'
                           }`}
                         >
@@ -1224,7 +1278,7 @@ export function CalendarPage() {
                         onClick={() => setCustomBufferMode(true)}
                         className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
                           customBufferMode
-                            ? 'bg-[var(--color-primary)] text-white'
+                            ? 'bg-[var(--color-brand-action)] text-white'
                             : 'bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] border border-[var(--color-border)]'
                         }`}
                       >
@@ -1271,8 +1325,7 @@ export function CalendarPage() {
                     loading={estimatingTravel}
                     timeoutError={travelTimeoutError}
                     onRetry={() => {
-                      setSimulateTimeout(false);
-                      void runTravelEstimate(false);
+                      void runTravelEstimate();
                     }}
                     onSwitchManual={() => {
                       setManualTravelMode(true);
@@ -1343,7 +1396,7 @@ export function CalendarPage() {
             />
           </FormField>
 
-          <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)]/40 p-3">
+          {preview ? <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)]/40 p-3">
             <Switch
               checked={isRecurring}
               onChange={setIsRecurring}
@@ -1384,21 +1437,125 @@ export function CalendarPage() {
                 </div>
               </div>
             )}
-          </div>
+          </div> : <p className="text-xs text-[var(--color-text-secondary)]">
+            Lịch lặp, định tuyến và nhắc giờ xuất phát chưa khả dụng.
+          </p>}
         </form>
       </Modal>
 
       <Modal
+        open={Boolean(conflictResult)}
+        onClose={closeConflictDialog}
+        preventClose={savingEvent}
+        closeOnBackdrop={false}
+        title={conflictResult?.conflicts.length ? 'Sự kiện bị trùng giờ' : 'Không đủ thời gian di chuyển'}
+        footer={
+          <>
+            {formError && (
+              <div className="w-full">
+                <Alert tone="danger">{formError}</Alert>
+              </div>
+            )}
+            <ModalCancelButton>Quay lại chỉnh sửa</ModalCancelButton>
+            <Button variant="danger" onClick={() => void submitEvent(true)} loading={savingEvent}>
+              Vẫn lưu sự kiện
+            </Button>
+          </>
+        }
+      >
+        {conflictResult && (
+          <div className="space-y-4 text-sm">
+            {conflictResult.conflicts.length > 0 && (
+              <ul className="list-disc pl-5 text-[var(--color-text-primary)]">
+                {conflictResult.conflicts.map((c) => (
+                  <li key={c.id}>
+                    {c.title} ({formatDateTime(c.startTimeUtc)})
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {conflictResult.travelConflicts && conflictResult.travelConflicts.length > 0 && (
+              <div className="space-y-1.5 rounded-lg bg-[var(--color-bg-surface)] p-3 text-[var(--color-text-primary)]">
+                {conflictResult.travelConflicts.map((tc) => (
+                  <div key={tc.previousEventId} className="space-y-1">
+                    <div className="font-semibold">
+                      Sự kiện trước: {tc.previousEventTitle} (kết thúc{' '}
+                      {format(new Date(tc.previousEndTimeUtc), 'HH:mm')} tại {tc.previousLocation})
+                    </div>
+                    <div className="flex flex-wrap gap-3 text-[var(--color-text-secondary)]">
+                      <span>Thời gian trống: <strong>{tc.availableGapMinutes} phút</strong></span>
+                      <span>Di chuyển + dự phòng cần: <strong>{tc.requiredTravelMinutes} phút</strong></span>
+                      <span className="font-semibold text-[var(--color-danger)]">
+                        Thiếu ít nhất {tc.shortageMinutes} phút
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {conflictResult.conflicts.length > 0 && conflictResult.suggestedSlots.length === 0 && (
+              <p>Không tìm thấy khung giờ trống đủ thời lượng trong 24 giờ tới.</p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {conflictResult.suggestedSlots.slice(0, 2).map((slot) => (
+                <Button
+                  key={slot.startTimeUtc}
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={savingEvent}
+                  onClick={() => applySuggestedSlot(slot)}
+                >
+                  Dời sang {formatEventTimeRange(slot.startTimeUtc, slot.endTimeUtc)}
+                </Button>
+              ))}
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={savingEvent}
+                onClick={() => {
+                  setFormatType('ONLINE');
+                  setTravelEnabled(false);
+                  closeConflictDialog();
+                }}
+              >
+                Chuyển sang trực tuyến
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={savingEvent}
+                onClick={() => {
+                  setTransportMode('MOTORBIKE');
+                  setBufferMinutes(0);
+                  closeConflictDialog();
+                }}
+              >
+                Đổi sang xe máy và đặt dự phòng về 0 phút
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
         open={Boolean(selectedEvent)}
-        onClose={() => setSelectedEvent(null)}
+        onClose={() => { setSelectedEvent(null); quickUpdateMutation.reset(); }}
+        preventClose={quickUpdateMutation.isPending}
         title={selectedEvent?.title || 'Chi tiết sự kiện'}
         size="md"
       >
         {selectedEvent && (
           <div className="space-y-4">
+            {quickUpdateMutation.error && <Alert tone="danger">{quickUpdateMutation.error.message}</Alert>}
             <div className="flex flex-wrap gap-2">
-              <Badge tone={getCategoryBadge(selectedEvent.category)}>
-                {getCategoryLabel(selectedEvent.category)}
+              <Badge tone="neutral">{EVENT_CATEGORY_LABELS[selectedEvent.category]}</Badge>
+              <Badge tone={selectedEvent.status === 'COMPLETED' ? 'success' : 'neutral'}>
+                {EVENT_STATUS_LABELS[selectedEvent.status]}
               </Badge>
               <Badge tone="neutral">
                 {selectedEvent.format === 'ONLINE'
@@ -1418,10 +1575,7 @@ export function CalendarPage() {
             <div className="space-y-2 text-sm text-[var(--color-text-secondary)]">
               <div className="flex items-center gap-2">
                 <CalendarIcon className="h-4 w-4 shrink-0" />
-                <span>
-                  {formatDateTime(selectedEvent.startTimeUtc)} –{' '}
-                  {format(new Date(selectedEvent.endTimeUtc), 'HH:mm')}
-                </span>
+                <span className="tabular-nums">{formatEventTimeRange(selectedEvent.startTimeUtc, selectedEvent.endTimeUtc)}</span>
               </div>
               {selectedEvent.location && (
                 <div className="flex items-center gap-2">
@@ -1628,7 +1782,7 @@ export function CalendarPage() {
       <Modal
         open={aiAssistOpen}
         onClose={() => setAiAssistOpen(false)}
-        title="Syncy AI · Hỗ trợ sắp xếp lịch cá nhân"
+        title="Tìm giờ trống trong lịch cá nhân"
         size="md"
         footer={
           <Button variant="secondary" onClick={() => setAiAssistOpen(false)}>
@@ -1644,8 +1798,7 @@ export function CalendarPage() {
                 Phân tích ngày {format(anchorDate, 'dd/MM/yyyy')} ({aiCalendarAnalysis.dayEventsCount} sự kiện)
               </div>
               <p className="mt-0.5 text-[var(--color-text-secondary)]">
-                Kết hợp kiểm tra xung đột thời gian, dữ liệu di chuyển từ dịch vụ định tuyến và
-                các khoảng trống thực tế để bạn chọn khung giờ tối ưu.
+                Tính theo các sự kiện trong lịch, chưa tính thời gian di chuyển.
               </p>
             </div>
           </div>
@@ -1682,7 +1835,7 @@ export function CalendarPage() {
             </div>
             {aiCalendarAnalysis.freeSlots.length === 0 ? (
               <p className="rounded-xl border border-[var(--color-border)] p-3 text-xs text-[var(--color-text-secondary)]">
-                Ngày này đã kín lịch trong khung 08:00–21:00. Bạn có thể chuyển sang ngày kế tiếp.
+                Không có khoảng trống từ 60 phút trong khung 08:00–21:00.
               </p>
             ) : (
               aiCalendarAnalysis.freeSlots.map((slot) => (
@@ -1693,7 +1846,7 @@ export function CalendarPage() {
                     anchorDate,
                     'dd/MM',
                   )}.`}
-                  impactBadge="Khả thi"
+                  impactBadge="Giờ trống"
                   actionLabel="Chọn khung giờ này"
                   onApply={() => {
                     setAiAssistOpen(false);
@@ -1712,13 +1865,12 @@ export function CalendarPage() {
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}
-        title="Xác nhận xóa sự kiện"
-        description={`Bạn có chắc chắn muốn xóa sự kiện "${deleteTarget?.title}" khỏi lịch cá nhân?`}
+        title={`Xóa sự kiện “${deleteTarget?.title ?? ''}”?`}
+        description="Sự kiện này sẽ bị xóa khỏi lịch cá nhân của bạn."
         confirmLabel="Xóa sự kiện"
         danger
-        loading={deleteMutation.isPending}
         onCancel={() => setDeleteTarget(null)}
-        onConfirm={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
+        onConfirm={async () => { if (deleteTarget) await deleteMutation.mutateAsync(deleteTarget.id); }}
       />
     </div>
   );

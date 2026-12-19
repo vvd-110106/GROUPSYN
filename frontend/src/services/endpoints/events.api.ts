@@ -3,10 +3,16 @@ import type { ApiResponse } from '@/types/api';
 import type {
   CalendarEventDto,
   CalendarShareDto,
+  CalendarSharePermission,
   ConflictCheckResponse,
+  SharedCalendarDto,
 } from '@/types/calendar';
 
 export const eventsApi = {
+  async get(id: number, signal: AbortSignal): Promise<CalendarEventDto> {
+    const res = await apiClient.get<ApiResponse<CalendarEventDto>>(`/events/${id}`, { signal });
+    return res.data.data;
+  },
   async list(params?: { from?: string; to?: string }): Promise<CalendarEventDto[]> {
     const res = await apiClient.get<ApiResponse<CalendarEventDto[]>>('/events', { params });
     return res.data.data;
@@ -44,7 +50,7 @@ export const eventsApi = {
     return res.data.data;
   },
   async createShare(payload: {
-    permission: 'FREE_BUSY' | 'READ_DETAILS';
+    permission: CalendarSharePermission;
     expiresAt?: string;
   }): Promise<CalendarShareDto> {
     const res = await apiClient.post<ApiResponse<CalendarShareDto>>('/shares', payload);
@@ -52,5 +58,17 @@ export const eventsApi = {
   },
   async revokeShare(id: number): Promise<void> {
     await apiClient.delete(`/shares/${id}`);
+  },
+  async readSharedCalendar(token: string, signal: AbortSignal): Promise<SharedCalendarDto> {
+    const res = await apiClient.get<ApiResponse<SharedCalendarDto>>(
+      `/public/shares/${encodeURIComponent(token)}`, { signal },
+    );
+    return res.data.data;
+  },
+  async downloadSharedCalendar(token: string): Promise<Blob> {
+    const res = await apiClient.get<Blob>(`/public/shares/${encodeURIComponent(token)}/ics`, {
+      responseType: 'blob',
+    });
+    return res.data;
   },
 };

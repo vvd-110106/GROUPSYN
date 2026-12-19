@@ -25,12 +25,12 @@ export function Card({
 }) {
   return (
     <div
-      className={`rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] shadow-[var(--shadow-xs)] ${cardPadding[padding]} ${
+      className={`min-w-0 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] ${cardPadding[padding]} ${
         interactive ? 'gs-card-interactive' : ''
       } ${className}`}
     >
       {(title || action) && (
-        <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           {title && <h2 className="text-base font-semibold tracking-tight">{title}</h2>}
           {action}
         </div>

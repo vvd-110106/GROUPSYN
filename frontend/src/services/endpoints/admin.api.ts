@@ -20,6 +20,8 @@ export const adminApi = {
     size?: number;
     search?: string;
     status?: string;
+    role?: string;
+    sort?: string;
   }): Promise<PageResponse<AdminUserDto>> {
     const res = await apiClient.get<ApiResponse<PageResponse<AdminUserDto>>>('/admin/users', {
       params,

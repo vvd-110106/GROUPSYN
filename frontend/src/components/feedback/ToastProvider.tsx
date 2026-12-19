@@ -56,23 +56,23 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div
         aria-live="polite"
-        className="fixed right-4 bottom-4 z-50 flex w-full max-w-sm flex-col gap-2"
+        className="pointer-events-none fixed inset-x-4 top-[calc(env(safe-area-inset-top,0px)+1rem)] z-[70] mx-auto flex max-w-sm flex-col gap-2 sm:inset-x-auto sm:top-auto sm:right-4 sm:bottom-4 sm:mx-0 sm:w-full"
       >
         {items.map((item) => (
           <div
             key={item.id}
             role="status"
-            className={`gs-toast-enter flex items-center justify-between gap-2.5 rounded-xl border-l-4 border border-[var(--color-border)] px-3.5 py-2.5 text-sm shadow-[var(--shadow-md)] ${toneClasses[item.tone]}`}
+            className={`gs-toast-enter flex items-center justify-between gap-2.5 rounded-xl border border-[var(--color-border)] px-3.5 py-2.5 text-sm shadow-[var(--shadow-md)] ${toneClasses[item.tone]}`}
           >
-            <div className="flex items-center gap-2">
+            <div className="flex min-w-0 items-start gap-2">
               {toneIcons[item.tone]}
-              <span>{item.message}</span>
+              <span className="min-w-0 wrap-anywhere">{item.message}</span>
             </div>
             <button
               type="button"
               aria-label="Đóng thông báo"
               onClick={() => dismiss(item.id)}
-              className="rounded p-1 text-[var(--color-text-muted)] hover:bg-[var(--color-bg-elevated)]"
+              className="pointer-events-auto inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--color-text-muted)] hover:bg-[var(--color-bg-elevated)]"
             >
               <X className="h-3.5 w-3.5" />
             </button>

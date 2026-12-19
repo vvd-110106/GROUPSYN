@@ -39,10 +39,8 @@ export function usePwaInstall() {
     if (!deferredPrompt) return 'unavailable';
     await deferredPrompt.prompt();
     const choice = await deferredPrompt.userChoice;
-    if (choice.outcome === 'accepted') {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-    }
+    // Chấp nhận hộp thoại chưa xác nhận cài đặt thành công. Trình duyệt sẽ phát appinstalled.
+    setDeferredPrompt(null);
     return choice.outcome;
   }
 

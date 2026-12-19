@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { SyncyMascot } from '@/components/ai/SyncyMascot';
-import { Badge, Button, Card, Modal, Skeleton } from '@/components/ui';
+import { Badge, Button, Card, ConfirmDialog, Skeleton } from '@/components/ui';
 
 export type AiFeaturePhase = 'MVP_ACTIVE' | 'RULE_BASED' | 'COMING_SOON';
 
@@ -322,32 +322,26 @@ export function SmartReplanningModal({
   open,
   onClose,
   scenario,
-  loading = false,
+  itineraryName,
   onConfirm,
 }: {
   open: boolean;
   onClose: () => void;
   scenario: ReplanScenario | null;
-  loading?: boolean;
-  onConfirm: () => void;
+  itineraryName: string;
+  onConfirm: () => Promise<unknown>;
 }) {
   return (
-    <Modal
+    <ConfirmDialog
       open={open}
       onClose={onClose}
-      title="Syncy AI · Đề xuất điều chỉnh kế hoạch"
+      title={`Tạo lại hoạt động trong “${itineraryName}”?`}
+      description="Syncy sẽ tạo lại phần chưa khóa. Các chỉnh sửa trong những hoạt động đó có thể bị thay thế. Hoạt động đã khóa được giữ lại."
       size="md"
-      footer={
-        <>
-          <Button type="button" variant="secondary" onClick={onClose} disabled={loading}>
-            Giữ nguyên hiện tại
-          </Button>
-          <Button type="button" variant="ai" loading={loading} onClick={onConfirm}>
-            <CheckCircle2 className="h-4 w-4" />
-            Xác nhận áp dụng
-          </Button>
-        </>
-      }
+      variant="ai"
+      cancelLabel="Giữ lịch trình hiện tại"
+      confirmLabel="Tạo lại phần chưa khóa"
+      onConfirm={onConfirm}
     >
       {scenario && (
         <div className="space-y-4">
@@ -403,6 +397,6 @@ export function SmartReplanningModal({
           </div>
         </div>
       )}
-    </Modal>
+    </ConfirmDialog>
   );
 }

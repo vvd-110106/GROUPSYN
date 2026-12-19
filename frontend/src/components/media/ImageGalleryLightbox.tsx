@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { IconButton } from '@/components/ui/Button';
 import type { ImageSourceType } from '@/types/itinerary';
 
@@ -36,11 +37,24 @@ export function ImageGalleryLightbox({
 }: ImageGalleryLightboxProps) {
   const safeIndex = images.length > 0 ? Math.min(Math.max(0, activeIndex), images.length - 1) : 0;
   const current = images[safeIndex];
+  const panelRef = useRef<HTMLDivElement>(null);
+  const hasImage = Boolean(current);
+
+  useEffect(() => {
+    if (!open || !hasImage) return;
+    const trigger = document.activeElement;
+    panelRef.current?.focus();
+    return () => {
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+    };
+  }, [open, hasImage]);
 
   useEffect(() => {
     if (!open || images.length === 0) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        // Escape chỉ đóng lớp ảnh để người dùng quay lại ngăn chi tiết đang mở.
+        e.stopPropagation();
         onClose();
       } else if (e.key === 'ArrowLeft' && images.length > 1) {
         onIndexChange((safeIndex - 1 + images.length) % images.length);
@@ -48,17 +62,19 @@ export function ImageGalleryLightbox({
         onIndexChange((safeIndex + 1) % images.length);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [open, images.length, safeIndex, onIndexChange, onClose]);
 
   if (!open || !current) return null;
 
   const sourceHint = imageSource ? SOURCE_DESCRIPTIONS[imageSource] : undefined;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex flex-col justify-between bg-slate-950/90 p-4 text-white backdrop-blur-sm sm:p-6"
+      ref={panelRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-[60] flex flex-col justify-between bg-slate-950/90 p-4 text-white outline-none backdrop-blur-sm sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-label={title || 'Thư viện hình ảnh'}
@@ -86,7 +102,7 @@ export function ImageGalleryLightbox({
       </div>
 
       <div
-        className="relative mx-auto flex w-full max-w-4xl flex-1 items-center justify-center py-4"
+        className="relative mx-auto flex min-h-0 w-full max-w-4xl flex-1 items-center justify-center py-4"
         onClick={(e) => e.stopPropagation()}
       >
         {images.length > 1 && (
@@ -147,6 +163,7 @@ export function ImageGalleryLightbox({
           ))}
         </div>
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }

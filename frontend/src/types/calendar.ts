@@ -51,7 +51,23 @@ export interface ConflictCheckResponse {
 export interface CalendarShareDto {
   id: number;
   shareUrl: string;
-  permission: 'FREE_BUSY' | 'READ_DETAILS';
-  expiresAt?: string;
+  permission: CalendarSharePermission;
+  expiresAt?: string | null;
   createdAt: string;
+}
+
+export type CalendarSharePermission = 'FREE_BUSY' | 'READ_DETAILS';
+
+export interface SharedCalendarDto {
+  permission: CalendarSharePermission;
+  timezone: string;
+  events: Array<{
+    uid: string;
+    startTimeUtc: string;
+    endTimeUtc: string;
+    allDay: boolean;
+    title?: string;
+    description?: string;
+    location?: string;
+  }>;
 }
