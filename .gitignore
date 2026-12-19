@@ -1,11 +1,17 @@
 # Tuyệt đối không đưa file biến môi trường chứa mật khẩu hoặc khóa bí mật lên Git.
 .env
+.env.*
+!.env.example
+!.env.staging.example
+*.pem
+*.key
+*.p12
+*.sql.gz
 .env.local
 .env.*.local
 frontend/.env
 frontend/.env.local
 backend/.env
-AGENTS.md
 
 node_modules/
 frontend/dist/

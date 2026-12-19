@@ -1,0 +1,18 @@
+spring:
+  config:
+    import: classpath:application-prod.yml
+
+---
+spring:
+  datasource:
+    url: jdbc:mysql://mysql:3306/groupsync_staging?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&sslMode=REQUIRED
+  data:
+    redis:
+      host: redis
+      port: 6379
+server:
+  forward-headers-strategy: native
+management:
+  endpoint:
+    health:
+      show-details: never

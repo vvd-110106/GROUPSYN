@@ -8,6 +8,7 @@ import io.jsonwebtoken.security.Keys;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
+import java.util.UUID;
 import javax.crypto.SecretKey;
 import org.springframework.stereotype.Component;
 
@@ -34,14 +35,19 @@ public class JwtTokenProvider {
     }
 
     public String generateAccessToken(UserPrincipal principal) {
-        Instant now = Instant.now();
+        return generateAccessToken(principal, Instant.now());
+    }
+
+    public String generateAccessToken(UserPrincipal principal, Instant issuedAt) {
         long expirationMs = appProperties.security().jwt().accessExpirationMs();
         return Jwts.builder()
+                .id(UUID.randomUUID().toString())
                 .subject(String.valueOf(principal.userId()))
                 .claim("email", principal.email())
                 .claim("role", principal.role().name())
-                .issuedAt(Date.from(now))
-                .expiration(Date.from(now.plusMillis(expirationMs)))
+                .claim("issuedAtMillis", issuedAt.toEpochMilli())
+                .issuedAt(Date.from(issuedAt))
+                .expiration(Date.from(issuedAt.plusMillis(expirationMs)))
                 .signWith(signingKey())
                 .compact();
     }
@@ -61,6 +67,12 @@ public class JwtTokenProvider {
         String email = claims.get("email", String.class);
         Role role = Role.valueOf(claims.get("role", String.class));
         return new UserPrincipal(userId, email, role, true);
+    }
+
+    public Instant issuedAt(String token) {
+        Claims claims = parseClaims(token);
+        Long issuedAtMillis = claims.get("issuedAtMillis", Long.class);
+        return issuedAtMillis != null ? Instant.ofEpochMilli(issuedAtMillis) : claims.getIssuedAt().toInstant();
     }
 
     private Claims parseClaims(String token) {

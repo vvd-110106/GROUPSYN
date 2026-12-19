@@ -1,4 +1,6 @@
 spring:
+  flyway:
+    baseline-on-migrate: false
   datasource:
     url: jdbc:mysql://${MYSQL_HOST}:${MYSQL_PORT:3306}/${MYSQL_DATABASE}?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=true
     username: ${MYSQL_USER}
@@ -20,3 +22,11 @@ springdoc:
     enabled: false
   swagger-ui:
     enabled: false
+
+app:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS}
+  ai:
+    mode: gemini
+  places:
+    mode: osm-live

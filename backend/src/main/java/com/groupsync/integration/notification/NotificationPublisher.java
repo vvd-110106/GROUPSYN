@@ -1,5 +1,7 @@
 package com.groupsync.integration.notification;
 
+import com.groupsync.modules.notification.entity.EventReminderEntity;
+
 public interface NotificationPublisher {
-    void publishInApp(Long userId, String type, String title, String body, String idempotencyKey);
+    void publishInApp(EventReminderEntity reminder);
 }

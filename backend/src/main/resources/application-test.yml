@@ -20,6 +20,11 @@ management:
       enabled: false
 
 app:
+  ai:
+    mode: mock
+    gemini-api-key: ""
+  places:
+    mode: catalog
   security:
     jwt:
       secret: test-only-jwt-secret-key-with-at-least-32-characters-12345

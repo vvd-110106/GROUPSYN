@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.groupsync.common.response.ErrorResponse;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
@@ -11,6 +14,19 @@ import org.springframework.security.access.AccessDeniedException;
 class GlobalExceptionHandlerTest {
 
     private final GlobalExceptionHandler handler = new GlobalExceptionHandler();
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void unexpectedErrorsKeepRequestAndProviderDataOutOfLogs(CapturedOutput output) {
+        var cause = new IllegalArgumentException("api_key=provider-marker otp=otp-marker");
+        var failure = new IllegalStateException("password=password-marker Bearer jwt-marker", cause);
+        var response = handler.handleUnexpected(failure);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        assertThat(response.getBody().error().message()).isEqualTo(ErrorCode.INTERNAL_ERROR.getDefaultMessage());
+        assertThat(output.getAll()).contains("IllegalStateException")
+                .doesNotContain("provider-marker", "otp-marker", "password-marker", "jwt-marker");
+    }
 
     @Test
     void mapsAppExceptionToStandardErrorResponse() {

@@ -83,7 +83,7 @@ public class EventEntity {
     private Status status = Status.SCHEDULED;
 
     @Column(name = "reminder_minutes")
-    private Short reminderMinutes;
+    private Short reminderMinutes = 15;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;

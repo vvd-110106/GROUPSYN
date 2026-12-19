@@ -62,7 +62,10 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleUnexpected(Exception ex) {
-        log.error("Unhandled exception occurred", ex);
+        // Thông điệp và nguyên nhân lồng nhau có thể chứa dữ liệu yêu cầu hoặc khóa dịch vụ.
+        StackTraceElement[] frames = ex.getStackTrace();
+        log.error("Lỗi không mong đợi {} tại {}", ex.getClass().getSimpleName(),
+                frames.length == 0 ? "không rõ vị trí" : frames[0]);
         return ResponseEntity
                 .status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(ErrorResponse.of(ErrorCode.INTERNAL_ERROR.name(), ErrorCode.INTERNAL_ERROR.getDefaultMessage()));

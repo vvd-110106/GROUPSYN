@@ -19,11 +19,27 @@ spring:
     enabled: true
     locations: classpath:db/migration
     baseline-on-migrate: true
+  mail:
+    host: ${MAIL_HOST:localhost}
+    port: ${MAIL_PORT:1025}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      "[mail.smtp.auth]": ${MAIL_SMTP_AUTH:false}
+      "[mail.smtp.starttls.enable]": ${MAIL_SMTP_STARTTLS:false}
+      "[mail.smtp.starttls.required]": ${MAIL_SMTP_STARTTLS:false}
+      "[mail.smtp.ssl.checkserveridentity]": ${MAIL_SMTP_STARTTLS:false}
+      "[mail.smtp.connectiontimeout]": 5000
+      "[mail.smtp.timeout]": 5000
+      "[mail.smtp.writetimeout]": 5000
 
 server:
   port: ${SERVER_PORT:8080}
 
 management:
+  health:
+    mail:
+      enabled: false
   endpoints:
     web:
       exposure:
@@ -43,6 +59,9 @@ logging:
     console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%X{traceId:-no-trace}] %logger{36} - %msg%n"
 
 app:
+  password-reset:
+    token-lifetime: ${PASSWORD_RESET_TOKEN_LIFETIME:5m}
+    sender: ${MAIL_FROM:no-reply@groupsync.local}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
   security:
@@ -50,5 +69,19 @@ app:
       secret: ${JWT_SECRET:}
       access-expiration-ms: ${JWT_ACCESS_EXPIRATION_MS:900000}
       refresh-expiration-ms: ${JWT_REFRESH_EXPIRATION_MS:604800000}
+  admin:
+    email: ${APP_ADMIN_EMAIL:}
+    password: ${APP_ADMIN_PASSWORD:}
+    full-name: ${APP_ADMIN_FULL_NAME:Quản trị viên GROUPSYNC}
   ai:
     mode: ${AI_PROVIDER_MODE:mock}
+    gemini-api-key: ${GEMINI_API_KEY:}
+    gemini-model: ${GEMINI_MODEL:gemini-3.1-flash-lite}
+    timeout-ms: ${AI_TIMEOUT_MS:4000}
+    user-daily-limit: ${AI_USER_DAILY_LIMIT:5}
+    daily-limit: ${AI_DAILY_LIMIT:40}
+    minute-limit: ${AI_MINUTE_LIMIT:5}
+  places:
+    mode: ${PLACES_SOURCE:osm}
+    overpass-url: ${OSM_OVERPASS_URL:https://overpass-api.de/api/interpreter}
+    timeout-ms: ${OSM_TIMEOUT_MS:8500}
