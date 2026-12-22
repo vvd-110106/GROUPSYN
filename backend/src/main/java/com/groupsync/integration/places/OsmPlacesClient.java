@@ -2,6 +2,8 @@ package com.groupsync.integration.places;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.groupsync.exception.AppException;
+import com.groupsync.exception.ErrorCode;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -19,6 +21,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -37,19 +40,46 @@ public class OsmPlacesClient {
             new Category("Giải trí", "amenity", "cinema|theatre", true),
             new Category("Học tập", "amenity", "library", true));
 
+    private static final String OVERPASS_HOST = "overpass-api.de";
     private final ObjectMapper json;
     private final URI endpoint;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
     private final Duration timeout;
+    private final boolean allowExternalCalls;
 
+    public OsmPlacesClient(ObjectMapper json, URI endpoint, long timeoutMs) {
+        this(json, endpoint, timeoutMs, false);
+    }
+
+    @Autowired
     public OsmPlacesClient(ObjectMapper json, @Value("${app.places.overpass-url}") URI endpoint,
-                           @Value("${app.places.timeout-ms}") long timeoutMs) {
+                           @Value("${app.places.timeout-ms}") long timeoutMs,
+                           @Value("${app.places.allow-external-calls:false}") boolean allowExternalCalls) {
         this.json = json;
-        this.endpoint = endpoint;
+        this.endpoint = validateEndpoint(endpoint);
         this.timeout = Duration.ofMillis(timeoutMs);
+        this.allowExternalCalls = allowExternalCalls;
+    }
+
+    private static URI validateEndpoint(URI endpoint) {
+        if (endpoint == null || endpoint.getHost() == null || endpoint.getUserInfo() != null) {
+            throw new IllegalArgumentException("Cấu hình endpoint địa điểm không hợp lệ.");
+        }
+        String host = endpoint.getHost().toLowerCase(Locale.ROOT);
+        boolean overpass = "https".equalsIgnoreCase(endpoint.getScheme()) && OVERPASS_HOST.equals(host);
+        boolean local = "http".equalsIgnoreCase(endpoint.getScheme()) && Set.of("127.0.0.1", "localhost").contains(host);
+        if (!overpass && !local) {
+            throw new IllegalArgumentException("Chỉ cho phép Overpass miễn phí (overpass-api.de) hoặc endpoint cục bộ.");
+        }
+        return endpoint;
     }
 
     public List<Place> search(String interest) {
+        // Chặn trực tiếp tại adapter khi chưa bật cờ xác nhận 0 VNĐ, không phụ thuộc lớp gọi phía trên.
+        if (!allowExternalCalls) {
+            throw new AppException(ErrorCode.EXTERNAL_SERVICE_UNAVAILABLE,
+                    "Nguồn địa điểm bên ngoài đang tạm khóa theo cấu hình bảo vệ chi phí.");
+        }
         List<Category> categories = CATEGORIES.stream()
                 .filter(category -> "Tất cả".equals(interest) || category.name().equals(interest)).toList();
         String data = URLEncoder.encode(query(categories), StandardCharsets.UTF_8);

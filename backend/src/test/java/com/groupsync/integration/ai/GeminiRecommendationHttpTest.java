@@ -6,6 +6,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -13,9 +16,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.groupsync.config.AppProperties;
+import com.groupsync.exception.AppException;
 import com.groupsync.modules.admin.entity.AiUsageLogEntity;
 import com.groupsync.modules.admin.repository.AiUsageLogRepository;
 import com.groupsync.modules.auth.AuthRateLimits;
+import com.groupsync.modules.recommendation.PlaceDiscovery;
+import com.groupsync.modules.recommendation.RecommendationService;
+import com.groupsync.modules.user.repository.UserRepository;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -23,6 +30,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -52,7 +60,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 @SpringBootTest(properties = {
-        "app.ai.mode=gemini", "app.ai.gemini-api-key=" + GeminiRecommendationHttpTest.FIXTURE_KEY,
+        "app.ai.mode=gemini", "app.ai.allow-external-calls=true",
+        "app.ai.gemini-api-key=" + GeminiRecommendationHttpTest.FIXTURE_KEY,
         "app.ai.gemini-model=fixture-model",
         "app.ai.timeout-ms=1200",
         "spring.datasource.url=jdbc:h2:mem:recommendation_http;MODE=MySQL;DATABASE_TO_LOWER=TRUE",
@@ -81,6 +90,8 @@ class GeminiRecommendationHttpTest {
     @Autowired private ObjectMapper json;
     @Autowired private AppProperties properties;
     @Autowired private AiUsageLogRepository usage;
+    @Autowired private UserRepository users;
+    @Autowired private PlaceDiscovery places;
     @MockitoBean private AuthRateLimits rateLimits;
     @MockitoBean private AiQuota quota;
     @MockitoSpyBean private MockAiClient mock;
@@ -140,7 +151,7 @@ class GeminiRecommendationHttpTest {
     @ValueSource(strings = {"", " fixture-key", "fixture-key ", "fixture key", "fixture\tkey",
             "fixture-key\r", "fixture-key\n", "fixture\u00a0key", "fixture\0key"})
     void rejectsInvalidKeysBeforeMakingAnyProviderRequest(String apiKey) {
-        var client = new GeminiAiClient(properties, json, apiKey, providerUri(), "fixture-model", 1200);
+        var client = new GeminiAiClient(properties, json, apiKey, providerUri(), "fixture-model", 1200, true);
         var prompt = new AiClient.Prompt("recommendations-v1", "Cà phê", List.of());
 
         assertThatThrownBy(() -> client.generateRecommendations(prompt))
@@ -152,7 +163,7 @@ class GeminiRecommendationHttpTest {
     @Test
     void readsValidItineraryWhenProviderNeedsMoreThanFourSeconds() throws Exception {
         RESPONSE.set(new Reply(200, envelope(VALID_ITINERARY), 4300));
-        var client = new GeminiAiClient(properties, json, FIXTURE_KEY, providerUri(), "fixture-model", 8000);
+        var client = new GeminiAiClient(properties, json, FIXTURE_KEY, providerUri(), "fixture-model", 8000, true);
         var prompt = new AiClient.ItineraryPrompt("itinerary-v2", "2027-02-19", "14:00", "16:00", null, List.of(), List.of());
 
         var result = client.generateItinerary(prompt);
@@ -191,6 +202,7 @@ class GeminiRecommendationHttpTest {
                 Arguments.of(new Reply(200, envelope("{\"recommendations\":[{\"id\":\"place_1\"}]}"), 0), "AI_INVALID_RESPONSE", 502),
                 Arguments.of(new Reply(200, envelope("{\"recommendations\":[{\"id\":\"unknown\",\"reason\":\"Lý do\"}]}"), 0), "AI_INVALID_RESPONSE", 502),
                 Arguments.of(new Reply(429, "{\"error\":\"upstream private diagnostics\"}", 0), "GEMINI_RATE_LIMITED", 429),
+                Arguments.of(new Reply(503, "upstream private diagnostics", 0), "AI_UNAVAILABLE", 503),
                 Arguments.of(new Reply(200, envelope(VALID), 1800), "AI_TIMEOUT", 504));
     }
 
@@ -208,6 +220,83 @@ class GeminiRecommendationHttpTest {
         assertThat(entry.getProvider()).isEqualTo(AiUsageLogEntity.Provider.FALLBACK);
         assertThat(entry.getErrorCode()).isEqualTo(cause);
         assertThat(entry.getHttpStatus()).isEqualTo((short) upstreamStatus);
+    }
+
+    @Test
+    void invalidModelOutputStillRecordsReportedTokensWithoutLoggingPrivateContent(CapturedOutput logs) throws Exception {
+        RESPONSE.set(new Reply(200, envelope("{private-output"), 0));
+        search(INPUT).andExpect(status().isOk()).andExpect(jsonPath("$.data[0].aiSource").value("FALLBACK"));
+        assertThat(CALLS.get()).isOne();
+        assertThat(lastLog().getEstimatedTokens()).isEqualTo(91);
+        assertThat(lastLog().getErrorCode()).isEqualTo("AI_INVALID_RESPONSE");
+        assertThat(logs.getAll()).doesNotContain("private-output", FIXTURE_KEY, "private@example.test", "Sự kiện riêng tư");
+    }
+
+    @Test
+    void rejectedTimelineKeepsUsageAndLinksOnlyTheSavedFallback(CapturedOutput logs) throws Exception {
+        RESPONSE.set(new Reply(200, envelope("{\"items\":[]}"), 0));
+        var reply = mvc.perform(post("/api/v1/itineraries/generate")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + registerToken())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"title":"Lịch bí mật T74","destination":"Nơi riêng tư","planDate":"2027-02-19",
+                                 "windowStart":"14:00","windowEnd":"16:00"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("DRAFT")).andReturn();
+        long id = json.readTree(reply.getResponse().getContentAsByteArray()).at("/data/id").asLong();
+        var entry = lastLog();
+        assertThat(CALLS.get()).isOne();
+        assertThat(entry.getEstimatedTokens()).isEqualTo(91);
+        assertThat(entry.getProvider()).isEqualTo(AiUsageLogEntity.Provider.FALLBACK);
+        assertThat(logs.getAll()).contains("aiUsageId=" + entry.getId() + " itineraryId=" + id)
+                .doesNotContain("Lịch bí mật T74", "Nơi riêng tư", FIXTURE_KEY);
+        assertThat(REQUEST.get().body()).doesNotContain("Lịch bí mật T74", "Nơi riêng tư");
+    }
+
+    @Test
+    void missingKeyDoesNotReserveQuotaOrServeMockWhenFallbackIsDisabled() throws Exception {
+        registerToken();
+        var client = new GeminiAiClient(properties, json, "", providerUri(), "fixture-model", 1200, true);
+        var service = new RecommendationService(properties, "fixture-model", client, Optional.empty(),
+                quota, usage, users, places);
+        long userId = users.findAll().getFirst().getId();
+        assertThatThrownBy(() -> service.search(userId, new RecommendationService.Search("Cà phê", null, null)))
+                .isInstanceOf(AppException.class);
+        verifyNoInteractions(quota, mock);
+        assertThat(CALLS.get()).isZero();
+        assertThat(lastLog().getErrorCode()).isEqualTo("AI_NOT_CONFIGURED");
+    }
+
+    @Test
+    void regenerationChecksAccessBeforeQuotaAndDoesNotRetryAfterRateLimit(CapturedOutput logs) throws Exception {
+        String owner = "Bearer " + registerToken();
+        RESPONSE.set(new Reply(200, envelope(VALID_ITINERARY), 0));
+        var created = mvc.perform(post("/api/v1/itineraries/generate").header(HttpHeaders.AUTHORIZATION, owner)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"title":"Bản nháp riêng","destination":"Nơi riêng tư","planDate":"2027-02-19",
+                                 "windowStart":"14:00","windowEnd":"16:00"}
+                                """))
+                .andExpect(status().isCreated()).andReturn();
+        long id = json.readTree(created.getResponse().getContentAsByteArray()).at("/data/id").asLong();
+        String path = "/api/v1/itineraries/" + id + "/regenerate";
+        assertThat(logs.getAll()).contains("aiUsageId=" + lastLog().getId() + " itineraryId=" + id);
+        mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + registerToken()))
+                .andExpect(status().isForbidden());
+        verify(quota).reserve(anyLong());
+        assertThat(CALLS.get()).isOne();
+
+        RESPONSE.set(new Reply(429, "private diagnostics", 0));
+        mvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(id));
+        verify(quota, times(2)).reserve(anyLong());
+        assertThat(CALLS.get()).isEqualTo(2);
+        var entry = lastLog();
+        assertThat(entry.getFeatureType()).isEqualTo(AiUsageLogEntity.FeatureType.ITINERARY_REGENERATE);
+        assertThat(entry.getProvider()).isEqualTo(AiUsageLogEntity.Provider.FALLBACK);
+        assertThat(entry.getErrorCode()).isEqualTo("GEMINI_RATE_LIMITED");
+        assertThat(logs.getAll()).contains("aiUsageId=" + entry.getId() + " itineraryId=" + id)
+                .doesNotContain("private diagnostics", owner, FIXTURE_KEY, "Bản nháp riêng");
+        assertThat(REQUEST.get().body()).doesNotContain("Dạo phố", "Nghỉ chân", "Bản nháp riêng", "Nơi riêng tư");
     }
 
     @Test

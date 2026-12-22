@@ -143,6 +143,34 @@
                 </executions>
             </plugin>
             <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!-- Cô lập biến môi trường có độ ưu tiên cao khỏi shell để kiểm thử tuyệt đối không gọi dịch vụ ngoài. -->
+                    <environmentVariables>
+                        <SPRING_PROFILES_ACTIVE>test</SPRING_PROFILES_ACTIVE>
+                        <AI_PROVIDER_MODE>mock</AI_PROVIDER_MODE>
+                        <APP_AI_MODE>mock</APP_AI_MODE>
+                        <AI_ALLOW_EXTERNAL_CALLS>false</AI_ALLOW_EXTERNAL_CALLS>
+                        <APP_AI_ALLOW_EXTERNAL_CALLS>false</APP_AI_ALLOW_EXTERNAL_CALLS>
+                        <GEMINI_API_KEY></GEMINI_API_KEY>
+                        <APP_AI_GEMINI_API_KEY></APP_AI_GEMINI_API_KEY>
+                        <PLACES_SOURCE>catalog</PLACES_SOURCE>
+                        <APP_PLACES_MODE>catalog</APP_PLACES_MODE>
+                        <PLACES_ALLOW_EXTERNAL_CALLS>false</PLACES_ALLOW_EXTERNAL_CALLS>
+                        <APP_PLACES_ALLOW_EXTERNAL_CALLS>false</APP_PLACES_ALLOW_EXTERNAL_CALLS>
+                        <MAIL_HOST>localhost</MAIL_HOST>
+                        <SPRING_MAIL_HOST>localhost</SPRING_MAIL_HOST>
+                        <MAIL_PORT>1025</MAIL_PORT>
+                        <SPRING_MAIL_PORT>1025</SPRING_MAIL_PORT>
+                        <MAIL_ALLOW_EXTERNAL_SMTP>false</MAIL_ALLOW_EXTERNAL_SMTP>
+                        <APP_MAIL_ALLOW_EXTERNAL_SMTP>false</APP_MAIL_ALLOW_EXTERNAL_SMTP>
+                        <MAIL_APPROVED_EXTERNAL_HOSTS></MAIL_APPROVED_EXTERNAL_HOSTS>
+                        <APP_MAIL_APPROVED_EXTERNAL_HOSTS></APP_MAIL_APPROVED_EXTERNAL_HOSTS>
+                    </environmentVariables>
+                </configuration>
+            </plugin>
+            <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
             </plugin>

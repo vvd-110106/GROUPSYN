@@ -1,7 +1,6 @@
 package com.groupsync.integration.ai;
 
 import static com.groupsync.integration.ai.AiFailure.Reason.AI_QUOTA_EXCEEDED;
-import static com.groupsync.integration.ai.AiFailure.Reason.AI_UNAVAILABLE;
 
 import java.time.Instant;
 import java.util.List;
@@ -15,13 +14,16 @@ import org.springframework.stereotype.Component;
 @Component
 public class AiQuota {
     private static final String KEY = "groupsync:{ai-quota}:";
-    // Kiểm tra cả ba giới hạn trước khi giữ lượt gọi để yêu cầu đồng thời dùng chung hạn mức.
+    // Khóa khẩn cấp và ba bộ đếm phải được kiểm tra trong cùng một thao tác Redis.
     private static final DefaultRedisScript<Long> RESERVE = new DefaultRedisScript<>("""
-            for i, key in ipairs(KEYS) do
-              if tonumber(redis.call('GET', key) or '0') >= tonumber(ARGV[i]) then return 0 end
+            if redis.call('EXISTS', KEYS[4]) == 1 then return -1 end
+            for i = 1, 3 do
+              local count = redis.call('GET', KEYS[i]) or '0'
+              if not string.match(count, '^%d+$') then return -2 end
+              if tonumber(count) >= tonumber(ARGV[i]) then return 0 end
             end
-            for i, key in ipairs(KEYS) do
-              if redis.call('INCR', key) == 1 then redis.call('EXPIRE', key, ARGV[i + #KEYS]) end
+            for i = 1, 3 do
+              if redis.call('INCR', KEYS[i]) == 1 then redis.call('EXPIRE', KEYS[i], ARGV[i + 3]) end
             end
             return 1
             """, Long.class);
@@ -42,20 +44,25 @@ public class AiQuota {
     }
 
     public void reserve(Long userId) {
-        long epoch = Instant.now().getEpochSecond();
+        reserve(userId, Instant.now());
+    }
+
+    void reserve(Long userId, Instant now) {
+        long epoch = now.getEpochSecond();
         long day = epoch / 86_400;
         long minute = epoch / 60;
-        StringRedisTemplate template = redis.getIfAvailable();
-        if (template == null) throw new AiFailure(AI_UNAVAILABLE);
         Long result;
         try {
+            StringRedisTemplate template = redis.getIfAvailable();
+            if (template == null) throw AiFailure.unavailable("AI_QUOTA_UNAVAILABLE");
             result = template.execute(RESERVE, List.of(KEY + "user:" + day + ":" + userId,
-                    KEY + "day:" + day, KEY + "minute:" + minute),
+                    KEY + "day:" + day, KEY + "minute:" + minute, KEY + "disabled"),
                     userDaily, appDaily, appPerMinute, "172800", "172800", "120");
         } catch (DataAccessException ex) {
-            throw new AiFailure(AI_UNAVAILABLE);
+            throw AiFailure.unavailable("AI_QUOTA_UNAVAILABLE");
         }
-        if (result == null) throw new AiFailure(AI_UNAVAILABLE);
-        if (result == 0) throw new AiFailure(AI_QUOTA_EXCEEDED);
+        if (Long.valueOf(0).equals(result)) throw new AiFailure(AI_QUOTA_EXCEEDED);
+        if (Long.valueOf(-1).equals(result)) throw AiFailure.unavailable("AI_DISABLED");
+        if (!Long.valueOf(1).equals(result)) throw AiFailure.unavailable("AI_QUOTA_UNAVAILABLE");
     }
 }

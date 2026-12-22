@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -35,20 +36,26 @@ public class PlaceDiscovery {
     private final ObjectMapper json;
     private final boolean useOsm;
     private final boolean liveOnly;
+    private final boolean allowExternalCalls;
     private final ConcurrentHashMap<String, Object> categoryLocks = new ConcurrentHashMap<>();
 
-    PlaceDiscovery(OsmPlacesClient osm, ObjectProvider<StringRedisTemplate> redisProvider, ObjectMapper json,
-                   @Value("${app.places.mode}") String mode) {
+    @Autowired
+    public PlaceDiscovery(OsmPlacesClient osm, ObjectProvider<StringRedisTemplate> redisProvider, ObjectMapper json,
+                          @Value("${app.places.mode}") String mode,
+                          @Value("${app.places.allow-external-calls:false}") boolean allowExternalCalls) {
         if (!List.of("osm", "osm-live", "catalog").contains(mode)) throw new IllegalArgumentException("Nguồn địa điểm không hợp lệ.");
         this.osm = osm;
         this.redisProvider = redisProvider;
         this.json = json;
         this.liveOnly = "osm-live".equals(mode);
         this.useOsm = liveOnly || "osm".equals(mode);
+        this.allowExternalCalls = allowExternalCalls;
     }
 
     Found search(String interest) {
         if (!useOsm) return catalog(null);
+        // Chặn gọi Overpass bên ngoài khi chưa bật cờ xác nhận 0 VNĐ; không phụ thuộc trạng thái Redis.
+        if (!allowExternalCalls) return blockedExternal();
         StringRedisTemplate redis = redisProvider.getIfAvailable();
         if (redis == null) return fallback();
         String key = PREFIX + interest;
@@ -72,6 +79,14 @@ public class PlaceDiscovery {
                 return fallback();
             }
         }
+    }
+
+    private Found blockedExternal() {
+        if (liveOnly) {
+            throw new AppException(ErrorCode.EXTERNAL_SERVICE_UNAVAILABLE,
+                    "Nguồn địa điểm bên ngoài đang tạm khóa theo cấu hình bảo vệ chi phí.");
+        }
+        return catalog("Nguồn địa điểm bên ngoài đang tạm khóa theo cấu hình bảo vệ chi phí. Đang dùng Danh mục mẫu GROUPSYNC.");
     }
 
     private Found fallback() {

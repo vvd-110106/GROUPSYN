@@ -1,6 +1,5 @@
 package com.groupsync.integration.ai;
 
-import static com.groupsync.integration.ai.AiFailure.Reason.AI_INVALID_RESPONSE;
 import static com.groupsync.integration.ai.AiFailure.Reason.AI_TIMEOUT;
 import static com.groupsync.integration.ai.AiFailure.Reason.AI_UNAVAILABLE;
 import static com.groupsync.integration.ai.AiFailure.Reason.GEMINI_RATE_LIMITED;
@@ -26,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -65,6 +65,7 @@ public class GeminiAiClient implements AiClient {
             """;
 
     private final boolean enabled;
+    private final boolean allowExternalCalls;
     private final String apiKey;
     private final URI endpoint;
     private final Duration timeout;
@@ -72,12 +73,15 @@ public class GeminiAiClient implements AiClient {
     private final ObjectReader reader;
     private final HttpClient http;
 
+    @Autowired
     public GeminiAiClient(AppProperties properties, ObjectMapper json,
                           @Value("${app.ai.gemini-api-key:}") String apiKey,
                           @Value("${app.ai.gemini-base-url:https://generativelanguage.googleapis.com}") URI baseUrl,
                           @Value("${app.ai.gemini-model}") String model,
-                          @Value("${app.ai.timeout-ms}") long timeoutMs) {
+                          @Value("${app.ai.timeout-ms}") long timeoutMs,
+                          @Value("${app.ai.allow-external-calls:false}") boolean allowExternalCalls) {
         this.enabled = "gemini".equalsIgnoreCase(properties.ai().mode());
+        this.allowExternalCalls = allowExternalCalls;
         this.apiKey = apiKey;
         this.endpoint = endpoint(baseUrl, model);
         this.timeout = Duration.ofMillis(timeoutMs);
@@ -99,12 +103,21 @@ public class GeminiAiClient implements AiClient {
         return generate(prompt, REGENERATION_INSTRUCTIONS, itinerarySchema(prompt.slots().size()));
     }
 
-    private Output generate(Object prompt, String instructions, Map<String, Object> schema) {
-        if (!enabled || apiKey.isEmpty() || apiKey.codePoints().anyMatch(character ->
-                Character.isWhitespace(character) || Character.isSpaceChar(character)
-                        || Character.isISOControl(character))) {
-            throw new AiFailure(AI_UNAVAILABLE);
+    public void checkConfiguration() {
+        // Chặn gọi Gemini khi chưa bật cờ xác nhận 0 VNĐ, không phụ thuộc Redis hay sự tồn tại của API key.
+        if (!enabled) {
+            throw AiFailure.unavailable("AI_NOT_CONFIGURED");
         }
+        if (!allowExternalCalls) {
+            throw AiFailure.unavailable("AI_EXTERNAL_BLOCKED");
+        }
+        if (apiKey.isEmpty() || apiKey.chars().anyMatch(c -> c < 33 || c > 126)) {
+            throw AiFailure.unavailable("AI_NOT_CONFIGURED");
+        }
+    }
+
+    private Output generate(Object prompt, String instructions, Map<String, Object> schema) {
+        checkConfiguration();
 
         var requestBuilder = HttpRequest.newBuilder(endpoint).timeout(timeout)
                 .header("Content-Type", "application/json");
@@ -156,10 +169,15 @@ public class GeminiAiClient implements AiClient {
         int status = response.statusCode();
         if (status == 429) throw new AiFailure(GEMINI_RATE_LIMITED);
         if (status != 200) throw new AiFailure(AI_UNAVAILABLE, status);
+        int tokens = 0;
         try {
             JsonNode envelope = reader.readTree(response.body());
+            JsonNode count = envelope.path("usageMetadata").path("totalTokenCount");
+            if (count.isIntegralNumber() && count.canConvertToInt() && count.intValue() > 0) {
+                tokens = count.intValue();
+            }
             JsonNode candidate = envelope.path("candidates").path(0);
-            if (!"STOP".equals(candidate.path("finishReason").asText())) throw new AiFailure(AI_INVALID_RESPONSE);
+            if (!"STOP".equals(candidate.path("finishReason").asText())) throw AiFailure.invalidResponse(tokens);
 
             var text = new StringBuilder();
             for (JsonNode part : candidate.path("content").path("parts")) {
@@ -167,11 +185,10 @@ public class GeminiAiClient implements AiClient {
                     text.append(part.path("text").textValue());
                 }
             }
-            if (text.isEmpty()) throw new AiFailure(AI_INVALID_RESPONSE);
-            int tokens = Math.max(0, envelope.path("usageMetadata").path("totalTokenCount").asInt());
+            if (text.isEmpty()) throw AiFailure.invalidResponse(tokens);
             return new Output(reader.readTree(text.toString()), tokens);
         } catch (JsonProcessingException ex) {
-            throw new AiFailure(AI_INVALID_RESPONSE);
+            throw AiFailure.invalidResponse(tokens);
         }
     }
 

@@ -28,5 +28,10 @@ app:
     allowed-origins: ${CORS_ALLOWED_ORIGINS}
   ai:
     mode: gemini
+    allow-external-calls: ${AI_ALLOW_EXTERNAL_CALLS:false}
   places:
     mode: osm-live
+    allow-external-calls: ${PLACES_ALLOW_EXTERNAL_CALLS:false}
+  mail:
+    allow-external-smtp: ${MAIL_ALLOW_EXTERNAL_SMTP:false}
+    approved-external-hosts: ${MAIL_APPROVED_EXTERNAL_HOSTS:}

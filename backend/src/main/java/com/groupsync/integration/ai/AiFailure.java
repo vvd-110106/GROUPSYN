@@ -22,16 +22,35 @@ public final class AiFailure extends RuntimeException {
 
     private final Reason reason;
     private final int status;
+    private final String logCode;
+    private final int tokens;
 
     public AiFailure(Reason reason) {
         this(reason, reason.status());
     }
 
     AiFailure(Reason reason, int status) {
+        this(reason, status, reason.name(), 0);
+    }
+
+    private AiFailure(Reason reason, int status, String logCode, int tokens) {
         super(reason.message());
         this.reason = reason;
         this.status = status;
+        this.logCode = logCode;
+        this.tokens = tokens;
     }
+
+    static AiFailure unavailable(String logCode) {
+        return new AiFailure(Reason.AI_UNAVAILABLE, 503, logCode, 0);
+    }
+
+    static AiFailure invalidResponse(int tokens) {
+        return new AiFailure(Reason.AI_INVALID_RESPONSE, 502, "AI_INVALID_RESPONSE", tokens);
+    }
+
+    public String logCode() { return logCode; }
+    public int tokens() { return tokens; }
 
     public Reason reason() { return reason; }
     public int status() { return status; }

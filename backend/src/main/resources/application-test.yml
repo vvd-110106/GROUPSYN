@@ -13,6 +13,16 @@ spring:
     exclude:
       - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
       - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
+  mail:
+    host: localhost
+    port: 1025
+    username: ""
+    password: ""
+    properties:
+      "[mail.smtp.auth]": false
+      "[mail.smtp.starttls.enable]": false
+      "[mail.smtp.starttls.required]": false
+      "[mail.smtp.ssl.checkserveridentity]": false
 
 management:
   health:
@@ -20,11 +30,23 @@ management:
       enabled: false
 
 app:
+  password-reset:
+    sender: no-reply@groupsync.test
+  admin:
+    email: ""
+    password: ""
   ai:
     mode: mock
+    allow-external-calls: false
     gemini-api-key: ""
+    gemini-base-url: http://127.0.0.1:9
   places:
     mode: catalog
+    allow-external-calls: false
+    overpass-url: http://127.0.0.1:9
+  mail:
+    allow-external-smtp: false
+    approved-external-hosts: ""
   security:
     jwt:
       secret: test-only-jwt-secret-key-with-at-least-32-characters-12345

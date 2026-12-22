@@ -12,6 +12,8 @@ import com.groupsync.security.UserPrincipal;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -28,6 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/itineraries")
 public class ItineraryController {
+    private static final Logger log = LoggerFactory.getLogger(ItineraryController.class);
     private final ItineraryService itineraries;
     private final ItineraryGenerator generator;
 
@@ -57,7 +60,8 @@ public class ItineraryController {
     public ApiResponse<Plan> generate(@AuthenticationPrincipal UserPrincipal principal, @Valid @RequestBody Generate request) {
         itineraries.checkGroup(principal.userId(), request.groupId());
         var generated = generator.generate(principal.userId(), request);
-        return ApiResponse.ok(itineraries.saveGenerated(principal.userId(), request, generated.items()), generated.notice());
+        Plan saved = itineraries.saveGenerated(principal.userId(), request, generated.items());
+        return generatedResponse(saved, generated);
     }
 
     @PutMapping("/{id}")
@@ -96,7 +100,14 @@ public class ItineraryController {
         Long userId = principal.userId();
         Plan before = itineraries.detail(userId, id);
         var generated = generator.regenerate(userId, before);
-        return ApiResponse.ok(itineraries.saveRegenerated(userId, before, generated.items()), generated.notice());
+        Plan saved = itineraries.saveRegenerated(userId, before, generated.items());
+        return generatedResponse(saved, generated);
+    }
+
+    private ApiResponse<Plan> generatedResponse(Plan saved, ItineraryGenerator.Generated generated) {
+        // Chỉ liên kết hai mã sau khi giao dịch lưu lịch thành công, không ghi nội dung lịch.
+        log.info("aiUsageId={} itineraryId={}", generated.usageId(), saved.id());
+        return ApiResponse.ok(saved, generated.notice());
     }
 
     @DeleteMapping("/{id}/items/{itemId}")

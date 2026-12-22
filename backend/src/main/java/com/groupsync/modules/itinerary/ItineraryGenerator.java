@@ -123,36 +123,40 @@ class ItineraryGenerator {
         Map<String, Place> byId = places.stream().collect(Collectors.toMap(Place::id, Function.identity()));
         long start = System.nanoTime();
         Provider provider = useGemini ? Provider.GEMINI : Provider.MOCK;
-        Output output;
+        Output output = null;
         List<Activity> items;
         try {
-            if (useGemini) quota.reserve(userId);
+            if (useGemini) {
+                gemini.checkConfiguration();
+                quota.reserve(userId);
+            }
             output = (useGemini ? gemini : mock.orElseThrow()).generateItinerary(prompt);
             items = validate(output, date, byId, prompt, locked, provider);
         } catch (AiFailure failure) {
-            return fallback(userId, date, byId, prompt, locked, feature, start, failure);
+            int tokens = output == null ? failure.tokens() : output.tokens();
+            return fallback(userId, date, byId, prompt, locked, feature, start, failure, tokens);
         }
-        log(userId, feature, prompt.version(), provider, start, 200, output.tokens(), null);
+        Long usageId = log(userId, feature, prompt.version(), provider, start, 200, output.tokens(), null);
         String action = feature == FeatureType.ITINERARY_REGENERATE ? "Đã tạo lại phần chưa khóa" : "Đã tạo bản nháp";
-        return new Generated(items, action + (provider == Provider.MOCK ? " bằng AI mô phỏng." : " bằng Gemini."));
+        return new Generated(items, action + (provider == Provider.MOCK ? " bằng AI mô phỏng." : " bằng Gemini."), usageId);
     }
 
     private Generated fallback(Long userId, LocalDate date, Map<String, Place> places, ItineraryPrompt prompt, List<Activity> locked,
-                               FeatureType feature, long start, AiFailure failure) {
+                               FeatureType feature, long start, AiFailure failure, int tokens) {
         List<Activity> items;
         try {
             items = validate(mock.orElseThrow(() -> failure).generateItinerary(prompt), date, places, prompt, locked, Provider.FALLBACK);
         } catch (AiFailure ex) {
             log(userId, feature, prompt.version(), useGemini ? Provider.GEMINI : Provider.MOCK, start,
-                    failure.status(), 0, failure.reason().name());
+                    failure.status(), tokens, failure.logCode());
             String message = failure.reason().message();
             if (feature == FeatureType.ITINERARY_REGENERATE) message += " Lịch trình đã lưu được giữ nguyên.";
             throw new AppException(failure.reason() == AI_QUOTA_EXCEEDED ? ErrorCode.AI_QUOTA_EXCEEDED
                     : ErrorCode.EXTERNAL_SERVICE_UNAVAILABLE, message);
         }
-        log(userId, feature, prompt.version(), Provider.FALLBACK, start, failure.status(), 0, failure.reason().name());
+        Long usageId = log(userId, feature, prompt.version(), Provider.FALLBACK, start, failure.status(), tokens, failure.logCode());
         return new Generated(items, failure.reason().message() + (feature == FeatureType.ITINERARY_REGENERATE
-                ? " Đã dùng phương án dự phòng cho phần chưa khóa." : " Đã lưu bản dự phòng hợp lệ."));
+                ? " Đã dùng phương án dự phòng cho phần chưa khóa." : " Đã lưu bản dự phòng hợp lệ."), usageId);
     }
 
     private List<Activity> validate(Output output, LocalDate date, Map<String, Place> places,
@@ -222,7 +226,7 @@ class ItineraryGenerator {
         return Instant.parse(value);
     }
 
-    private void log(Long userId, FeatureType feature, String promptVersion, Provider provider, long start, int status, int tokens, String error) {
+    private Long log(Long userId, FeatureType feature, String promptVersion, Provider provider, long start, int status, int tokens, String error) {
         var entry = new AiUsageLogEntity();
         entry.setUser(users.getReferenceById(userId));
         entry.setFeatureType(feature);
@@ -233,8 +237,8 @@ class ItineraryGenerator {
         entry.setLatencyMs((int) TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
         entry.setEstimatedTokens(tokens);
         entry.setErrorCode(error);
-        usage.save(entry);
+        return usage.save(entry).getId();
     }
 
-    record Generated(List<Activity> items, String notice) {}
+    record Generated(List<Activity> items, String notice, Long usageId) {}
 }

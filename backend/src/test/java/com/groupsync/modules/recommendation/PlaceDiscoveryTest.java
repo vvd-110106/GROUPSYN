@@ -28,7 +28,7 @@ class PlaceDiscoveryTest {
     @Test
     void deployedDiscoveryNeverSubstitutesSamplePlacesWhenRedisIsMissing() {
         var beans = new StaticListableBeanFactory();
-        var discovery = new PlaceDiscovery(null, beans.getBeanProvider(StringRedisTemplate.class), new ObjectMapper(), "osm-live");
+        var discovery = new PlaceDiscovery(null, beans.getBeanProvider(StringRedisTemplate.class), new ObjectMapper(), "osm-live", true);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> discovery.search("Cà phê"))
                 .isInstanceOf(com.groupsync.exception.AppException.class);
     }
@@ -71,8 +71,8 @@ class PlaceDiscoveryTest {
             var beans = new StaticListableBeanFactory();
             beans.addBean("redis", redis);
             var json = new ObjectMapper();
-            var adapter = new OsmPlacesClient(json, URI.create("http://127.0.0.1:" + provider.getAddress().getPort() + "/api/interpreter"), 3000);
-            var discovery = new PlaceDiscovery(adapter, beans.getBeanProvider(StringRedisTemplate.class), json, "osm");
+            var adapter = new OsmPlacesClient(json, URI.create("http://127.0.0.1:" + provider.getAddress().getPort() + "/api/interpreter"), 3000, true);
+            var discovery = new PlaceDiscovery(adapter, beans.getBeanProvider(StringRedisTemplate.class), json, "osm", true);
 
             var first = discovery.search("Cà phê");
             assertThat(discovery.search("Cà phê")).isEqualTo(first);
@@ -99,7 +99,7 @@ class PlaceDiscoveryTest {
             assertThat(fallback.source()).isEqualTo("Danh mục mẫu GROUPSYNC");
             assertThat(fallback.notice()).contains("OpenStreetMap tạm thời không khả dụng");
 
-            var live = new PlaceDiscovery(adapter, beans.getBeanProvider(StringRedisTemplate.class), json, "osm-live");
+            var live = new PlaceDiscovery(adapter, beans.getBeanProvider(StringRedisTemplate.class), json, "osm-live", true);
             assertThat(live.itineraryPlaces()).extracting(Place::id).allMatch(id -> id.startsWith("osm-")).isNotEmpty();
             assertThat(live.itinerarySource()).isEqualTo("OpenStreetMap");
             assertThat(discovery.itinerarySource()).isEqualTo("Danh mục mẫu GROUPSYNC");

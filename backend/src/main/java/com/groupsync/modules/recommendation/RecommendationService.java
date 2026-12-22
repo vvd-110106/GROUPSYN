@@ -86,31 +86,35 @@ public class RecommendationService {
 
         Prompt prompt = new Prompt(PROMPT_VERSION, interest, matches.stream().map(RankedPlace::candidate).toList());
         long start = System.nanoTime();
-        Output response;
+        Output response = null;
         Map<String, String> reasons;
         try {
-            if (useGemini) quota.reserve(userId);
+            if (useGemini) {
+                gemini.checkConfiguration();
+                quota.reserve(userId);
+            }
             response = (useGemini ? gemini : mock.orElseThrow()).generateRecommendations(prompt);
             reasons = validate(response, prompt);
         } catch (AiFailure failure) {
-            return fallback(userId, matches, found, prompt, start, failure);
+            int tokens = response == null ? failure.tokens() : response.tokens();
+            return fallback(userId, matches, found, prompt, start, failure, tokens);
         }
         Provider provider = useGemini ? Provider.GEMINI : Provider.MOCK;
         log(userId, provider, start, 200, response.tokens(), null);
         return result(matches, found, reasons, provider, null);
     }
 
-    private Result fallback(Long userId, List<RankedPlace> matches, PlaceDiscovery.Found found, Prompt prompt, long start, AiFailure failure) {
+    private Result fallback(Long userId, List<RankedPlace> matches, PlaceDiscovery.Found found, Prompt prompt, long start, AiFailure failure, int tokens) {
         Map<String, String> reasons;
         try {
             reasons = validate(mock.orElseThrow(() -> failure).generateRecommendations(prompt), prompt);
         } catch (AiFailure invalidFallback) {
-            log(userId, useGemini ? Provider.GEMINI : Provider.MOCK, start, failure.status(), 0, failure.reason().name());
+            log(userId, useGemini ? Provider.GEMINI : Provider.MOCK, start, failure.status(), tokens, failure.logCode());
             ErrorCode code = failure.reason() == AI_QUOTA_EXCEEDED
                     ? ErrorCode.AI_QUOTA_EXCEEDED : ErrorCode.EXTERNAL_SERVICE_UNAVAILABLE;
             throw new AppException(code, failure.reason().message());
         }
-        log(userId, Provider.FALLBACK, start, failure.status(), 0, failure.reason().name());
+        log(userId, Provider.FALLBACK, start, failure.status(), tokens, failure.logCode());
         return result(matches, found, reasons, Provider.FALLBACK, failure);
     }
 
