@@ -4,7 +4,7 @@
 > 1. **Tuyệt đối không** đánh dấu một task là "Hoàn thành" chỉ vì đã có giao diện UI hoặc dữ liệu giả (Mock API).  
 > 2. Cập nhật [kế hoạch chính thức](../GROUPSYNC_Master_Production_Ready.xlsx) theo từng mã. Giữ nguyên [Excel gốc](../GROUPSYNC_Final_Admin_Travel_PWA.xlsx) và bằng chứng lịch sử ở mục 5–6.
 
-**Tiến độ ngày 19/12/2026 đạt 44/96 mã L7 (45,83%), còn 52 mã.** Trong 110 mã duy nhất có 14 mã tuần 0 không tính tiến độ. Đối chiếu 44 mã hoàn thành ngoài tuần 0 trong `Task theo tuần` với 44 mã `Đủ L7` ở `Đối chiếu`. Trong 52 mã còn lại có 23 đang làm, 7 bị chặn và 22 chưa bắt đầu, gồm 11 mã T105–T115 đã duyệt.
+**Tiến độ ngày 19/12/2026 đạt 46/96 mã L7 (47,92%), còn 50 mã.** Trong 110 mã duy nhất có 14 mã tuần 0 không tính tiến độ. Đối chiếu 46 mã hoàn thành ngoài tuần 0 trong `Task theo tuần` với 46 mã `Đủ L7` ở `Đối chiếu`. Trong 50 mã còn lại có 21 đang làm (bao gồm T74), 7 bị chặn và 22 chưa bắt đầu, gồm 11 mã T105–T115 đã duyệt.
 
 Mỗi mã chỉ tính một lần. Mốc lịch sử **46/85** và lần kiểm chứng **43/85** dùng phạm vi cũ. Khi có yêu cầu mới, rà soát trùng lặp ở [docs/01](01-scope-and-task-matrix.md), cập nhật Excel và mẫu số sau khi chủ dự án duyệt.
 
@@ -383,3 +383,109 @@ Docker Server 29.4.2 và Testcontainers 1.21.0 ghi nhận khởi động thành 
 Tại máy, Compose hợp lệ, MySQL 8.4 và Redis 7.4 healthy. Staging cách ly trên loopback có `/health` trả UP, Flyway V1–V5, Redis PONG và `nginx -t` đạt. Cả `npm audit` và `npm audit --omit=dev` đều báo 0. Bộ hồi quy local sau khi vá dependency đạt 251 ca gồm 135 Maven, 35 Vitest, 60 Playwright qua backend và 21 Playwright dùng MSW. Workflow trên chỉ chạy 170 ca Maven và Vitest. Build staging chưa triển khai dịch vụ.
 
 Chỉ T18 chuyển từ L4 lên L7. Tiến độ tăng từ 43/96 lên 44/96, giữ tuần và hạn gốc của T18. Hai giờ ước tính của T18 đưa tổng ước tính các mã L7 lên 160 giờ, còn 290 giờ. Lịch tại mốc 43/96 vẫn giữ 158 và 292 giờ. T38 giữ bằng chứng lịch sử ở mục 6. T39 đủ phụ thuộc mã, còn chờ điều kiện staging và nghiệm thu riêng.
+
+## 8. T74 ngày 19/12/2026 · đang làm
+
+**Giữ 44/96 mã L7.** T74 thuộc F09, tuần 2, 3 giờ ước tính. T30 và T32 đã đạt. Chưa xác minh được hạn mức và chi phí trên tài khoản dự án, chưa có nhóm thử hoặc lịch phản hồi được xác nhận. R04, R06, R07 và R11 vẫn mở. Không lấy test tự động hoặc đề xuất dưới đây thay cho bằng chứng người dùng.
+
+### Bằng chứng kỹ thuật local
+
+- [README mục 9](../README.md) ghi vị trí tích hợp, nguồn chính thức, hạn mức công bố, quyền dữ liệu và quy trình dừng AI. Gemini thật chỉ có bằng chứng lịch sử T38 ở mục 6. Log 66 và nháp 26 là đối chiếu gián tiếp. Không suy ra quota, chi phí hay điều khoản tài khoản hiện tại từ lần gọi đó.
+- `AiQuotaRedisTest` dùng Redis 7.4 Testcontainers, nhiều yêu cầu đồng thời, mốc đổi phút và ngày UTC, khóa dừng, Redis thiếu hoặc bộ đếm hỏng. `GeminiRecommendationHttpTest` dùng HTTP loopback và H2, kiểm tra thiếu khóa, quyền, timeout, 429, 503, dữ liệu sai, số lần gọi, log và fallback. Khi thiếu khóa không giữ lượt. Khi mất dịch vụ hạn mức không gọi Gemini. Mã log nội bộ gồm `AI_NOT_CONFIGURED`, `AI_DISABLED`, `AI_QUOTA_UNAVAILABLE`, `AI_QUOTA_EXCEEDED`, `GEMINI_RATE_LIMITED`.
+- Phản hồi thử có 91 token nhưng bị loại từng lưu 0. Sau sửa vẫn ghi 91 khi JSON trong kết quả lỗi hoặc lịch không hợp lệ. Log liên kết hai mã chỉ xuất hiện sau khi lưu thành công. Không có khóa ngoại mới. Không suy kết quả lưu lịch từ một dòng usage riêng lẻ.
+- Maven Java 21 đạt 143/143 trong 24 bộ, không bỏ qua. Có MySQL 8.4 và Redis 7.4 Testcontainers. Đóng gói, typecheck, lint, Vitest 35/35, build production và build web Docker đạt. Cả hai lệnh npm audit toàn bộ và bỏ dev báo 0. Chưa có CI remote cho thay đổi T74.
+- Playwright `itineraries-real` và `recommendations-real` qua Nginx, Spring Boot dev, MySQL và Redis cách ly, AI mô phỏng cùng danh mục thử. Lần đầu đạt 9/12, bấm đúp tạo 6 lượt cho 3 tài khoản. Sau khi chặn gửi lại ngay trong form, đạt 12/12 trên 1440×900, 768×1024, 390×844. MySQL ghi thêm 3 lượt sinh cho 3 tài khoản mới. Quét log backend thử theo mẫu không thấy dấu hiệu lộ dữ liệu đã kiểm. Không dùng kết quả này để nghiệm thu Gemini, nguồn địa điểm, thiết bị thật hoặc T39.
+
+### Phương án pilot dự kiến, chưa tuyển người
+
+Đề xuất một nhóm mã `GS-P01` gồm 3–5 người trưởng thành tự nguyện, có một người tổ chức và thành viên quen dùng cả máy tính lẫn điện thoại. Mã này chỉ là quy ước. Chưa có nhóm, tài khoản người thử, lời mời hoặc ngày hẹn. Chọn người có thể hoàn thành hai buổi và phản hồi độc lập. Dùng thêm tài khoản kiểm soát ngoài nhóm để kiểm tra từ chối truy cập.
+
+- Trước thử cần phê duyệt môi trường HTTPS cách ly, quyền, sao lưu, khả năng dừng, người trực và kênh phản hồi. T61 vẫn phụ thuộc T60, T74, T106. Không mời người thật theo kế hoạch này khi chưa duyệt. Không đưa mock hoặc dữ liệu mẫu lên staging.
+- Mặc định không mở AI thật. Chỉ mở khi đúng mục đích, vùng, độ tuổi, dữ liệu và có hạn mức miễn phí được xác minh ở đúng project, được chủ dự án cho phép. Điều khoản Gemini giới hạn ứng dụng có khả năng được người dưới 18 tuổi sử dụng. Chỉ chọn người lớn cho nhóm chưa đủ để xác nhận ứng dụng đáp ứng. Không gửi lịch cá nhân cho gói miễn phí.
+- Đề xuất tối đa 2 thao tác AI có kiểm soát mỗi người mỗi ngày nếu được phép. Tính cả Khám phá và thay bộ lọc. Số người có AI tối đa bằng phần nguyên của số lượt khả dụng an toàn chia 2, giới hạn thêm theo RPM, TPM và giờ reset của hai hệ thống. Lấy mức thấp hơn giữa ngân sách nội bộ còn lại và phần miễn phí còn lại sau khi trừ tải khác và dự phòng. Nếu thiếu một số liệu thì chưa phân bổ lượt thật. Đây là lịch thử, không đổi hạn mức nghiệp vụ.
+- Dùng dữ liệu thử không nhận diện cá nhân. Thông báo mục đích, trường thu, quyền rút lui, người được đọc và thời hạn xóa trước khi người thử đồng ý. Đề xuất xóa phản hồi chi tiết trong 30 ngày sau tổng kết. Chủ dự án giữ danh sách liên hệ riêng ngoài Git và tách khỏi phản hồi. Không nhận khóa, mật khẩu, OTP, JWT, liên kết mời, prompt, ảnh lịch riêng hoặc log thô.
+
+| Mốc dự kiến theo giờ Việt Nam | Hoạt động | Bằng chứng cần thu khi có thật |
+|---|---|---|
+| D−2, 19:30 | Xác nhận đồng ý, thiết bị, lịch và phạm vi | Mã nhóm, số người đồng ý, giờ đã xác nhận |
+| D0, 19:30–20:00 | Đăng nhập, tạo lịch thử, lập nhóm, mời bằng kênh đã duyệt, kiểm tra quyền, bỏ phiếu và chốt | Kết quả từng người, lỗi quyền, thời gian hoàn thành |
+| D+1, 19:30–20:00 | Lịch trình thủ công, khóa mục, chia chi phí, tải lại, đăng nhập lại. Chỉ thử AI và nguồn ngoài đã được duyệt | Trạng thái sau tải lại, nguồn, số request, lỗi và quota tổng hợp |
+| D+2, trước 20:00 | Thu phản hồi riêng và ghi nhận trường hợp chưa phản hồi | Tổng người thực hiện, hoàn thành, phản hồi, phần chưa thử |
+| D+3, 19:30 | Tổng hợp, ưu tiên sửa, hẹn kiểm tra lại | Danh sách lỗi đã loại trùng, người phụ trách, kết quả kiểm lại |
+
+**Biểu mẫu trống** dùng một dòng cho mỗi kịch bản. Không đưa phản hồi thật vào repository.
+
+| Mã nhóm / bí danh | Ngày giờ và múi giờ | Thiết bị, trình duyệt | Tác vụ và bước gặp lỗi | Mong đợi | Thực tế đã ẩn danh | Hoàn thành, thời lượng | Dễ dùng 1–5 | Mức cản trở và đề xuất |
+|---|---|---|---|---|---|---|---|---|
+
+Đề xuất báo cáo số đạt trên số đã thử, số chưa thử, số phản hồi trên số đã đồng ý, thời gian trung vị và điểm dễ dùng. Mục tiêu tham khảo là ít nhất 80% hoàn thành luồng chính không trợ giúp, điểm trung vị từ 4/5, không có sự cố quyền, mất dữ liệu hay ngoài ngân sách. Không dùng mẫu nhỏ để suy rộng. Chưa phản hồi không tính là đạt.
+
+Nếu rò thông tin, có nguy cơ tính phí hoặc mất dữ liệu, dừng phần liên quan ngay, báo chủ dự án và giữ bằng chứng tối thiểu trong kênh hạn chế. Khi hết quota hoặc nguồn lỗi, không tự retry, chuyển sang luồng thủ công và ghi nhận mã lỗi, giờ UTC, số lần, trace nội bộ. Gom lỗi theo tác vụ, phiên bản và nguyên nhân. Gán người xử lý, mức ưu tiên, hạn kiểm lại rồi xác nhận lại với người báo. Tách chi phí chưa xác định khỏi số đã xác minh.
+
+## 9. Nghiệm thu T85 ngày 19/12/2026
+
+**T85 đạt L7.** T85 thuộc `F34` (Admin Portal), tuần kế hoạch 2 (tuần gốc 3), 4 giờ ước tính, phụ thuộc `T19` và `T83` (đều đã đạt L7). **Tiến độ chính thức tăng từ 44/96 (45,83%) lên 45/96 (46,88%)**, còn 51 mã (giữ nguyên T74 ở trạng thái đang làm, giữ nguyên mẫu số 96 và mốc lịch sử 46/85). Tổng giờ ước tính các mã L7 ngoài tuần 0 tăng từ 160 giờ lên **164 giờ**, còn **286 giờ**.
+
+### Phạm vi đã triển khai và đối chiếu hợp đồng
+
+- **Controller & Service:** `AdminOperationsController` và `AdminOperationsService` cung cấp 4 endpoint chỉ đọc bảo vệ kép (`SecurityConfig` `/api/v1/admin/**` + `@PreAuthorize("hasRole('ADMIN')")`) và trả header `Cache-Control: no-store`:
+  - `GET /api/v1/admin/dashboard`: tổng hợp `totalUsers`, `activeUsers`, `lockedUsers`, `totalGroups`, `aiCallsToday`, `newFeedbackCount` và `dailyTrend` 7 ngày UTC liên tiếp (định dạng `dd/MM`), dùng mốc `Instant` UTC tường minh trong một truy vấn tổng hợp cho từng bảng để không lệch múi giờ và trả 0 sạch khi dữ liệu trống.
+  - `GET /api/v1/admin/groups` & `GET /api/v1/admin/groups/{id}`: trả duy nhất 6 trường metadata chỉ đọc (`id`, `name`, `ownerEmail`, `memberCount`, `status`, `createdAt`) qua 1 truy vấn `GROUP BY` nối `owner` và đếm `group_members` (tránh N+1), hỗ trợ tìm kiếm có escape `%`/`_`, lọc `status` (`ACTIVE`/`ARCHIVED`), phân trang (`page`, `size <= 100`) và sắp xếp theo whitelist (`createdAt`, `name`, `status`, `memberCount`); tuyệt đối không đọc hay trả `description`, danh sách thành viên, sự kiện riêng, poll hay lời mời.
+  - `GET /api/v1/admin/audit-logs`: tra cứu nhật ký kiểm toán ở chế độ chỉ đọc qua API (ứng dụng ghi theo quy ước chỉ thêm mới, không có endpoint sửa/xóa; chưa bảo đảm bất biến tuyệt đối tại tầng database — xem `DX-DB-01`) qua 1 truy vấn `JOIN actor` chiếu `id`, `actorEmail`, `action`, `targetType`, `targetId`, `reason`, `createdAt` (tránh N+1, không lộ `passwordHash`, token hay `ipAddress`), hỗ trợ lọc `action`, `actor`, `targetType`, khoảng thời gian UTC (`from`/`to` dạng ISO-8601 hoặc `YYYY-MM-DD`, áp dụng cận trên nửa mở `< đầu ngày kế tiếp` cho `YYYY-MM-DD`), sắp xếp whitelist và phân trang.
+- **Xử lý lỗi & an toàn kiểm thử:** `GlobalExceptionHandler` ánh xạ `MethodArgumentTypeMismatchException` thành `400 VALIDATION_ERROR` và `HttpRequestMethodNotSupportedException` thành `405 METHOD_NOT_ALLOWED`. `application-test.yml` khóa `app.ai.gemini-base-url` và `app.places.overpass-url` về `http://127.0.0.1:9` cùng `spring.mail.*` về `localhost:1025` để tuyệt đối không gửi yêu cầu ra dịch vụ ngoài trong kiểm thử. Đã đồng bộ `docs/openapi/openapi.yaml` và `docs/05-api-contract-and-mock-strategy.md`.
+
+### Bằng chứng kiểm thử mới chạy (19/12/2026 · ngân sách 0 VNĐ)
+
+- **Backend Maven (`.\mvnw.cmd test "-Dapi.version=1.44"` trên Microsoft JDK 21.0.12.1 với biến môi trường ép mock/local):** **26 bộ, 152/152 ca đạt, 0 thất bại, 0 lỗi, 0 bỏ qua** (xác minh từng file Surefire XML `skipped="0"`). Bao gồm 9 ca mới cho T85:
+  - `AdminOperationsApiTest` (6/6 đạt trên H2): cơ sở dữ liệu trống; xác thực 401 (khách, `X-Guest-Token`, token hỏng, token hết hạn, Admin bị khóa/thu hồi phiên) và 403 (`ROLE_USER`); metadata nhóm chỉ đọc + tìm kiếm/escape/lọc/sắp xếp/phân trang/404/405 + không lộ sự kiện/poll/mô tả; tính chính xác KPI dashboard và 7 ngày UTC; truy vấn audit log chỉ đọc qua API + lọc `action`/`actor`/`targetType`/`from`/`to` + 400 validation + 405 chống ghi.
+  - `AdminOperationsMySqlTest` (1/1 đạt trên MySQL 8.4 Testcontainers với Flyway V1–V5 `ddl-auto=validate`): kiểm tra trạng thái rỗng, 6 nhóm thật trên bảng `` `groups` ``, 4 audit log, mốc `23:30 UTC`, và thống kê Hibernate `Statistics` xác nhận không phát sinh truy vấn N+1 (`<= 5` câu SQL gồm cả xác thực JWT cho 6 nhóm hoặc 4 audit log).
+  - `GlobalExceptionHandlerTest` (5/5 đạt, thêm 2 ca cho HTTP 400 type mismatch và 405 method not allowed).
+  - Toàn bộ 143 ca trước đó (gồm T70, T74 `AiQuotaRedisTest`/`GeminiRecommendationHttpTest`, T82, T83, `GroupMySqlTest`, `EventMySqlTest`, `ItineraryMySqlTest`, `PlaceDiscoveryTest`) đều chạy lại đạt 100%, không gọi Gemini thật.
+- **Đóng gói Backend (`.\mvnw.cmd package -DskipTests`):** `BUILD SUCCESS` (`groupsync-backend-0.1.0-SNAPSHOT.jar`).
+- **Kiểm tra hồi quy Frontend:** `npm run typecheck`, `npm run lint`, `npm run test` (6 tệp, 35/35 Vitest đạt) và `npm run build` đều thành công (chưa nối giao diện T86 trong lượt này).
+- **Giới hạn & mức hoàn thành:** Đạt **L7** ở phạm vi Backend T85 (chưa review/merge nên chưa ghi L8; phần nối màn hình Admin Dashboard/Groups/Audit Logs thuộc **T86**).
+
+## 10. Nghiệm thu T86 & bảo vệ ngân sách DX-COST-01 ngày 19/12/2026
+
+**T86 đạt L7.** T86 thuộc `F34` (Admin Portal), tuần kế hoạch 2 (tuần gốc 3), 4 giờ ước tính, phụ thuộc `T84` và `T85` (đều đã đạt L7). **Tiến độ chính thức tăng từ 45/96 (46,88%) lên 46/96 (47,92%)**, còn 50 mã (giữ nguyên T74 ở trạng thái đang làm, không cộng `DX-COST-01` hay `DX-FE-01` thành task riêng, giữ nguyên mẫu số 96 và mốc lịch sử 46/85). Tổng giờ ước tính các mã L7 ngoài tuần 0 tăng từ 164 giờ lên **168 giờ**, còn **282 giờ**.
+
+### Bảo vệ ngân sách 0 VNĐ (`DX-COST-01` · phần cấu hình)
+
+- Mặc định `dev` và `test` dùng `AI_PROVIDER_MODE=mock`, `PLACES_SOURCE=catalog`, `MAIL_HOST=localhost:1025` (Mailpit) và khóa mặc định toàn bộ dịch vụ ngoài bằng cờ tường minh `AI_ALLOW_EXTERNAL_CALLS=false`, `PLACES_ALLOW_EXTERNAL_CALLS=false`, `MAIL_ALLOW_EXTERNAL_SMTP=false` trên cả `application.yml`, `application-test.yml`, `application-prod.yml`, `docker-compose.staging.yml`, `.env.example` và `.env.staging.example`.
+- `application-test.yml` cô lập triệt để `app.admin.email/password`, `app.password-reset.sender`, `app.ai.*`, `app.places.*`, `app.mail.*` để không kế thừa nhầm thông tin thật từ `.env`.
+- `GeminiAiClient` kiểm tra cờ `allowExternalCalls` trước khi kiểm tra API key và trước `AiQuota.reserve` (chặn với mã `AI_EXTERNAL_BLOCKED`, không phụ thuộc Redis và không gọi HTTP chỉ vì có API key). `PlaceDiscovery` và `OsmPlacesClient` allowlist host `overpass-api.de`/loopback và chặn gọi ngoài khi cờ chưa bật (`osm-live` trả `503` sạch không lộ danh mục mẫu). `SmtpEmailSender` chặn gửi SMTP ngoài khi cờ chưa bật mà không làm sập khởi động ứng dụng, giữ nguyên gửi cục bộ tới Mailpit.
+- Đã đồng bộ chính thức ràng buộc ngân sách 0 VNĐ vào `GROUPSYNC_Master_Production_Ready.xlsx` (`Tổng quan!C14`, `Rủi ro!F5`, `Tài nguyên!E8, E10–E13`) và giữ nguyên file gốc `GROUPSYNC_Final_Admin_Travel_PWA.xlsx`.
+
+### Nối 4 màn hình Admin T86 với API thật & tích hợp `DX-FE-01`
+
+- **Routing, passthrough & cô lập cache phiên:** Gỡ `previewPage` cho 4 route `/admin/dashboard`, `/admin/groups`, `/admin/groups/:groupId`, `/admin/audit-logs` trong `AppRouter.tsx` (giữ nguyên `previewPage` cho các màn chưa triển khai T87/T88/T51/T52). Bổ sung `admin-ops` vào `DEFAULT_MOCK_PASSTHROUGH` (`env.ts`, `browser.ts`, `frontend/.env.example`), giữ MSW handler đồng bộ contract cho unit test và smoke test. `AppProviders.tsx` tự động xóa/reset cache TanStack Query khi `useAuthStore.sessionVersion` thay đổi (đăng xuất, đổi tài khoản, hết phiên).
+- **4 màn hình & `DX-FE-01`:**
+  - `AdminDashboardPage.tsx`: hiển thị đủ KPI thật (`totalUsers`, `activeUsers`, `lockedUsers`, `totalGroups`, `aiCallsToday`, `newFeedbackCount`), chú thích rõ quy ước mốc UTC (`00:00 UTC = 07:00 giờ Việt Nam`), biểu đồ 7 ngày UTC (`newUsers` & `aiCalls`), trạng thái rỗng/lỗi tách biệt giữa KPI và nhật ký gần đây.
+  - `AdminGroupsPage.tsx`: loại bỏ hoàn toàn sort phía client, gửi trực tiếp `page`, `size`, `search`, `status`, `sort` (`createdAt`, `name`, `status`, `memberCount`) lên `GET /api/v1/admin/groups`, đồng bộ URL qua `useSearchParams` (giữ nguyên bộ lọc khi tải lại hoặc quay lại), đặt lại `page=0` khi đổi bộ lọc/sắp xếp, nút `Xóa bộ lọc`, hiển thị tổng số nhóm, dùng `AbortSignal` tránh phản hồi chậm ghi đè kết quả mới, chỉ đọc (không có nút sửa/xóa).
+  - `AdminGroupDetailPage.tsx`: kiểm tra `groupId` nguyên dương hợp lệ, chỉ hiển thị 6 trường metadata được phép từ `GET /api/v1/admin/groups/{id}`, xử lý sạch `404`/`403`/lỗi mạng/tải lại URL trực tiếp, ẩn hoàn toàn dữ liệu riêng.
+  - `AdminAuditLogsPage.tsx`: lọc theo `action`, `actor`, `targetType`, khoảng ngày theo múi giờ người dùng (quy đổi sang UTC ISO-8601 khi gửi máy chủ — `DX-ADM-02`, kiểm tra hợp lệ `from <= to`), sắp xếp và phân trang phía server, đồng bộ URL, modal chi tiết chỉ đọc dạng có cấu trúc (không có thao tác sửa/xóa, không lộ dữ liệu nhạy cảm).
+
+### Bằng chứng kiểm thử mới chạy (19/12/2026 · môi trường cách ly · 0 VNĐ)
+
+- **Backend Maven (`.\mvnw.cmd test "-Dapi.version=1.44"` trên Microsoft JDK 21.0.12.1):** **27 bộ, 156/156 ca đạt, 0 thất bại, 0 lỗi, 0 bỏ qua** (xác minh 27/27 file Surefire XML đều có `skipped="0"`), bao gồm 4 ca mới trong `ZeroCostProviderGuardTest` chứng minh 0 HTTP/SMTP thật khi chưa bật cờ 0 VNĐ (kể cả có API key mô phỏng hoặc thiếu Redis). `.\mvnw.cmd package -DskipTests` thành công (`groupsync-backend-0.1.0-SNAPSHOT.jar`).
+- **Frontend chất lượng & build:** `npm run typecheck`, `npm run lint`, `npm run test` (**7 tệp, 41/41 Vitest đạt**, gồm 6 ca mới trong `AdminOperations.test.tsx`), `npm run build` (production) và `npm run build -- --mode staging` đều thành công.
+- **Playwright E2E thật trên Stack cách ly (`gs-t86-mysql` MySQL 8.4 + `gs-t86-redis` Redis 7.4 + Spring Boot port `18081` + Vite `VITE_API_MODE=real` port `15173`, không tác động DB dev):**
+  - `admin-operations-real.spec.ts`: **3/3 đạt** trên Desktop (`1440×900`), Tablet (`768×1024`), Mobile (`390×844`), cả Light & Dark mode, không tràn ngang; xác minh đủ chưa đăng nhập -> `/login`, `ROLE_USER` -> `/403`, `ROLE_ADMIN` hợp lệ, ADMIN phụ bị khóa thu hồi phiên ngay, JWT hết hạn -> `/login`, đăng xuất & chuyển tài khoản sạch cache, trạng thái rỗng ban đầu, 12 nhóm vượt 1 trang, sắp xếp server-side `memberCount` trên toàn bộ tập dữ liệu, lọc/tải lại/quay lại, 404 nhóm không tồn tại, 400 ngày sai định dạng, 503 không âm thầm dùng MSW và khôi phục khi bấm Thử lại.
+  - Đối chiếu trực tiếp MySQL cách ly với API Admin khớp tuyệt đối: `users=42` (`ACTIVE=30`, `LOCKED=12`), `groups=156`, `ai_usage_logs=13`, `audit_logs=142`, `pilot_feedbacks(NEW)=0`.
+  - Hồi quy trên cùng stack thật: `admin-rbac-real.spec.ts` (**1/1**), `admin-users-real.spec.ts` (**3/3** trên 3 viewport), `recommendations-real.spec.ts` + `itineraries-real.spec.ts` (**4/4**).
+  - Hồi quy MSW trên desktop: `smoke.spec.ts` (**7/7**).
+- **Giới hạn & mức hoàn thành:** Đạt **L7** ở phạm vi Frontend + tích hợp API thật T86 (chưa commit/merge nên chưa ghi L8; không triển khai T87/T88/T89 trong lượt này).
+
+## 11. Kiểm chứng khắc phục lỗi sau rà soát chéo độc lập (21–22/12/2026 · ngân sách 0 VNĐ)
+
+Giữ nguyên tiến độ chính thức **46/96 mã L7 (47,92%)**, tổng giờ toàn bộ **490 giờ** (tuần 0: 40 giờ, L7 ngoài tuần 0: **168 giờ**, còn lại: **282 giờ**), giữ `T74` ở trạng thái đang làm và không cộng các cải tiến `DX-COST-01`, `DX-COST-02`, `DX-ADM-02` thành task riêng.
+
+- **Khôi phục Excel & đồng bộ tài liệu:** Tính toán lại toàn bộ 1.426 công thức của `GROUPSYNC_Master_Production_Ready.xlsx` bằng Microsoft Excel Desktop COM kèm `RemovePersonalInformation` (`filterPrivacy="1"`, xóa sạch đường dẫn cục bộ `absPath` và tên máy/tác giả khỏi metadata XML; tại ngày `22/12/2026`: 1.017 giá trị khác rỗng + 409 chuỗi rỗng hợp lệ do `TODAY()` chuyển `T39` hạn `21/12/2026` sang cảnh báo `Quá hạn`, 0 công thức thiếu `<v>`, 0 lỗi công thức), cập nhật `Kế hoạch tuần!L4`, `Task theo tuần!K58`, `Đối chiếu!G44:H44`, bổ sung `Đang làm` vào Data Validation `Tính năng!E2:E201` và đồng bộ `docs/01`, `docs/05`, `docs/06`, `docs/openapi/openapi.yaml`, `README.md`.
+- **Hoàn thiện DX-COST-01 & triển khai DX-COST-02:** Bổ sung kiểm tra `allowExternalCalls` trực tiếp trong `OsmPlacesClient`, cơ chế khóa kép `allowExternalSmtp` + `approvedExternalHosts` trong `SmtpEmailSender`, cô lập `spring.config.import` `.env` về riêng `application-dev.yml` với `spring.profiles.default: dev`, vô hiệu hóa biến môi trường nguy hại trong `maven-surefire-plugin`, và thêm `ZeroCostConfigPolicyTest` (4/4 ca kiểm tra tĩnh + chạy Spring Boot cô lập trong JVM con + kiểm thử âm tính với cấu hình sai).
+- **Hoàn thiện Backend T85 & kiểm thử Admin:** Chuẩn hóa `ErrorCode.METHOD_NOT_ALLOWED` (HTTP 405), giới hạn độ dài tham số truy vấn (`search`/`actor` <= 255, `action` <= 80, `targetType` <= 50), biên ngày nửa mở `< đầu ngày kế tiếp` cho `YYYY-MM-DD`, kiểm tra đủ sort whitelist + tie-break và kiểm tra khóa đồng thời 2 Admin trên MySQL 8.4 Testcontainers (`{200, 403}`, còn đúng 1 Admin hoạt động).
+- **Hoàn thiện Frontend T86, DX-ADM-02 & Form Lịch trình:** Loại bỏ nhân đôi `ErrorState` trên `AdminDashboardPage`, bổ sung test partial-error thật, thêm debounce 300ms chống mất tham số URL khi đổi nhanh nhiều bộ lọc, bổ sung `aria-sort`/icon chiều sắp xếp/tiêu đề cột `Thao tác`, hỗ trợ `SESSION_REVOKED`, quy đổi múi giờ địa phương sang UTC (`DX-ADM-02`), phân biệt `CanceledError` với lỗi mạng và hủy query/từ chối response trễ khi đổi phiên; gỡ 3 trường chưa gửi API (`purpose`, `transportMode`, `extraNotes`) khỏi `ItineraryNewPage` để tránh âm thầm bỏ qua dữ liệu người dùng.
+- **Bằng chứng kiểm thử mới chạy (ngân sách 0 VNĐ):**
+  - **Backend Maven (`.\mvnw.cmd test "-Dapi.version=1.44"` trên Microsoft JDK 21.0.12.1):** **28 bộ, 166/166 ca đạt, 0 thất bại, 0 lỗi, 0 bỏ qua** (xác minh 28/28 Surefire XML, gồm MySQL 8.4 và Redis 7.4 Testcontainers). `.\mvnw.cmd package -DskipTests` đạt `BUILD SUCCESS`. Chạy `ZeroCostProviderGuardTest,ZeroCostConfigPolicyTest` dưới bộ biến môi trường giả nguy hại đạt **9/9**.
+  - **Frontend:** `npm run typecheck`, `npm run lint`, `npm run test` (**7 tệp, 49/49 Vitest đạt**), `npm run build` (production) và `npm run build -- --mode staging` đều đạt; quét `frontend/dist` xác nhận 11 tệp, 0 dấu vết MSW/mock và không có `mockServiceWorker.js`.
+  - **Docker Compose:** `docker compose --env-file .env.example --profile mail config --quiet` và `docker compose -f docker-compose.staging.yml config --quiet` (với biến thử ngoài repo) đều đạt mã thoát 0.
+  - **Playwright E2E trên stack cách ly (`gs-fix-mysql` + `gs-fix-redis` + `gs-fix-mailpit` + Spring Boot `e2e` cổng `18081` + Vite `15173`, đã dọn sạch container tạm sau kiểm thử):** vượt qua **14/14 spec thật** gồm `admin-users-real` **3/3** (1 Admin, 3 viewport) và **3/3** (2 Admin, 3 viewport), `admin-operations-real` **3/3** (3 viewport sau sửa race condition cập nhật bộ lọc), `itineraries-real` **6/6** (3 viewport), `admin-rbac-real` **1/1**, `auth-rate-limit-real` **1/1**, `password-reset-real` **2/2** (Mailpit), `groups-real` **2/2**, `recommendations-real` **2/2** (AI mock), `notifications-real` **1/1**, `calendar-conflicts-real` **3/3**, `group-availability-real` **1/1**, `polls-real` **2/2**, `budget-real` **1/1**, `calendar-share-real` **1/1**; cùng `smoke.spec.ts` chế độ MSW toàn phần **7/7** (gồm Light/Dark toàn bộ màn hình). Chưa chạy CI remote trong lượt này.

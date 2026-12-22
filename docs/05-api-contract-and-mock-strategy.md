@@ -50,7 +50,7 @@
     "traceId": "req_8f9a2b1c"
   }
   ```
-- **Bộ mã lỗi chuẩn (`error.code`):** `VALIDATION_ERROR` (400), `UNAUTHORIZED` (401), `TOKEN_EXPIRED` (401), `ACCOUNT_LOCKED` (403), `FORBIDDEN` (403), `NOT_FOUND` (404), `CONFLICT` (409), `POLL_CLOSED` (409), `AI_QUOTA_EXCEEDED` (429), `RATE_LIMITED` (429), `EXTERNAL_SERVICE_UNAVAILABLE` (503), `INTERNAL_ERROR` (500).
+- **Bộ mã lỗi chuẩn (`error.code`):** `VALIDATION_ERROR` (400), `UNAUTHORIZED` (401), `TOKEN_EXPIRED` (401), `ACCOUNT_LOCKED` (403), `FORBIDDEN` (403), `NOT_FOUND` (404), `METHOD_NOT_ALLOWED` (405), `CONFLICT` (409), `POLL_CLOSED` (409), `AI_QUOTA_EXCEEDED` (429), `RATE_LIMITED` (429), `EXTERNAL_SERVICE_UNAVAILABLE` (503), `INTERNAL_ERROR` (500).
 
 ---
 
@@ -162,13 +162,13 @@ Nếu frontend đặt riêng `VITE_MOCK_PASSTHROUGH`, thêm `recommendations` v�
 |---|---|---|---|
 | `GET` | `/health` | Public | Actuator tổng hợp, 200 UP hoặc 503 DOWN. Không trả chi tiết phụ thuộc, không kiểm tra SMTP, AI hoặc OSM |
 | `GET` | `/admin/health/ping` | ADMIN | Xác minh RBAC |
-| `GET` | `/admin/dashboard` | `ROLE_ADMIN` | KPIs tổng quan (tổng user, active/locked, tổng nhóm, AI calls hôm nay, feedback mới)  · **Chưa có controller** |
+| `GET` | `/admin/dashboard` | `ROLE_ADMIN` | KPIs tổng quan (tổng user, active/locked, tổng nhóm, AI calls hôm nay, feedback mới, xu hướng 7 ngày UTC) |
 | `GET` | `/admin/users` | `ROLE_ADMIN` | Danh sách user (search, filter role/status, sort, pagination) |
 | `GET` | `/admin/users/:id` | `ROLE_ADMIN` | Chi tiết user (không lộ `passwordHash`, token hay lịch cá nhân) |
 | `PATCH` | `/admin/users/:id/status` | `ROLE_ADMIN` | Khóa / Mở khóa user (`status`, `reason` bắt buộc; chặn khóa admin cuối; thu hồi phiên ngay; ghi Audit Log) |
-| `GET` | `/admin/groups` | `ROLE_ADMIN` | Danh sách metadata nhóm (chỉ tên, owner, số thành viên, ngày tạo, trạng thái)  · **Chưa có controller** |
-| `GET` | `/admin/groups/:id` | `ROLE_ADMIN` | Chi tiết metadata nhóm (read-only, không trả events/itineraries)  · **Chưa có controller** |
-| `GET` | `/admin/audit-logs` | `ROLE_ADMIN` | Tra cứu nhật ký kiểm toán bất biến (filter actor/action/date, pagination)  · **Chưa có controller** |
+| `GET` | `/admin/groups` | `ROLE_ADMIN` | Danh sách metadata nhóm chỉ đọc (chỉ tên, owner, số thành viên, ngày tạo, trạng thái; `search <= 255` ký tự, lọc `status`, sắp xếp whitelist, phân trang; phương thức ghi trả `405 METHOD_NOT_ALLOWED`) |
+| `GET` | `/admin/groups/:id` | `ROLE_ADMIN` | Chi tiết metadata nhóm chỉ đọc (không trả events/itineraries/polls; phương thức ghi trả `405 METHOD_NOT_ALLOWED`) |
+| `GET` | `/admin/audit-logs` | `ROLE_ADMIN` | Tra cứu nhật ký kiểm toán chỉ đọc (ứng dụng ghi theo quy ước chỉ thêm mới, chưa khóa bất biến bằng trigger/quyền tầng DB; lọc `actor <= 255`, `action <= 80`, `targetType <= 50`, `from`/`to` theo ISO-8601 UTC hoặc `YYYY-MM-DD` nửa mở `< ngày kế tiếp`, phân trang; `POST`/`PUT`/`DELETE` trả `405 METHOD_NOT_ALLOWED`) |
 | `GET` | `/admin/ai-usage` | `ROLE_ADMIN` | Thống kê lượt gọi AI, quota, lỗi 429, tỷ lệ fallback (không có nội dung prompt)  · **Chưa có controller** |
 | `GET` | `/admin/health` | `ROLE_ADMIN` | Trạng thái chi tiết MySQL, Redis, Gemini, OSM, OpenWeather  · **Chưa có controller** |
 | `GET` / `PATCH` | `/admin/feedbacks(/:id)` | `ROLE_ADMIN` | Danh sách phản hồi pilot / Cập nhật trạng thái (`IN_REVIEW`, `RESOLVED`, `DISMISSED`) + `adminNote`  · **Chưa có controller** |

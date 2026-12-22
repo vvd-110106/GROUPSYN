@@ -237,6 +237,8 @@ paths:
     patch: { tags: [Notification], summary: Đánh dấu đã đọc, security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '404': { description: Không tìm thấy thông báo của người dùng } } }
   /notifications/read-all:
     patch: { tags: [Notification], summary: Đánh dấu tất cả thông báo của tài khoản hiện tại đã đọc, security: [{ bearerAuth: [] }], responses: { '200': { description: Số thông báo đã cập nhật } } }
+  /admin/dashboard:
+    get: { tags: [Admin], summary: 'Thống kê tổng quan hệ thống và xu hướng 7 ngày UTC gần nhất', security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
   /admin/users:
     get: { tags: [Admin], summary: 'Danh sách người dùng có tìm kiếm, lọc, phân trang', security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
   /admin/health/ping:
@@ -247,3 +249,39 @@ paths:
   /admin/users/{id}/status:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
     patch: { tags: [Admin], summary: Khóa hoặc mở khóa người dùng kèm lý do bắt buộc và audit log, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+  /admin/groups:
+    get:
+      tags: [Admin]
+      summary: 'Danh sách metadata nhóm chỉ đọc có tìm kiếm, lọc trạng thái, sắp xếp và phân trang'
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: search, in: query, schema: { type: string, maxLength: 255 } }
+        - { name: status, in: query, schema: { type: string, enum: [ACTIVE, ARCHIVED] } }
+        - { name: sort, in: query, schema: { type: string, example: 'createdAt,desc' } }
+      responses:
+        '200': { description: OK }
+        '400': { description: Tham số lọc hoặc phân trang không hợp lệ }
+        '405': { description: Phương thức HTTP không được hỗ trợ (METHOD_NOT_ALLOWED) }
+  /admin/groups/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+    get: { tags: [Admin], summary: 'Đọc chi tiết metadata nhóm chỉ đọc (không trả sự kiện, poll hay dữ liệu riêng)', security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '404': { description: Không tìm thấy nhóm }, '405': { description: Phương thức HTTP không được hỗ trợ (METHOD_NOT_ALLOWED) } } }
+  /admin/audit-logs:
+    get:
+      tags: [Admin]
+      summary: 'Tra cứu nhật ký kiểm toán chỉ đọc (ứng dụng ghi theo quy ước chỉ thêm mới, chưa khóa bất biến tầng DB) có lọc và phân trang'
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: action, in: query, schema: { type: string, maxLength: 80 } }
+        - { name: actor, in: query, schema: { type: string, maxLength: 255 } }
+        - { name: targetType, in: query, schema: { type: string, maxLength: 50 } }
+        - { name: from, in: query, schema: { type: string, description: 'ISO-8601 UTC (>=) hoặc YYYY-MM-DD (>= 00:00:00Z)' } }
+        - { name: to, in: query, schema: { type: string, description: 'ISO-8601 UTC (<=) hoặc YYYY-MM-DD (< 00:00:00Z ngày kế tiếp)' } }
+        - { name: sort, in: query, schema: { type: string, example: 'createdAt,desc' } }
+      responses:
+        '200': { description: OK }
+        '400': { description: Tham số lọc, độ dài hoặc khoảng thời gian không hợp lệ }
+        '405': { description: Phương thức HTTP không được hỗ trợ (METHOD_NOT_ALLOWED) }
