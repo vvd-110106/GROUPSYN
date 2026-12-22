@@ -31,6 +31,7 @@ public class AdminUserService {
     public static final List<String> SESSION_REVOCATION_ACTIONS = List.of(ACTION_USER_LOCKED, ACTION_SESSION_REVOKED);
 
     private static final int MAX_PAGE_SIZE = 100;
+    private static final int MAX_SEARCH_LENGTH = 255;
     private static final Set<String> ALLOWED_SORT_FIELDS = Set.of("createdAt", "fullName", "email", "status", "role");
 
     private final UserRepository users;
@@ -177,8 +178,12 @@ public class AdminUserService {
         if (search == null || search.isBlank()) {
             return null;
         }
+        String trimmed = search.strip();
+        if (trimmed.length() > MAX_SEARCH_LENGTH) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Từ khóa tìm kiếm tối đa 255 ký tự");
+        }
         // Escape ký tự đại diện LIKE bằng '!' để tìm kiếm chính xác cả chuỗi chứa '%' hoặc '_'.
-        String normalized = search.strip().toLowerCase(Locale.ROOT)
+        String normalized = trimmed.toLowerCase(Locale.ROOT)
                 .replace("!", "!!")
                 .replace("%", "!%")
                 .replace("_", "!_");

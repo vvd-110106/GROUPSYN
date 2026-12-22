@@ -218,13 +218,41 @@ class AdminUsersApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("LOCKED"));
 
-        // Khi chỉ còn 1 ADMIN hoạt động cuối cùng -> không thể khóa (403)
+        // Khi chỉ còn 1 ADMIN hoạt động cuối cùng (dù vẫn có 1 ADMIN khác đang LOCKED) -> không thể khóa (403)
         mvc.perform(patch("/api/v1/admin/users/{id}/status", primaryAdminId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + primaryAdminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsBytes(Map.of("status", "LOCKED", "reason", "Khóa admin cuối"))))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+
+        // Mở khóa lại ADMIN thứ hai -> hệ thống có lại 2 ADMIN hoạt động và có thể khóa USER bình thường
+        mvc.perform(patch("/api/v1/admin/users/{id}/status", secondAdmin.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + primaryAdminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of("status", "ACTIVE", "reason", "Khôi phục quyền quản trị"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("ACTIVE"));
+
+        // Phiên cũ của secondAdmin phải bị thu hồi; đăng nhập mới hoạt động trở lại
+        String secondAdminToken = accessToken(login(secondAdmin.getEmail(), "SecondAdmin!2026"));
+        mvc.perform(get("/api/v1/admin/users")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + secondAdminToken))
+                .andExpect(status().isOk());
+
+        // Từ khóa tìm kiếm vượt 255 ký tự trả 400 VALIDATION_ERROR
+        mvc.perform(get("/api/v1/admin/users")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + primaryAdminToken)
+                        .param("search", "a".repeat(256)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("VALIDATION_ERROR"));
+
+        // Khóa lại secondAdmin để giữ sạch trạng thái 1 Admin hoạt động cho các ca khác
+        mvc.perform(patch("/api/v1/admin/users/{id}/status", secondAdmin.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + primaryAdminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of("status", "LOCKED", "reason", "Thu hồi sau kiểm thử"))))
+                .andExpect(status().isOk());
     }
 
     private void assertNoSensitiveFields(String rawJson, String tag) {

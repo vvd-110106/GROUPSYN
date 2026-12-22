@@ -10,6 +10,8 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 class GlobalExceptionHandlerTest {
 
@@ -46,5 +48,27 @@ class GlobalExceptionHandlerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().error().code()).isEqualTo("FORBIDDEN");
+    }
+
+    @Test
+    void mapsTypeMismatchTo400ValidationError() {
+        ResponseEntity<ErrorResponse> response = handler.handleTypeMismatch(
+                new MethodArgumentTypeMismatchException("abc", Long.class, "id", null, new NumberFormatException())
+        );
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().error().code()).isEqualTo("VALIDATION_ERROR");
+    }
+
+    @Test
+    void mapsMethodNotSupportedTo405() {
+        ResponseEntity<ErrorResponse> response = handler.handleMethodNotSupported(
+                new HttpRequestMethodNotSupportedException("DELETE")
+        );
+        assertThat(ErrorCode.valueOf("METHOD_NOT_ALLOWED").getStatus()).isEqualTo(HttpStatus.METHOD_NOT_ALLOWED);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.METHOD_NOT_ALLOWED);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().error().code()).isEqualTo("METHOD_NOT_ALLOWED");
+        assertThat(response.getBody().error().message()).isEqualTo(ErrorCode.valueOf("METHOD_NOT_ALLOWED").getDefaultMessage());
     }
 }
