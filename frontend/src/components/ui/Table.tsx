@@ -1,4 +1,4 @@
-import { ArrowUpDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { EmptyState } from '@/components/feedback/EmptyState';
 import { ErrorState } from '@/components/feedback/ErrorState';
@@ -22,6 +22,7 @@ interface TableProps<T> {
   emptyTitle?: string;
   emptyDescription?: string;
   sortKey?: string;
+  sortDirection?: 'asc' | 'desc';
   onSort?: (key: string) => void;
 }
 
@@ -35,6 +36,7 @@ export function Table<T>({
   emptyTitle = 'Chưa có dữ liệu',
   emptyDescription = 'Không tìm thấy bản ghi nào phù hợp với bộ lọc hiện tại.',
   sortKey,
+  sortDirection,
   onSort,
 }: TableProps<T>) {
   if (error) {
@@ -66,29 +68,48 @@ export function Table<T>({
           className={`${hasSorting ? 'block overflow-x-auto' : 'max-sm:sr-only'} rounded-t-xl border-b border-[var(--color-divider)] bg-[var(--color-bg-subtle)] text-xs font-semibold text-[var(--color-text-secondary)] sm:table-header-group`}
         >
           <tr role="row" className="flex flex-wrap px-2 sm:table-row sm:px-0">
-            {columns.map((col) => (
-              <th
-                key={col.key}
-                role="columnheader"
-                scope="col"
-                className={`${col.sortable && onSort ? 'flex' : 'max-sm:sr-only'} px-2 py-3 whitespace-nowrap sm:table-cell sm:px-4`}
-              >
-                {col.sortable && onSort ? (
-                  <button
-                    type="button"
-                    onClick={() => onSort(col.key)}
-                    className={`inline-flex items-center gap-1 transition hover:text-[var(--color-text-primary)] ${
-                      sortKey === col.key ? 'text-[var(--color-primary)]' : ''
-                    }`}
-                  >
-                    {col.header}
-                    <ArrowUpDown className="h-3.5 w-3.5" />
-                  </button>
-                ) : (
-                  col.header
-                )}
-              </th>
-            ))}
+            {columns.map((col) => {
+              const isSortable = Boolean(col.sortable && onSort);
+              const isActiveSort = isSortable && sortKey === col.key;
+              const ariaSort = isSortable
+                ? isActiveSort && sortDirection
+                  ? sortDirection === 'asc'
+                    ? 'ascending'
+                    : 'descending'
+                  : 'none'
+                : undefined;
+
+              return (
+                <th
+                  key={col.key}
+                  role="columnheader"
+                  scope="col"
+                  aria-sort={ariaSort}
+                  className={`${isSortable ? 'flex' : 'max-sm:sr-only'} px-2 py-3 whitespace-nowrap sm:table-cell sm:px-4`}
+                >
+                  {isSortable ? (
+                    <button
+                      type="button"
+                      onClick={() => onSort?.(col.key)}
+                      className={`inline-flex items-center gap-1 transition hover:text-[var(--color-text-primary)] ${
+                        isActiveSort ? 'text-[var(--color-primary)]' : ''
+                      }`}
+                    >
+                      {col.header}
+                      {isActiveSort && sortDirection === 'asc' ? (
+                        <ArrowUp aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                      ) : isActiveSort && sortDirection === 'desc' ? (
+                        <ArrowDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                      ) : (
+                        <ArrowUpDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                      )}
+                    </button>
+                  ) : (
+                    col.header
+                  )}
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody role="rowgroup" className="block divide-y divide-[var(--color-divider)] sm:table-row-group">
@@ -104,9 +125,11 @@ export function Table<T>({
                   role="cell"
                   className="min-w-0 wrap-anywhere first:col-span-2 sm:px-4 sm:py-3.5"
                 >
-                  <span aria-hidden="true" className="mb-1 block text-xs font-medium text-[var(--color-text-secondary)] sm:hidden">
-                    {col.header}
-                  </span>
+                  {col.header && (
+                    <span aria-hidden="true" className="mb-1 block text-xs font-medium text-[var(--color-text-secondary)] sm:hidden">
+                      {col.header}
+                    </span>
+                  )}
                   {col.render(row)}
                 </td>
               ))}

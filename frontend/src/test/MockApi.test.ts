@@ -101,4 +101,78 @@ describe('MSW Mock API Foundation', () => {
       adminApi.updateUserStatus(99, { status: 'LOCKED', reason: 'Test lock' }),
     ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
   });
+
+  it('preserves Axios CanceledError instead of turning aborted requests into NETWORK_ERROR', async () => {
+    const controller = new AbortController();
+    useAuthStore.getState().setSession(
+      { id: 99, email: 'admin@groupsync.vn', fullName: 'Admin', role: 'ADMIN', timezone: 'Asia/Ho_Chi_Minh' },
+      'mock-jwt-admin-99',
+    );
+    server.use(
+      http.get(`${env.apiBaseUrl}/admin/dashboard`, async () => {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return HttpResponse.json({ success: true, data: {} });
+      }),
+    );
+
+    const pending = adminApi.dashboard(controller.signal);
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ code: 'ERR_CANCELED' });
+  });
+
+  it('rejects stale in-flight response from previous session when user switches accounts mid-request', async () => {
+    useAuthStore.getState().setSession(
+      { id: 99, email: 'admin-a@groupsync.vn', fullName: 'Admin A', role: 'ADMIN', timezone: 'Asia/Ho_Chi_Minh' },
+      'mock-jwt-admin-99',
+    );
+    let releaseResponse: (() => void) | undefined;
+    server.use(
+      http.get(`${env.apiBaseUrl}/admin/dashboard`, async () => {
+        await new Promise<void>((resolve) => {
+          releaseResponse = resolve;
+        });
+        return HttpResponse.json({
+          success: true,
+          data: { totalUsers: 999, activeUsers: 999, lockedUsers: 0, totalGroups: 99, aiCallsToday: 0, newFeedbackCount: 0, dailyTrend: [] },
+        });
+      }),
+    );
+
+    const inFlight = adminApi.dashboard();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    useAuthStore.getState().setSession(
+      { id: 1, email: 'user@groupsync.vn', fullName: 'User', role: 'USER', timezone: 'Asia/Ho_Chi_Minh' },
+      'mock-jwt-user-1',
+    );
+    releaseResponse?.();
+
+    await expect(inFlight).rejects.toMatchObject({ status: 401, code: 'UNAUTHORIZED' });
+  });
+
+  it('validates invalid status, sort, pagination, and date range in MSW Admin handlers just like backend', async () => {
+    await expect(adminApi.listGroups({ status: 'UNKNOWN' })).rejects.toMatchObject({
+      status: 400,
+      code: 'VALIDATION_ERROR',
+    });
+    await expect(adminApi.listGroups({ sort: 'owner.passwordHash,asc' })).rejects.toMatchObject({
+      status: 400,
+      code: 'VALIDATION_ERROR',
+    });
+    await expect(adminApi.listGroups({ page: -1 })).rejects.toMatchObject({
+      status: 400,
+      code: 'VALIDATION_ERROR',
+    });
+    await expect(adminApi.listGroups({ size: 101 })).rejects.toMatchObject({
+      status: 400,
+      code: 'VALIDATION_ERROR',
+    });
+    await expect(
+      adminApi.listAuditLogs({ from: '2026-12-20', to: '2026-12-19' }),
+    ).rejects.toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
+    await expect(adminApi.listAuditLogs({ sort: 'actor.passwordHash,desc' })).rejects.toMatchObject({
+      status: 400,
+      code: 'VALIDATION_ERROR',
+    });
+  });
 });

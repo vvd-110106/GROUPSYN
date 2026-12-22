@@ -39,8 +39,12 @@ test('tạo lịch trình bằng AI mock, thêm quán cà phê, sửa giờ và 
     await page.goto('/app/itineraries/new');
     await page.getByPlaceholder('Ví dụ: Dạo phố & cà phê cuối tuần cùng nhóm').fill(title);
     await page.locator('input[type=date]').fill(day);
+    let attempts = 0;
+    page.on('request', (sent) => {
+      if (sent.method() === 'POST' && sent.url() === `${api}/itineraries/generate`) attempts++;
+    });
     const generating = waitForApi(page, '/itineraries/generate', 'POST');
-    await page.getByRole('button', { name: 'Sinh lịch trình AI', exact: true }).click();
+    await page.getByRole('button', { name: 'Sinh lịch trình AI', exact: true }).dblclick();
     const created = await generating;
     assertApi(created, 201);
     const payload = await created.json();
@@ -50,6 +54,7 @@ test('tạo lịch trình bằng AI mock, thêm quán cà phê, sửa giờ và 
     expect(payload.data.items[0].dataSource).toBe('Danh mục mẫu GROUPSYNC');
     await expect(page).toHaveURL(new RegExp(`/app/itineraries/${id}$`));
 
+    expect(attempts).toBe(1);
     await page.goto('/app/discover?interest=C%C3%A0+ph%C3%AA');
     const cafe = page.getByRole('region', { name: 'Kết quả Khám phá' }).getByRole('region', { name: 'Cà phê Sân Nhỏ (mẫu)', exact: true });
     await cafe.getByRole('button', { name: 'Chi tiết', exact: true }).click();

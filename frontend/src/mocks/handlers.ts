@@ -1208,15 +1208,73 @@ export const handlers = [
 
   http.get(`${API}/admin/groups`, ({ request }) => {
     const url = new URL(request.url);
-    const search = (url.searchParams.get('search') || '').toLowerCase();
-    const filtered = search
-      ? mockDb.adminGroups.filter(
-          (g) =>
-            g.name.toLowerCase().includes(search) || g.ownerEmail.toLowerCase().includes(search),
-        )
-      : mockDb.adminGroups;
-    const sorted = [...filtered].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    return ok(paginate(sorted, url.searchParams, 20));
+    const rawPage = url.searchParams.get('page');
+    const rawSize = url.searchParams.get('size');
+    const page = rawPage === null ? 0 : Number(rawPage);
+    const size = rawSize === null ? 20 : Number(rawSize);
+    if (!Number.isInteger(page) || page < 0) {
+      return fail('VALIDATION_ERROR', 'Số trang không hợp lệ', 400);
+    }
+    if (!Number.isInteger(size) || size < 1 || size > 100) {
+      return fail('VALIDATION_ERROR', 'Kích thước trang phải từ 1 đến 100', 400);
+    }
+
+    const search = (url.searchParams.get('search') || '').trim();
+    if (search.length > 255) {
+      return fail('VALIDATION_ERROR', 'Từ khóa tìm kiếm tối đa 255 ký tự', 400);
+    }
+    const status = (url.searchParams.get('status') || '').trim().toUpperCase();
+    if (status && status !== 'ACTIVE' && status !== 'ARCHIVED') {
+      return fail('VALIDATION_ERROR', 'Trạng thái nhóm lọc không hợp lệ', 400);
+    }
+
+    const rawSort = (url.searchParams.get('sort') || '').trim();
+    let sortField = 'createdAt';
+    let sortDir = 'desc';
+    if (rawSort) {
+      const parts = rawSort.split(',');
+      const field = (parts[0] || '').trim();
+      if (!['createdAt', 'name', 'status', 'memberCount'].includes(field) || parts.length > 2) {
+        return fail('VALIDATION_ERROR', 'Tham số sắp xếp không hợp lệ', 400);
+      }
+      sortField = field;
+      if (parts.length === 2 && parts[1].trim()) {
+        const dirRaw = parts[1].trim().toLowerCase();
+        if (dirRaw !== 'asc' && dirRaw !== 'desc') {
+          return fail('VALIDATION_ERROR', 'Chiều sắp xếp không hợp lệ', 400);
+        }
+        sortDir = dirRaw;
+      }
+    }
+
+    const lowered = search.toLowerCase();
+    const filtered = mockDb.adminGroups.filter((g) => {
+      const matchSearch =
+        !lowered ||
+        g.name.toLowerCase().includes(lowered) ||
+        g.ownerEmail.toLowerCase().includes(lowered);
+      const matchStatus = !status || g.status === status;
+      return matchSearch && matchStatus;
+    });
+
+    const dir = sortDir === 'asc' ? 1 : -1;
+    const sorted = [...filtered].sort((a, b) => {
+      const primary =
+        sortField === 'memberCount'
+          ? (a.memberCount - b.memberCount) * dir
+          : String(a[sortField as keyof typeof a] ?? '').localeCompare(
+              String(b[sortField as keyof typeof b] ?? ''),
+            ) * dir;
+      return primary !== 0 ? primary : b.id - a.id;
+    });
+    const start = page * size;
+    return ok({
+      items: sorted.slice(start, start + size),
+      page,
+      size,
+      totalItems: sorted.length,
+      totalPages: Math.ceil(sorted.length / size),
+    });
   }),
 
   http.get(`${API}/admin/groups/:id`, ({ params }) => {
@@ -1228,11 +1286,113 @@ export const handlers = [
 
   http.get(`${API}/admin/audit-logs`, ({ request }) => {
     const url = new URL(request.url);
-    const action = url.searchParams.get('action') || '';
-    const filtered = action
-      ? mockDb.auditLogs.filter((l) => l.action === action)
-      : mockDb.auditLogs;
-    return ok(paginate(filtered, url.searchParams, 25));
+    const rawPage = url.searchParams.get('page');
+    const rawSize = url.searchParams.get('size');
+    const page = rawPage === null ? 0 : Number(rawPage);
+    const size = rawSize === null ? 20 : Number(rawSize);
+    if (!Number.isInteger(page) || page < 0) {
+      return fail('VALIDATION_ERROR', 'Số trang không hợp lệ', 400);
+    }
+    if (!Number.isInteger(size) || size < 1 || size > 100) {
+      return fail('VALIDATION_ERROR', 'Kích thước trang phải từ 1 đến 100', 400);
+    }
+
+    const action = (url.searchParams.get('action') || '').trim().toUpperCase();
+    if (action.length > 80) {
+      return fail('VALIDATION_ERROR', 'Mã hành động lọc tối đa 80 ký tự', 400);
+    }
+    const actor = (url.searchParams.get('actor') || '').trim();
+    if (actor.length > 255) {
+      return fail('VALIDATION_ERROR', 'Email người thực hiện tối đa 255 ký tự', 400);
+    }
+    const targetType = (url.searchParams.get('targetType') || '').trim().toUpperCase();
+    if (targetType.length > 50) {
+      return fail('VALIDATION_ERROR', 'Loại đối tượng lọc tối đa 50 ký tự', 400);
+    }
+
+    const rawSort = (url.searchParams.get('sort') || '').trim();
+    let sortField = 'createdAt';
+    let sortDir = 'desc';
+    if (rawSort) {
+      const parts = rawSort.split(',');
+      const field = (parts[0] || '').trim();
+      if (!['createdAt', 'action', 'targetType'].includes(field) || parts.length > 2) {
+        return fail('VALIDATION_ERROR', 'Tham số sắp xếp không hợp lệ', 400);
+      }
+      sortField = field;
+      if (parts.length === 2 && parts[1].trim()) {
+        const dirRaw = parts[1].trim().toLowerCase();
+        if (dirRaw !== 'asc' && dirRaw !== 'desc') {
+          return fail('VALIDATION_ERROR', 'Chiều sắp xếp không hợp lệ', 400);
+        }
+        sortDir = dirRaw;
+      }
+    }
+
+    const dateOnlyRegex = /^\d{4}-\d{2}-\d{2}$/;
+    const from = (url.searchParams.get('from') || '').trim();
+    const to = (url.searchParams.get('to') || '').trim();
+    let fromMs: number | null = null;
+    let toInclusiveMs: number | null = null;
+    let toExclusiveMs: number | null = null;
+
+    if (from) {
+      const parsed = Date.parse(dateOnlyRegex.test(from) ? `${from}T00:00:00.000Z` : from);
+      if (Number.isNaN(parsed)) {
+        return fail('VALIDATION_ERROR', 'Mốc thời gian truy vấn không hợp lệ', 400);
+      }
+      fromMs = parsed;
+    }
+    if (to) {
+      if (dateOnlyRegex.test(to)) {
+        const startOfDay = Date.parse(`${to}T00:00:00.000Z`);
+        if (Number.isNaN(startOfDay)) {
+          return fail('VALIDATION_ERROR', 'Mốc thời gian truy vấn không hợp lệ', 400);
+        }
+        toExclusiveMs = startOfDay + 86_400_000;
+      } else {
+        const parsed = Date.parse(to);
+        if (Number.isNaN(parsed)) {
+          return fail('VALIDATION_ERROR', 'Mốc thời gian truy vấn không hợp lệ', 400);
+        }
+        toInclusiveMs = parsed;
+      }
+    }
+    if (fromMs !== null && toInclusiveMs !== null && fromMs > toInclusiveMs) {
+      return fail('VALIDATION_ERROR', 'Thời gian bắt đầu không được sau thời gian kết thúc', 400);
+    }
+    if (fromMs !== null && toExclusiveMs !== null && fromMs >= toExclusiveMs) {
+      return fail('VALIDATION_ERROR', 'Thời gian bắt đầu không được sau thời gian kết thúc', 400);
+    }
+
+    const actorLower = actor.toLowerCase();
+    const filtered = mockDb.auditLogs.filter((l) => {
+      const matchAction = !action || l.action === action;
+      const matchActor = !actorLower || l.actorEmail.toLowerCase().includes(actorLower);
+      const matchTarget = !targetType || l.targetType === targetType;
+      const createdMs = Date.parse(l.createdAt);
+      const matchFrom = fromMs === null || createdMs >= fromMs;
+      const matchToInc = toInclusiveMs === null || createdMs <= toInclusiveMs;
+      const matchToExc = toExclusiveMs === null || createdMs < toExclusiveMs;
+      return matchAction && matchActor && matchTarget && matchFrom && matchToInc && matchToExc;
+    });
+
+    const dir = sortDir === 'asc' ? 1 : -1;
+    const sorted = [...filtered].sort((a, b) => {
+      const primary =
+        String(a[sortField as keyof typeof a] ?? '').localeCompare(
+          String(b[sortField as keyof typeof b] ?? ''),
+        ) * dir;
+      return primary !== 0 ? primary : b.id - a.id;
+    });
+    const start = page * size;
+    return ok({
+      items: sorted.slice(start, start + size),
+      page,
+      size,
+      totalItems: sorted.length,
+      totalPages: Math.ceil(sorted.length / size),
+    });
   }),
 
   http.get(`${API}/admin/ai-usage`, () => ok(mockDb.aiUsage)),

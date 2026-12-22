@@ -33,7 +33,7 @@ export function AdminUserDetailPage() {
 
   const { data: user, isPending, error, refetch } = useQuery<AdminUserDto, NormalizedApiError>({
     queryKey: ['admin', 'user', id],
-    queryFn: () => adminApi.userDetail(id),
+    queryFn: ({ signal }) => adminApi.userDetail(id, signal),
     enabled: isValidId,
     retry: (failureCount, err) => err.status !== 403 && err.status !== 404 && failureCount < 1,
   });

@@ -193,4 +193,25 @@ describe('GROUPSYNC Base Routing, RBAC & Theme Foundation', () => {
     renderAt('/unknown-page-xyz');
     expect(screen.getByText('404 Not Found')).toBeInTheDocument();
   });
+
+  it('keeps ItineraryNewPage free of unsubmitted fields while preserving real generation fields', async () => {
+    useAuthStore.getState().setSession(
+      {
+        id: 17,
+        email: 'itinerary-form@example.test',
+        fullName: 'An',
+        role: 'USER',
+        timezone: 'Asia/Ho_Chi_Minh',
+      },
+      'test-token',
+    );
+    renderAt('/app/itineraries/new');
+
+    expect(await screen.findByRole('heading', { name: 'Tạo kế hoạch bằng AI' })).toBeVisible();
+    expect(screen.getByLabelText(/Tên kế hoạch/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Điểm đến/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Mục đích chuyến đi/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Phương tiện di chuyển ưu tiên/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Yêu cầu bổ sung/)).not.toBeInTheDocument();
+  });
 });

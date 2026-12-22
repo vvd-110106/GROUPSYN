@@ -103,30 +103,45 @@ function refreshSession(version: number): Promise<void> {
   return promise;
 }
 
-apiClient.interceptors.response.use(undefined, async (error: unknown) => {
-  if (!axios.isAxiosError<ErrorResponse>(error)) throw error;
+apiClient.interceptors.response.use(
+  (response) => {
+    const request = response.config as SessionRequest;
+    // Chặn phản hồi chậm của phiên cũ ghi đè lên dữ liệu hoặc cache của tài khoản mới sau khi đăng xuất/đổi phiên.
+    if (
+      request.sessionVersion !== undefined &&
+      request.sessionVersion !== useAuthStore.getState().sessionVersion
+    ) {
+      throw sessionEndedError;
+    }
+    return response;
+  },
+  async (error: unknown) => {
+    // Giữ nguyên lỗi hủy request (AbortController/CanceledError) để không hiểu nhầm thành lỗi mất mạng.
+    if (axios.isCancel(error)) throw error;
+    if (!axios.isAxiosError<ErrorResponse>(error)) throw error;
 
-  const normalized = normalizeError(error);
-  const request: SessionRequest | undefined = error.config;
-  const session = useAuthStore.getState();
-  if (
-    normalized.status !== 401 ||
-    !request ||
-    request.sessionVersion !== session.sessionVersion ||
-    !session.accessToken ||
-    request.retriedAfterRefresh ||
-    (pendingLogout?.version === session.sessionVersion && request.url !== LOGOUT_PATH)
-  ) {
-    throw normalized;
-  }
+    const normalized = normalizeError(error);
+    const request: SessionRequest | undefined = error.config;
+    const session = useAuthStore.getState();
+    if (
+      normalized.status !== 401 ||
+      !request ||
+      request.sessionVersion !== session.sessionVersion ||
+      !session.accessToken ||
+      request.retriedAfterRefresh ||
+      (pendingLogout?.version === session.sessionVersion && request.url !== LOGOUT_PATH)
+    ) {
+      throw normalized;
+    }
 
-  request.retriedAfterRefresh = true;
-  if (request.headers.get('Authorization') === `Bearer ${session.accessToken}`) {
-    await refreshSession(session.sessionVersion);
-  }
-  // Một phản hồi 401 đến muộn có thể dùng luôn token đã được request khác làm mới.
-  return apiClient.request(request);
-});
+    request.retriedAfterRefresh = true;
+    if (request.headers.get('Authorization') === `Bearer ${session.accessToken}`) {
+      await refreshSession(session.sessionVersion);
+    }
+    // Một phản hồi 401 đến muộn có thể dùng luôn token đã được request khác làm mới.
+    return apiClient.request(request);
+  },
+);
 
 export function logoutSession(): Promise<void> {
   const { sessionVersion: version } = useAuthStore.getState();

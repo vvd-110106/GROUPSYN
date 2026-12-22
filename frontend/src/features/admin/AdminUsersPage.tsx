@@ -45,15 +45,18 @@ export function AdminUsersPage() {
     NormalizedApiError
   >({
     queryKey: ['admin', 'users', page, search, status, role, sortParam],
-    queryFn: () =>
-      adminApi.listUsers({
-        page,
-        size: PAGE_SIZE,
-        search: search.trim() || undefined,
-        status: status || undefined,
-        role: role || undefined,
-        sort: sortParam,
-      }),
+    queryFn: ({ signal }) =>
+      adminApi.listUsers(
+        {
+          page,
+          size: PAGE_SIZE,
+          search: search.trim() || undefined,
+          status: status || undefined,
+          role: role || undefined,
+          sort: sortParam,
+        },
+        signal,
+      ),
     retry: (failureCount, err) => err.status !== 403 && err.status !== 404 && failureCount < 1,
     placeholderData: (previous, query) =>
       query?.queryKey[3] === search &&
@@ -148,6 +151,7 @@ export function AdminUsersPage() {
             data={data?.items || []}
             rowKey={(u) => u.id}
             sortKey={sortKey}
+            sortDirection={sortAsc ? 'asc' : 'desc'}
             onSort={(key) => {
               const k = key as 'fullName' | 'status' | 'createdAt';
               if (sortKey === k) setSortAsc((v) => !v);

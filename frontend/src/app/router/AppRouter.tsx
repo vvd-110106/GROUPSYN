@@ -94,12 +94,12 @@ export function AppRoutes() {
           <Route element={<RoleRoute allowedRoles={['ADMIN']} />}>
             <Route path={ROUTES.ADMIN_ROOT} element={<AdminLayout />}>
               <Route index element={<Navigate to={ROUTES.ADMIN_DASHBOARD} replace />} />
-              <Route path="dashboard" element={previewPage('Tổng quan quản trị', <AdminDashboardPage />)} />
+              <Route path="dashboard" element={<AdminDashboardPage />} />
               <Route path="users" element={<AdminUsersPage />} />
               <Route path="users/:userId" element={<AdminUserDetailPage />} />
-              <Route path="groups" element={previewPage('Quản lý nhóm', <AdminGroupsPage />)} />
-              <Route path="groups/:groupId" element={previewPage('Chi tiết nhóm', <AdminGroupDetailPage />)} />
-              <Route path="audit-logs" element={previewPage('Nhật ký quản trị', <AdminAuditLogsPage />)} />
+              <Route path="groups" element={<AdminGroupsPage />} />
+              <Route path="groups/:groupId" element={<AdminGroupDetailPage />} />
+              <Route path="audit-logs" element={<AdminAuditLogsPage />} />
               <Route path="ai-usage" element={previewPage('Mức sử dụng AI', <AdminAiUsagePage />)} />
               <Route path="health" element={<AdminHealthPage />} />
               <Route path="feedbacks" element={previewPage('Phản hồi Pilot', <AdminFeedbacksPage />)} />

@@ -175,10 +175,10 @@ test('long administration tables keep filters and hide single-page controls', as
 
   await openAppRoute(page, '/admin/audit-logs');
   await checkTwoPages(pager);
-  await page.getByRole('combobox').selectOption('AI_QUOTA_CHECKED');
+  await page.getByLabel('Lọc nhật ký theo hành động').selectOption('AI_QUOTA_CHECKED');
   await expect(page.getByText('Kiểm tra hạn mức Gemini Free Tier hằng ngày.')).toBeVisible();
   await expect(pager).toHaveCount(0);
-  await page.getByRole('combobox').selectOption('');
+  await page.getByLabel('Lọc nhật ký theo hành động').selectOption('');
   await expect(pager.getByText('Trang 1 / 2')).toBeVisible();
 
   await openAppRoute(page, '/admin/feedbacks');

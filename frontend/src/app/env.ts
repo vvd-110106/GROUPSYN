@@ -1,4 +1,5 @@
-const DEFAULT_MOCK_PASSTHROUGH = 'auth,calendar,groups,admin-users,recommendations,itineraries';
+const DEFAULT_MOCK_PASSTHROUGH =
+  'auth,calendar,groups,admin-users,admin-ops,recommendations,itineraries';
 const rawPassthrough = import.meta.env.VITE_MOCK_PASSTHROUGH;
 const localMode = import.meta.env.DEV && ['development', 'test'].includes(import.meta.env.MODE);
 const mockPassthrough =

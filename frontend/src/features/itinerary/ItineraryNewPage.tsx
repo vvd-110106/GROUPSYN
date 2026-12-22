@@ -5,7 +5,6 @@ import { useNavigate } from 'react-router-dom';
 import { AiStatePanel, AiStatusBadge, SyncyMascot } from '@/components/ai';
 import { SmartImage } from '@/components/media/SmartImage';
 import { HERO_MEDIA, resolvePlaceMedia } from '@/components/media/mediaCatalog';
-import { TRANSPORT_OPTIONS } from '@/components/travel/travelUtils';
 import {
   Alert,
   Breadcrumb,
@@ -15,7 +14,6 @@ import {
   FormField,
   Input,
   Select,
-  Textarea,
   useToast,
 } from '@/components/ui';
 import { ROUTES } from '@/constants/routes';
@@ -63,21 +61,19 @@ export function ItineraryNewPage() {
   const queryClient = useQueryClient();
 
   const [title, setTitle] = useState('');
-  const [purpose, setPurpose] = useState('Cuối tuần thư giãn');
   const [memberCount, setMemberCount] = useState('4');
   const [destination, setDestination] = useState('Hà Nội');
   const [planDate, setPlanDate] = useState(() => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date()));
   const [timeSlot, setTimeSlot] = useState<keyof typeof TIME_SLOTS>('day');
   const [groupId, setGroupId] = useState('');
   const [budgetLimit, setBudgetLimit] = useState('1200000');
-  const [transportMode, setTransportMode] = useState('MOTORBIKE');
-  const [extraNotes, setExtraNotes] = useState('');
   const [selectedTags, setSelectedTags] = useState<string[]>(['Cà phê', 'Ẩm thực']);
   const [error, setError] = useState('');
   const [cancelOpen, setCancelOpen] = useState(false);
   const [pendingPreset, setPendingPreset] = useState<(typeof CONTEXT_PRESETS)[number] | null>(null);
-  const formValues = JSON.stringify([title, purpose, memberCount, destination, planDate, timeSlot, groupId, budgetLimit, transportMode, extraNotes, selectedTags]);
+  const formValues = JSON.stringify([title, memberCount, destination, planDate, timeSlot, groupId, budgetLimit, selectedTags]);
   const initialFormValues = useRef(formValues);
+  const generating = useRef(false);
   const presetFields = JSON.stringify([title, budgetLimit, selectedTags]);
   const initialPresetFields = useRef(presetFields);
 
@@ -93,7 +89,10 @@ export function ItineraryNewPage() {
       toast.success(message === 'OK' ? 'Đã tạo bản nháp lịch trình.' : message);
       navigate(`/app/itineraries/${plan.id}`);
     },
-    onError: (error) => setError(error.message),
+    onError: (error) => {
+      generating.current = false;
+      setError(error.message);
+    },
   });
 
   function toggleTag(tag: string) {
@@ -116,6 +115,7 @@ export function ItineraryNewPage() {
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (generating.current) return;
     if (title.trim().length < 3) {
       setError('Vui lòng nhập tên kế hoạch tối thiểu 3 ký tự.');
       return;
@@ -126,6 +126,7 @@ export function ItineraryNewPage() {
     }
     setError('');
     const { windowStart, windowEnd } = TIME_SLOTS[timeSlot];
+    generating.current = true;
     generateMutation.mutate({
       title: title.trim(),
       destination: destination.trim(),
@@ -163,8 +164,8 @@ export function ItineraryNewPage() {
               <AiStatusBadge phase="MVP_ACTIVE" />
             </div>
             <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
-              Cung cấp mục đích, số thành viên, ngày đi, ngân sách và sở thích — AI sẽ đề xuất
-              lịch trình tối ưu kèm chặng di chuyển và dự toán chi phí.
+              Cung cấp số thành viên, điểm đến, ngày đi, khung giờ, ngân sách và sở thích — hệ thống
+              sẽ đề xuất lịch trình tối ưu kèm dự toán chi phí.
             </p>
           </div>
         </div>
@@ -228,16 +229,13 @@ export function ItineraryNewPage() {
           </FormField>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <FormField label="Mục đích chuyến đi">
+            <FormField label="Gắn với nhóm">
               <Select
-                value={purpose}
-                onChange={(e) => setPurpose(e.target.value)}
+                value={groupId}
+                onChange={(e) => setGroupId(e.target.value)}
                 options={[
-                  { value: 'Cuối tuần thư giãn', label: 'Cuối tuần thư giãn' },
-                  { value: 'Tụ tập bạn bè', label: 'Tụ tập bạn bè / Ẩm thực' },
-                  { value: 'Team bonding', label: 'Team bonding / Workshop' },
-                  { value: 'Học nhóm', label: 'Học nhóm / Làm việc chung' },
-                  { value: 'Gia đình', label: 'Dã ngoại cùng gia đình' },
+                  { value: '', label: 'Kế hoạch cá nhân' },
+                  ...groups.map((g) => ({ value: String(g.id), label: g.name })),
                 ]}
               />
             </FormField>
@@ -269,26 +267,6 @@ export function ItineraryNewPage() {
                 value={timeSlot}
                 onChange={(e) => setTimeSlot(e.target.value as keyof typeof TIME_SLOTS)}
                 options={Object.entries(TIME_SLOTS).map(([value, slot]) => ({ value, label: slot.label }))}
-              />
-            </FormField>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <FormField label="Gắn với nhóm">
-              <Select
-                value={groupId}
-                onChange={(e) => setGroupId(e.target.value)}
-                options={[
-                  { value: '', label: 'Kế hoạch cá nhân' },
-                  ...groups.map((g) => ({ value: String(g.id), label: g.name })),
-                ]}
-              />
-            </FormField>
-            <FormField label="Phương tiện di chuyển ưu tiên">
-              <Select
-                value={transportMode}
-                onChange={(e) => setTransportMode(e.target.value)}
-                options={TRANSPORT_OPTIONS}
               />
             </FormField>
           </div>
@@ -341,14 +319,11 @@ export function ItineraryNewPage() {
             </div>
           </FormField>
 
-          <FormField label="Yêu cầu bổ sung (tùy chọn)">
-            <Textarea
-              rows={2}
-              value={extraNotes}
-              onChange={(e) => setExtraNotes(e.target.value)}
-              placeholder="Ví dụ: Ưu tiên địa điểm có chỗ gửi xe ô tô, tránh đi bộ xa buổi trưa..."
-            />
-          </FormField>
+          <p className="text-xs text-[var(--color-text-muted)]">
+            Tùy chọn phương tiện di chuyển và ước tính chặng đi sẽ được bổ sung ở tính năng Di
+            chuyển thông minh (F35). Các trường hiện tại gửi đúng dữ liệu tới API tạo lịch trình và
+            không gửi ghi chú tự do chứa thông tin cá nhân ra dịch vụ AI.
+          </p>
 
           <div className="flex justify-end gap-2 pt-3">
             <Button type="button" variant="secondary" onClick={cancelPlan} disabled={generateMutation.isPending}>

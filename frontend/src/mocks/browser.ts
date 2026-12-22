@@ -58,11 +58,21 @@ const realAdminUsersHandlers = realModules.includes('admin-users')
     ]
   : [];
 
+const realAdminOpsHandlers = realModules.includes('admin-ops')
+  ? [
+      http.get(`${env.apiBaseUrl}/admin/dashboard`, () => passthrough()),
+      http.get(`${env.apiBaseUrl}/admin/groups`, () => passthrough()),
+      http.get(`${env.apiBaseUrl}/admin/groups/:id`, () => passthrough()),
+      http.get(`${env.apiBaseUrl}/admin/audit-logs`, () => passthrough()),
+    ]
+  : [];
+
 export const worker = setupWorker(
   ...realAuthHandlers,
   ...realCalendarHandlers,
   ...realGroupHandlers,
   ...realAdminUsersHandlers,
+  ...realAdminOpsHandlers,
   ...(realModules.includes('recommendations')
     ? [http.post(`${env.apiBaseUrl}/recommendations/search`, () => passthrough())] : []),
   ...(realModules.includes('itineraries') ? [
