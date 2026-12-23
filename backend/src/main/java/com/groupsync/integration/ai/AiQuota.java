@@ -29,6 +29,9 @@ public class AiQuota {
             """, Long.class);
 
     private final ObjectProvider<StringRedisTemplate> redis;
+    private final int userDailyLimit;
+    private final int dailyLimit;
+    private final int minuteLimit;
     private final String userDaily;
     private final String appDaily;
     private final String appPerMinute;
@@ -38,10 +41,66 @@ public class AiQuota {
                    @Value("${app.ai.daily-limit}") int appDaily,
                    @Value("${app.ai.minute-limit}") int appPerMinute) {
         this.redis = redis;
+        this.userDailyLimit = userDaily;
+        this.dailyLimit = appDaily;
+        this.minuteLimit = appPerMinute;
         this.userDaily = Integer.toString(userDaily);
         this.appDaily = Integer.toString(appDaily);
         this.appPerMinute = Integer.toString(appPerMinute);
     }
+
+    public int userDailyLimit() {
+        return userDailyLimit;
+    }
+
+    public int dailyLimit() {
+        return dailyLimit;
+    }
+
+    public int minuteLimit() {
+        return minuteLimit;
+    }
+
+    // Đọc trạng thái quota hiện tại và khóa khẩn cấp chỉ đọc để phục vụ màn hình giám sát Admin, không làm tăng bộ đếm.
+    public QuotaSnapshot snapshot(Instant now) {
+        long epoch = now.getEpochSecond();
+        long day = epoch / 86_400;
+        long minute = epoch / 60;
+        try {
+            StringRedisTemplate template = redis.getIfAvailable();
+            if (template == null) {
+                return new QuotaSnapshot(false, 0, 0, false);
+            }
+            List<String> values = template.opsForValue().multiGet(List.of(
+                    KEY + "day:" + day,
+                    KEY + "minute:" + minute
+            ));
+            int dayUsed = values != null && !values.isEmpty() ? parseNonNegativeInt(values.get(0)) : 0;
+            int minuteUsed = values != null && values.size() > 1 ? parseNonNegativeInt(values.get(1)) : 0;
+            boolean emergencyStop = Boolean.TRUE.equals(template.hasKey(KEY + "disabled"));
+            return new QuotaSnapshot(true, dayUsed, minuteUsed, emergencyStop);
+        } catch (DataAccessException ex) {
+            return new QuotaSnapshot(false, 0, 0, false);
+        }
+    }
+
+    private static int parseNonNegativeInt(String raw) {
+        if (raw == null || !raw.matches("\\d+")) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(raw);
+        } catch (NumberFormatException ex) {
+            return Integer.MAX_VALUE;
+        }
+    }
+
+    public record QuotaSnapshot(
+            boolean available,
+            int dayUsed,
+            int minuteUsed,
+            boolean emergencyStopActive
+    ) {}
 
     public void reserve(Long userId) {
         reserve(userId, Instant.now());

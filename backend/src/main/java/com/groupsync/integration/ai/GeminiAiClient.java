@@ -103,6 +103,19 @@ public class GeminiAiClient implements AiClient {
         return generate(prompt, REGENERATION_INSTRUCTIONS, itinerarySchema(prompt.slots().size()));
     }
 
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    public boolean isExternalCallsAllowed() {
+        return allowExternalCalls;
+    }
+
+    // Chỉ trả trạng thái khóa API hợp lệ dạng boolean để lớp giám sát không bao giờ tiếp cận chuỗi khóa thật.
+    public boolean hasValidApiKey() {
+        return !apiKey.isEmpty() && apiKey.chars().noneMatch(c -> c < 33 || c > 126);
+    }
+
     public void checkConfiguration() {
         // Chặn gọi Gemini khi chưa bật cờ xác nhận 0 VNĐ, không phụ thuộc Redis hay sự tồn tại của API key.
         if (!enabled) {
@@ -111,7 +124,7 @@ public class GeminiAiClient implements AiClient {
         if (!allowExternalCalls) {
             throw AiFailure.unavailable("AI_EXTERNAL_BLOCKED");
         }
-        if (apiKey.isEmpty() || apiKey.chars().anyMatch(c -> c < 33 || c > 126)) {
+        if (!hasValidApiKey()) {
             throw AiFailure.unavailable("AI_NOT_CONFIGURED");
         }
     }

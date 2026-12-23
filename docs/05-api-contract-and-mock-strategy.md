@@ -4,7 +4,7 @@
 
 > [OpenAPI](openapi/openapi.yaml) liệt kê phương thức và đường dẫn đã có controller. Các dòng chưa có controller là thiết kế. Đối chiếu DTO chi tiết với Springdoc dev trước khi sinh client.
 >
-> Chưa thống nhất phản hồi (FE và MSW dùng POST /feedbacks, thiết kế cũ /feedback) và thời tiết (FE dùng GET /itineraries/:id/weather, thiết kế /weather/forecast). T87 và T53 phải chốt trước khi triển khai. /travel/estimate, /users/me/places và /users/me/notification-preferences chỉ thuộc giao diện thử. Chưa có API Web Push. T99 phải duyệt quyền đăng ký, xóa và xử lý thiết bị hết hạn. F26 nâng cao tách khỏi F36 cơ bản.
+> Đã chốt đường dẫn phản hồi pilot ở T87: đường dẫn chuẩn là `POST /feedbacks` và hỗ trợ tương thích ngược `POST /feedback`. Còn chưa thống nhất thời tiết (FE dùng GET /itineraries/:id/weather, thiết kế /weather/forecast) — T53 phải chốt trước khi triển khai. /travel/estimate, /users/me/places và /users/me/notification-preferences chỉ thuộc giao diện thử. Chưa có API Web Push. T99 phải duyệt quyền đăng ký, xóa và xử lý thiết bị hết hạn. F26 nâng cao tách khỏi F36 cơ bản.
 
 ---
 
@@ -155,7 +155,7 @@ Nếu frontend đặt riêng `VITE_MOCK_PASSTHROUGH`, thêm `recommendations` v�
 | `PATCH` | `/notifications/:id/read` | Owner | Đánh dấu 1 thông báo đã đọc |
 | `PATCH` | `/notifications/read-all` | User | Đánh dấu tất cả đã đọc |
 | `GET` | `/analytics/summary?from=...&to=...` | User | Tổng thời gian theo danh mục/nhóm & tỷ lệ hoàn thành  · **Chưa có controller** |
-| `POST` | `/feedback` | User | Gửi phản hồi pilot (`category`, `rating`, `message`, `pagePath`)  · **Chưa có controller** |
+| `POST` | `/feedbacks` (alias `/feedback`) | User/Admin | Gửi phản hồi pilot (`category` mặc định `OTHER`, `rating` 1..5 tùy chọn, `message` 10..2000 ký tự, `pagePath` tương đối tối đa 200 ký tự tự động bỏ `?query`/`#fragment`, trả `201 Created` và `Cache-Control: no-store`) |
 
 ### 2.7. Admin Portal & System Health (`F34`)
 | Method | Endpoint | Quyền | Mô tả |
@@ -169,9 +169,9 @@ Nếu frontend đặt riêng `VITE_MOCK_PASSTHROUGH`, thêm `recommendations` v�
 | `GET` | `/admin/groups` | `ROLE_ADMIN` | Danh sách metadata nhóm chỉ đọc (chỉ tên, owner, số thành viên, ngày tạo, trạng thái; `search <= 255` ký tự, lọc `status`, sắp xếp whitelist, phân trang; phương thức ghi trả `405 METHOD_NOT_ALLOWED`) |
 | `GET` | `/admin/groups/:id` | `ROLE_ADMIN` | Chi tiết metadata nhóm chỉ đọc (không trả events/itineraries/polls; phương thức ghi trả `405 METHOD_NOT_ALLOWED`) |
 | `GET` | `/admin/audit-logs` | `ROLE_ADMIN` | Tra cứu nhật ký kiểm toán chỉ đọc (ứng dụng ghi theo quy ước chỉ thêm mới, chưa khóa bất biến bằng trigger/quyền tầng DB; lọc `actor <= 255`, `action <= 80`, `targetType <= 50`, `from`/`to` theo ISO-8601 UTC hoặc `YYYY-MM-DD` nửa mở `< ngày kế tiếp`, phân trang; `POST`/`PUT`/`DELETE` trả `405 METHOD_NOT_ALLOWED`) |
-| `GET` | `/admin/ai-usage` | `ROLE_ADMIN` | Thống kê lượt gọi AI, quota, lỗi 429, tỷ lệ fallback (không có nội dung prompt)  · **Chưa có controller** |
-| `GET` | `/admin/health` | `ROLE_ADMIN` | Trạng thái chi tiết MySQL, Redis, Gemini, OSM, OpenWeather  · **Chưa có controller** |
-| `GET` / `PATCH` | `/admin/feedbacks(/:id)` | `ROLE_ADMIN` | Danh sách phản hồi pilot / Cập nhật trạng thái (`IN_REVIEW`, `RESOLVED`, `DISMISSED`) + `adminNote`  · **Chưa có controller** |
+| `GET` | `/admin/ai-usage` | `ROLE_ADMIN` | Thống kê lượt gọi AI theo cửa sổ `days` (`1..30`, mặc định 7 ngày UTC), quota Redis sống (`usedToday` chỉ tính hạn mức Gemini, không trộn `MOCK`), khóa khẩn cấp, lỗi/429, tỷ lệ fallback, phân bổ provider và danh sách `recentLogs` metadata (không trả `userId`, email hay prompt; phương thức ghi trả `405`) |
+| `GET` | `/admin/health` | `ROLE_ADMIN` | Trạng thái 8 thành phần hệ thống (`backend`, `database`, `redis`, `reminders`, `ai_gateway`, `places_provider`, `email_smtp`, `weather_provider`): probe trực tiếp cục bộ DB/Redis/Reminders, đánh giá cấu hình nội bộ cho dịch vụ ngoài (**0 gọi mạng ngoài**, không bịa `uptimePercent`, không lộ chuỗi kết nối/bí mật; luôn trả `200` kèm trạng thái từng thành phần `UP`/`DEGRADED`/`DOWN`) |
+| `GET` / `PATCH` | `/admin/feedbacks(/:id)` | `ROLE_ADMIN` | Danh sách phản hồi pilot có tìm kiếm (escape `%`/`_`), lọc `status`/`category`/`rating`/`from`/`to` (nửa mở `< ngày kế tiếp` cho `YYYY-MM-DD`), sắp xếp whitelist và phân trang (`LEFT JOIN` giữ phản hồi ẩn danh); `PATCH` cập nhật trạng thái (`NEW`, `IN_REVIEW`, `RESOLVED`, `DISMISSED`) + `adminNote` (`<= 500` ký tự, bỏ qua trường giữ nguyên, `""` xóa ghi chú) và ghi Audit Log `FEEDBACK_UPDATED` trong cùng giao dịch (`PUT`/`DELETE` trả `405`) |
 
 ---
 

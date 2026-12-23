@@ -119,6 +119,14 @@ public class SmtpEmailSender implements EmailSender {
         log.info("SMTP {} đã chấp nhận thư: {}", smtpHost, subject);
     }
 
+    public boolean isLocalHost() {
+        return isLocalHost(this.smtpHost);
+    }
+
+    public boolean isExternalBlocked() {
+        return externalBlocked;
+    }
+
     private static boolean isLocalHost(String host) {
         return host != null && LOCAL_HOSTS.contains(host.strip().toLowerCase(Locale.ROOT));
     }
