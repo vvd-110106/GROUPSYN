@@ -31,14 +31,15 @@ export interface AuditLogDto {
 
 export interface PilotFeedbackDto {
   id: number;
-  userEmail?: string;
+  userEmail?: string | null;
   category: 'BUG' | 'UX' | 'FEATURE' | 'PERFORMANCE' | 'OTHER';
-  rating?: number;
+  rating?: number | null;
   message: string;
-  pagePath?: string;
+  pagePath?: string | null;
   status: 'NEW' | 'IN_REVIEW' | 'RESOLVED' | 'DISMISSED';
-  adminNote?: string;
+  adminNote?: string | null;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface AdminDashboardDto {
@@ -51,30 +52,60 @@ export interface AdminDashboardDto {
   dailyTrend?: Array<{ date: string; newUsers: number; aiCalls: number }>;
 }
 
+export type AiProviderType = 'GEMINI' | 'MOCK' | 'FALLBACK';
+export type AiFeatureType = 'RECOMMENDATION' | 'ITINERARY_GENERATE' | 'ITINERARY_REGENERATE';
+
 export interface AdminAiUsageDto {
   quotaLimitDaily: number;
+  userDailyLimit: number;
+  minuteLimit: number;
   usedToday: number;
+  minuteUsedCurrent: number;
+  configuredMode: string;
+  externalCallsAllowed: boolean;
+  emergencyStopActive: boolean;
+  quotaStoreStatus: 'UP' | 'UNAVAILABLE';
+  totalCalls: number;
+  totalCallsToday: number;
   avgLatencyMs: number;
   successRate: number;
-  byProvider: Array<{ provider: 'GEMINI' | 'MOCK' | 'FALLBACK'; count: number }>;
-  dailySeries: Array<{ date: string; gemini: number; fallback: number; latencyMs: number }>;
+  errorCount: number;
+  rateLimitErrorCount: number;
+  fallbackCount: number;
+  fallbackRate: number;
+  totalEstimatedTokens: number;
+  windowDays: number;
+  timezone: string;
+  byProvider: Array<{ provider: AiProviderType; count: number }>;
+  dailySeries: Array<{
+    date: string;
+    gemini: number;
+    mock: number;
+    fallback: number;
+    errorCount: number;
+    latencyMs: number;
+  }>;
   recentLogs: Array<{
     id: number;
-    featureType: 'RECOMMENDATION' | 'ITINERARY_GENERATE' | 'ITINERARY_REGENERATE';
-    provider: 'GEMINI' | 'MOCK' | 'FALLBACK';
+    featureType: AiFeatureType;
+    provider: AiProviderType;
     modelName: string;
+    promptVersion: string;
     httpStatus: number;
     latencyMs: number;
     estimatedTokens: number;
+    errorCode?: string | null;
     createdAt: string;
   }>;
 }
 
 export interface AdminServiceHealthDto {
+  code: string;
   name: string;
   status: 'UP' | 'DEGRADED' | 'DOWN';
-  latencyMs: number;
-  uptimePercent: number;
+  latencyMs: number | null;
+  uptimePercent: number | null;
+  liveProbe: boolean;
   detail: string;
   checkedAt: string;
 }

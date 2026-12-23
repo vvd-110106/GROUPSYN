@@ -92,28 +92,50 @@ export const adminApi = {
     });
     return res.data.data;
   },
-  async aiUsage(): Promise<AdminAiUsageDto> {
-    const res = await apiClient.get<ApiResponse<AdminAiUsageDto>>('/admin/ai-usage');
+  async aiUsage(
+    params?: {
+      days?: number;
+      recentLimit?: number;
+      provider?: string;
+      featureType?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<AdminAiUsageDto> {
+    const res = await apiClient.get<ApiResponse<AdminAiUsageDto>>('/admin/ai-usage', {
+      params,
+      signal,
+    });
     return res.data.data;
   },
-  async serviceHealth(): Promise<AdminServiceHealthDto[]> {
-    const res = await apiClient.get<ApiResponse<AdminServiceHealthDto[]>>('/admin/health');
+  async serviceHealth(signal?: AbortSignal): Promise<AdminServiceHealthDto[]> {
+    const res = await apiClient.get<ApiResponse<AdminServiceHealthDto[]>>('/admin/health', {
+      signal,
+    });
     return res.data.data;
   },
-  async listFeedbacks(params?: {
-    page?: number;
-    size?: number;
-    status?: string;
-  }): Promise<PageResponse<PilotFeedbackDto>> {
+  async listFeedbacks(
+    params?: {
+      page?: number;
+      size?: number;
+      status?: string;
+      category?: string;
+      rating?: number;
+      search?: string;
+      from?: string;
+      to?: string;
+      sort?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<PageResponse<PilotFeedbackDto>> {
     const res = await apiClient.get<ApiResponse<PageResponse<PilotFeedbackDto>>>(
       '/admin/feedbacks',
-      { params },
+      { params, signal },
     );
     return res.data.data;
   },
   async updateFeedback(
     id: number,
-    payload: { status: PilotFeedbackDto['status']; adminNote?: string },
+    payload: { status: PilotFeedbackDto['status']; adminNote?: string | null },
   ): Promise<PilotFeedbackDto> {
     const res = await apiClient.patch<ApiResponse<PilotFeedbackDto>>(
       `/admin/feedbacks/${id}`,

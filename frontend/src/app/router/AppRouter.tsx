@@ -100,9 +100,9 @@ export function AppRoutes() {
               <Route path="groups" element={<AdminGroupsPage />} />
               <Route path="groups/:groupId" element={<AdminGroupDetailPage />} />
               <Route path="audit-logs" element={<AdminAuditLogsPage />} />
-              <Route path="ai-usage" element={previewPage('Mức sử dụng AI', <AdminAiUsagePage />)} />
+              <Route path="ai-usage" element={<AdminAiUsagePage />} />
               <Route path="health" element={<AdminHealthPage />} />
-              <Route path="feedbacks" element={previewPage('Phản hồi Pilot', <AdminFeedbacksPage />)} />
+              <Route path="feedbacks" element={<AdminFeedbacksPage />} />
             </Route>
           </Route>
         </Route>

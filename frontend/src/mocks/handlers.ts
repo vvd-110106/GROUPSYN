@@ -1106,23 +1106,34 @@ export const handlers = [
 
   http.post(`${API}/feedbacks`, async ({ request }) => {
     const body = (await request.json()) as {
-      category: PilotFeedbackDto['category'];
-      rating: number;
-      message: string;
+      category?: PilotFeedbackDto['category'];
+      rating?: number | null;
+      message?: string;
       pagePath?: string;
     };
+    const message = (body.message ?? '').trim();
+    if (message.length < 10 || message.length > 2000) {
+      return fail('VALIDATION_ERROR', 'Nội dung phản hồi phải từ 10 đến 2000 ký tự', 400);
+    }
+    if (body.rating != null && (!Number.isInteger(body.rating) || body.rating < 1 || body.rating > 5)) {
+      return fail('VALIDATION_ERROR', 'Đánh giá sao phải nằm trong khoảng từ 1 đến 5', 400);
+    }
+    const cleanPath = body.pagePath ? body.pagePath.trim().split(/[?#]/)[0] : null;
+    const now = new Date().toISOString();
     const created: PilotFeedbackDto = {
       id: Date.now(),
       userEmail: 'user@groupsync.vn',
-      category: body.category,
-      rating: body.rating,
-      message: body.message,
-      pagePath: body.pagePath,
+      category: body.category || 'OTHER',
+      rating: body.rating ?? null,
+      message,
+      pagePath: cleanPath || null,
       status: 'NEW',
-      createdAt: new Date().toISOString(),
+      adminNote: null,
+      createdAt: now,
+      updatedAt: now,
     };
     mockDb.feedbacks.unshift(created);
-    return ok(created, 'Cảm ơn bạn đã gửi phản hồi!', 201);
+    return ok(created, 'Đã gửi phản hồi thành công', 201);
   }),
 
   http.get(`${API}/admin/dashboard`, () =>
@@ -1395,37 +1406,110 @@ export const handlers = [
     });
   }),
 
-  http.get(`${API}/admin/ai-usage`, () => ok(mockDb.aiUsage)),
+  http.get(`${API}/admin/ai-usage`, ({ request }) => {
+    const url = new URL(request.url);
+    const rawDays = url.searchParams.get('days');
+    const days = rawDays === null ? mockDb.aiUsage.windowDays : Number(rawDays);
+    if (!Number.isInteger(days) || days < 1 || days > 30) {
+      return fail('VALIDATION_ERROR', 'Số ngày thống kê phải từ 1 đến 30', 400);
+    }
+    const rawLimit = url.searchParams.get('recentLimit');
+    const recentLimit = rawLimit === null ? 20 : Number(rawLimit);
+    if (!Number.isInteger(recentLimit) || recentLimit < 1 || recentLimit > 100) {
+      return fail('VALIDATION_ERROR', 'Số lượng nhật ký gần đây phải từ 1 đến 100', 400);
+    }
+    const provider = (url.searchParams.get('provider') || '').trim().toUpperCase();
+    const featureType = (url.searchParams.get('featureType') || '').trim().toUpperCase();
+    const recentLogs = mockDb.aiUsage.recentLogs
+      .filter((log) => (!provider || log.provider === provider) && (!featureType || log.featureType === featureType))
+      .slice(0, recentLimit);
+    return ok({
+      ...mockDb.aiUsage,
+      windowDays: days,
+      recentLogs,
+    });
+  }),
+
   http.get(`${API}/admin/health`, () => ok(mockDb.serviceHealth)),
 
   http.get(`${API}/admin/feedbacks`, ({ request }) => {
-    const { searchParams } = new URL(request.url);
-    const status = searchParams.get('status') || '';
-    const filtered = status
-      ? mockDb.feedbacks.filter((f) => f.status === status)
-      : mockDb.feedbacks;
-    return ok(paginate(filtered, searchParams, 20));
+    const url = new URL(request.url);
+    const { searchParams } = url;
+    const status = (searchParams.get('status') || '').trim().toUpperCase();
+    const category = (searchParams.get('category') || '').trim().toUpperCase();
+    const rawRating = (searchParams.get('rating') || '').trim();
+    const rating = rawRating ? Number(rawRating) : null;
+    const search = (searchParams.get('search') || '').trim().toLowerCase();
+    const from = (searchParams.get('from') || '').trim();
+    const to = (searchParams.get('to') || '').trim();
+    const sort = (searchParams.get('sort') || 'createdAt,desc').trim();
+
+    const dateOnlyRegex = /^\d{4}-\d{2}-\d{2}$/;
+    const fromMs = from ? Date.parse(dateOnlyRegex.test(from) ? `${from}T00:00:00.000Z` : from) : null;
+    const toExclusiveMs = to && dateOnlyRegex.test(to) ? Date.parse(`${to}T00:00:00.000Z`) + 86_400_000 : null;
+    const toInclusiveMs = to && !dateOnlyRegex.test(to) ? Date.parse(to) : null;
+
+    const filtered = mockDb.feedbacks.filter((f) => {
+      const matchStatus = !status || f.status === status;
+      const matchCategory = !category || f.category === category;
+      const matchRating = rating === null || f.rating === rating;
+      const matchSearch =
+        !search ||
+        f.message.toLowerCase().includes(search) ||
+        (f.userEmail || '').toLowerCase().includes(search) ||
+        (f.pagePath || '').toLowerCase().includes(search) ||
+        (f.adminNote || '').toLowerCase().includes(search);
+      const createdMs = Date.parse(f.createdAt);
+      const matchFrom = fromMs === null || createdMs >= fromMs;
+      const matchToInc = toInclusiveMs === null || createdMs <= toInclusiveMs;
+      const matchToExc = toExclusiveMs === null || createdMs < toExclusiveMs;
+      return matchStatus && matchCategory && matchRating && matchSearch && matchFrom && matchToInc && matchToExc;
+    });
+
+    const [sortField = 'createdAt', sortDir = 'desc'] = sort.split(',');
+    const dir = sortDir === 'asc' ? 1 : -1;
+    const sorted = [...filtered].sort((a, b) => {
+      const primary =
+        sortField === 'rating'
+          ? ((a.rating ?? 0) - (b.rating ?? 0)) * dir
+          : String(a[sortField as keyof typeof a] ?? '').localeCompare(
+              String(b[sortField as keyof typeof b] ?? ''),
+            ) * dir;
+      return primary !== 0 ? primary : b.id - a.id;
+    });
+    return ok(paginate(sorted, searchParams, 20));
   }),
 
   http.patch(`${API}/admin/feedbacks/:id`, async ({ params, request }) => {
     const id = Number(params.id);
     const body = (await request.json()) as {
-      status: PilotFeedbackDto['status'];
-      adminNote?: string;
+      status?: PilotFeedbackDto['status'];
+      adminNote?: string | null;
     };
+    if (!body.status) {
+      return fail('VALIDATION_ERROR', 'Trạng thái phản hồi không được để trống', 400);
+    }
     const fb = mockDb.feedbacks.find((f) => f.id === id);
     if (!fb) return fail('NOT_FOUND', 'Không tìm thấy phản hồi', 404);
+    const prevStatus = fb.status;
     fb.status = body.status;
-    fb.adminNote = body.adminNote;
+    if (body.adminNote !== undefined && body.adminNote !== null) {
+      const trimmed = body.adminNote.trim();
+      if (trimmed.length > 500) {
+        return fail('VALIDATION_ERROR', 'Ghi chú xử lý tối đa 500 ký tự', 400);
+      }
+      fb.adminNote = trimmed.length > 0 ? trimmed : null;
+    }
+    fb.updatedAt = new Date().toISOString();
     mockDb.auditLogs.unshift({
       id: Date.now(),
       actorEmail: 'admin@groupsync.vn',
       action: 'FEEDBACK_UPDATED',
       targetType: 'PILOT_FEEDBACK',
       targetId: fb.id,
-      reason: `Chuyển trạng thái sang ${body.status}`,
-      createdAt: new Date().toISOString(),
+      reason: `Cập nhật phản hồi: ${prevStatus} -> ${body.status}`,
+      createdAt: fb.updatedAt,
     });
-    return ok(fb, 'Đã cập nhật phản hồi');
+    return ok(fb, 'Đã cập nhật trạng thái phản hồi');
   }),
 ];

@@ -183,9 +183,9 @@ test('long administration tables keep filters and hide single-page controls', as
 
   await openAppRoute(page, '/admin/feedbacks');
   await checkTwoPages(pager);
-  await page.getByRole('combobox').selectOption('RESOLVED');
+  await page.getByLabel('Lọc phản hồi theo trạng thái').selectOption('RESOLVED');
   await expect(pager).toHaveCount(0);
-  await page.getByRole('combobox').selectOption('');
+  await page.getByLabel('Lọc phản hồi theo trạng thái').selectOption('');
   await expect(pager.getByText('Trang 1 / 2')).toBeVisible();
 
   await openAppRoute(page, '/admin/ai-usage');

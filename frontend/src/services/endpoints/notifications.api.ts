@@ -42,8 +42,8 @@ export const notificationsApi = {
     return res.data.data;
   },
   async submitFeedback(payload: {
-    category: PilotFeedbackDto['category'];
-    rating: number;
+    category?: PilotFeedbackDto['category'];
+    rating?: number | null;
     message: string;
     pagePath?: string;
   }): Promise<PilotFeedbackDto> {

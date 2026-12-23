@@ -64,6 +64,12 @@ const realAdminOpsHandlers = realModules.includes('admin-ops')
       http.get(`${env.apiBaseUrl}/admin/groups`, () => passthrough()),
       http.get(`${env.apiBaseUrl}/admin/groups/:id`, () => passthrough()),
       http.get(`${env.apiBaseUrl}/admin/audit-logs`, () => passthrough()),
+      http.get(`${env.apiBaseUrl}/admin/ai-usage`, () => passthrough()),
+      http.get(`${env.apiBaseUrl}/admin/health`, () => passthrough()),
+      http.get(`${env.apiBaseUrl}/admin/feedbacks`, () => passthrough()),
+      http.patch(`${env.apiBaseUrl}/admin/feedbacks/:id`, () => passthrough()),
+      http.post(`${env.apiBaseUrl}/feedbacks`, () => passthrough()),
+      http.post(`${env.apiBaseUrl}/feedback`, () => passthrough()),
     ]
   : [];
 
