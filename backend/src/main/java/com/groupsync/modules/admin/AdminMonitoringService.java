@@ -251,7 +251,7 @@ public class AdminMonitoringService {
                 null,
                 null,
                 false,
-                "Chưa tích hợp nhà cung cấp thời tiết trực tiếp (thuộc phạm vi T106, giữ ngân sách 0 VNĐ)",
+                "Dịch vụ thời tiết chưa được tích hợp (giữ ngân sách 0 VNĐ)",
                 now
         ));
         return List.copyOf(components);
@@ -625,26 +625,62 @@ public class AdminMonitoringService {
                     now
             );
         }
-        if (!placesAllowExternalCalls) {
+        if ("osm-live".equals(placesConfiguredMode)) {
+            if (!placesAllowExternalCalls) {
+                return new AdminServiceHealth(
+                        "places_provider",
+                        "Nguồn địa điểm (Catalog / OSM)",
+                        "DEGRADED",
+                        null,
+                        null,
+                        false,
+                        "Chế độ OSM trực tiếp (osm-live) đang bị chặn gọi ngoài theo chính sách 0 VNĐ và không dùng danh mục dự phòng",
+                        now
+                );
+            }
             return new AdminServiceHealth(
                     "places_provider",
                     "Nguồn địa điểm (Catalog / OSM)",
-                    "DEGRADED",
+                    "UP",
                     null,
                     null,
                     false,
-                    "Nguồn địa điểm bên ngoài đang bị chặn theo cấu hình bảo vệ 0 VNĐ; hệ thống dùng danh mục dự phòng",
+                    "Chế độ OSM trực tiếp (osm-live) được phép gọi theo yêu cầu (không gọi mạng ngoài khi kiểm tra sức khỏe)",
+                    now
+            );
+        }
+        if ("osm".equals(placesConfiguredMode)) {
+            if (!placesAllowExternalCalls) {
+                return new AdminServiceHealth(
+                        "places_provider",
+                        "Nguồn địa điểm (Catalog / OSM)",
+                        "DEGRADED",
+                        null,
+                        null,
+                        false,
+                        "Nguồn địa điểm OSM đang bị chặn gọi ngoài theo cấu hình bảo vệ 0 VNĐ; hệ thống dùng danh mục mẫu dự phòng",
+                        now
+                );
+            }
+            return new AdminServiceHealth(
+                    "places_provider",
+                    "Nguồn địa điểm (Catalog / OSM)",
+                    "UP",
+                    null,
+                    null,
+                    false,
+                    "Nguồn địa điểm OSM được phép gọi theo yêu cầu kèm danh mục mẫu dự phòng (không gọi mạng ngoài khi kiểm tra sức khỏe)",
                     now
             );
         }
         return new AdminServiceHealth(
                 "places_provider",
                 "Nguồn địa điểm (Catalog / OSM)",
-                "UP",
+                "DEGRADED",
                 null,
                 null,
                 false,
-                "Nguồn địa điểm OSM được phép gọi theo yêu cầu (không gọi mạng ngoài khi kiểm tra sức khỏe)",
+                "Chế độ nguồn địa điểm chưa được cấu hình hợp lệ; không thực hiện cuộc gọi ngoài",
                 now
         );
     }

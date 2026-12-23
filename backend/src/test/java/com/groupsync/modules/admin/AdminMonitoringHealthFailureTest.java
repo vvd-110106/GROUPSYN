@@ -229,4 +229,153 @@ class AdminMonitoringHealthFailureTest {
             localServer.stop(0);
         }
     }
+
+    @Test
+    void weatherAndPlacesProviderHealthDetailsMatchActualPolicyWithoutTaskCodes() throws Exception {
+        StringRedisTemplate healthyRedis = mock(StringRedisTemplate.class);
+        when(healthyRedis.execute(ArgumentMatchers.<RedisCallback<String>>any())).thenReturn("PONG");
+        @SuppressWarnings("unchecked")
+        ValueOperations<String, String> ops = mock(ValueOperations.class);
+        when(healthyRedis.opsForValue()).thenReturn(ops);
+        when(ops.multiGet(any())).thenReturn(List.of("0", "0"));
+        when(healthyRedis.hasKey("groupsync:{ai-quota}:disabled")).thenReturn(false);
+
+        var redisBeans = new StaticListableBeanFactory();
+        redisBeans.addBean("redis", healthyRedis);
+        ObjectProvider<StringRedisTemplate> redisProvider = redisBeans.getBeanProvider(StringRedisTemplate.class);
+
+        HealthEndpoint healthyEndpoint = mock(HealthEndpoint.class);
+        when(healthyEndpoint.healthForPath("reminders")).thenReturn(Health.up().build());
+        var healthBeans = new StaticListableBeanFactory();
+        healthBeans.addBean("health", healthyEndpoint);
+        ObjectProvider<HealthEndpoint> healthProvider = healthBeans.getBeanProvider(HealthEndpoint.class);
+
+        DataSource healthyDb = mock(DataSource.class);
+        java.sql.Connection conn = mock(java.sql.Connection.class);
+        when(healthyDb.getConnection()).thenReturn(conn);
+        when(conn.isValid(2)).thenReturn(true);
+
+        AppProperties props = new AppProperties(
+                new AppProperties.Cors(List.of("http://localhost:5173")),
+                new AppProperties.Security(new AppProperties.Security.Jwt("secret", 900_000, 604_800_000)),
+                new AppProperties.Ai("mock")
+        );
+        GeminiAiClient geminiMock = new GeminiAiClient(
+                props,
+                new ObjectMapper(),
+                "",
+                URI.create("http://127.0.0.1:9"),
+                "gemini-3.1-flash-lite",
+                1000,
+                false
+        );
+        MailProperties localMail = new MailProperties();
+        localMail.setHost("localhost");
+        localMail.setPort(1025);
+        SmtpEmailSender localSmtp = new SmtpEmailSender(
+                mock(JavaMailSender.class),
+                localMail,
+                "no-reply@groupsync.test",
+                false,
+                ""
+        );
+
+        // 1. osm-live + allowExternalCalls=false -> DEGRADED, tuyệt đối không nói đang dùng danh mục dự phòng
+        AdminMonitoringService osmLiveBlocked = new AdminMonitoringService(
+                mock(AiUsageLogRepository.class),
+                mock(PilotFeedbackRepository.class),
+                mock(AuditLogRepository.class),
+                mock(UserRepository.class),
+                new AiQuota(redisProvider, 5, 40, 5),
+                geminiMock,
+                localSmtp,
+                healthyDb,
+                redisProvider,
+                healthProvider,
+                props,
+                "osm-live",
+                false
+        );
+        Map<String, AdminMonitoringService.AdminServiceHealth> liveBlockedMap = osmLiveBlocked.getSystemHealth().stream()
+                .collect(java.util.stream.Collectors.toMap(AdminMonitoringService.AdminServiceHealth::code, item -> item));
+
+        // REV-01: không lộ mã task nội bộ T106/T53 trên giao diện Admin
+        AdminMonitoringService.AdminServiceHealth weather = liveBlockedMap.get("weather_provider");
+        assertThat(weather.status()).isEqualTo("DEGRADED");
+        assertThat(weather.liveProbe()).isFalse();
+        assertThat(weather.detail()).contains("chưa được tích hợp");
+        assertThat(weather.detail()).doesNotContain("T106", "T53");
+
+        // REV-04: osm-live bị khóa không có fallback danh mục mẫu
+        AdminMonitoringService.AdminServiceHealth placesLiveBlocked = liveBlockedMap.get("places_provider");
+        assertThat(placesLiveBlocked.status()).isEqualTo("DEGRADED");
+        assertThat(placesLiveBlocked.liveProbe()).isFalse();
+        assertThat(placesLiveBlocked.detail()).contains("không dùng danh mục dự phòng");
+        assertThat(placesLiveBlocked.detail()).doesNotContain("hệ thống dùng danh mục");
+
+        // 2. osm + allowExternalCalls=false -> DEGRADED và nêu rõ dùng danh mục mẫu dự phòng
+        AdminMonitoringService osmDevBlocked = new AdminMonitoringService(
+                mock(AiUsageLogRepository.class),
+                mock(PilotFeedbackRepository.class),
+                mock(AuditLogRepository.class),
+                mock(UserRepository.class),
+                new AiQuota(redisProvider, 5, 40, 5),
+                geminiMock,
+                localSmtp,
+                healthyDb,
+                redisProvider,
+                healthProvider,
+                props,
+                "osm",
+                false
+        );
+        AdminMonitoringService.AdminServiceHealth placesDevBlocked = osmDevBlocked.getSystemHealth().stream()
+                .filter(item -> "places_provider".equals(item.code()))
+                .findFirst().orElseThrow();
+        assertThat(placesDevBlocked.status()).isEqualTo("DEGRADED");
+        assertThat(placesDevBlocked.detail()).contains("danh mục mẫu dự phòng");
+
+        // 3. osm-live + allowExternalCalls=true -> UP (đánh giá cấu hình, không gọi mạng ngoài)
+        AdminMonitoringService osmLiveAllowed = new AdminMonitoringService(
+                mock(AiUsageLogRepository.class),
+                mock(PilotFeedbackRepository.class),
+                mock(AuditLogRepository.class),
+                mock(UserRepository.class),
+                new AiQuota(redisProvider, 5, 40, 5),
+                geminiMock,
+                localSmtp,
+                healthyDb,
+                redisProvider,
+                healthProvider,
+                props,
+                "osm-live",
+                true
+        );
+        AdminMonitoringService.AdminServiceHealth placesLiveAllowed = osmLiveAllowed.getSystemHealth().stream()
+                .filter(item -> "places_provider".equals(item.code()))
+                .findFirst().orElseThrow();
+        assertThat(placesLiveAllowed.status()).isEqualTo("UP");
+        assertThat(placesLiveAllowed.liveProbe()).isFalse();
+
+        // 4. Chế độ cấu hình không hợp lệ -> DEGRADED
+        AdminMonitoringService invalidPlaces = new AdminMonitoringService(
+                mock(AiUsageLogRepository.class),
+                mock(PilotFeedbackRepository.class),
+                mock(AuditLogRepository.class),
+                mock(UserRepository.class),
+                new AiQuota(redisProvider, 5, 40, 5),
+                geminiMock,
+                localSmtp,
+                healthyDb,
+                redisProvider,
+                healthProvider,
+                props,
+                "invalid-mode",
+                true
+        );
+        AdminMonitoringService.AdminServiceHealth placesInvalid = invalidPlaces.getSystemHealth().stream()
+                .filter(item -> "places_provider".equals(item.code()))
+                .findFirst().orElseThrow();
+        assertThat(placesInvalid.status()).isEqualTo("DEGRADED");
+    }
 }
