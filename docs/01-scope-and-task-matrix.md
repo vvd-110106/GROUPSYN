@@ -1,7 +1,7 @@
 # 01. Phân tích Phạm vi Chức năng & Bảng đối chiếu Task ID
 
 > **Kế hoạch chính thức từ 19/12/2026** dùng [GROUPSYNC_Master_Production_Ready.xlsx](../GROUPSYNC_Master_Production_Ready.xlsx). Mục 4 giữ 99 mã gốc, mục 7 bổ sung T105–T115. Có 110 mã duy nhất, gồm 14 mã tuần 0 và 96 mã tính tiến độ.
-> **46/96 mã đủ bằng chứng L7 (47,92%)**, còn 50 mã (T85 và T86 đạt L7, T74 giữ trạng thái đang làm). Giữ [bản gốc](../GROUPSYNC_Final_Admin_Travel_PWA.xlsx) và mốc lịch sử **46/85** để đối chiếu. Xem [quy tắc nghiệm thu](06-testing-and-progress-tracking.md). F21–F33 vẫn để sau.
+> **48/96 mã đủ bằng chứng L7 (50,00%)**, còn 48 mã (T85, T86, T87 và T88 đạt L7, T74 giữ trạng thái đang làm). Giữ [bản gốc](../GROUPSYNC_Final_Admin_Travel_PWA.xlsx) và mốc lịch sử **46/85** để đối chiếu. Xem [quy tắc nghiệm thu](06-testing-and-progress-tracking.md). F21–F33 vẫn để sau.
 > **Ràng buộc chi phí bắt buộc (0 VNĐ):** Toàn bộ vòng đời GROUPSYNC (AI/Gemini, bản đồ, di chuyển, thời tiết, email/OTP, OAuth, Web Push, DB/Redis, hạ tầng, CI/CD, giám sát, sao lưu) có ngân sách **0 VNĐ**. Chỉ dùng dịch vụ miễn phí hoàn toàn hoặc miễn phí có trần chặn khi hết sau khi xác minh; nghiêm cấm bật billing, thử nghiệm bằng API key thật, làm giả nghiệm thu hoặc tự ý loại bỏ task khỏi kế hoạch khi chưa có phương án miễn phí (xem [AGENTS.md](../AGENTS.md)).
 
 ---
@@ -550,7 +550,7 @@ F21–F33 nằm ngoài phạm vi hiện tại. Chỉ bổ sung khi chủ dự á
    - Đăng nhập Google và Facebook thuộc T113. Cần kiểm chứng cả hai nhà cung cấp, liên kết và hủy liên kết tài khoản.
    - Card AI trên `07. Dashboard` ghi *"Sắp ra mắt"* → Mâu thuẫn với Excel vì `F11` (Lịch trình AI) là tính năng **Bắt buộc trong MVP** → Đổi thành nút CTA dẫn trực tiếp sang `/app/itineraries/new`.
 3. **Màn hình bổ sung có lợi trong Figma (giữ lại):** `04. Kiểm tra email` (trạng thái sau khi gửi quên mật khẩu) và `98. Trang lỗi 503` (bảo trì / quá tải dịch vụ).
-4. **Quỹ giờ và rủi ro R09, R12**. Tổng toàn bộ kế hoạch là **490 giờ**, gồm **40 giờ** chuẩn bị (tuần 0), **168 giờ** ước tính cho 46 mã đủ L7 ngoài tuần 0 (sau nghiệm thu T85 và T86) và **282 giờ** dự kiến còn lại (các mốc lịch sử để đối chiếu: 43/96 tương ứng 158/292 giờ; sau T18 là 44/96 tương ứng 160/290 giờ; sau T85 là 45/96 tương ứng 164/286 giờ). Chưa có số giờ thực tế.
+4. **Quỹ giờ và rủi ro R09, R12**. Tổng toàn bộ kế hoạch là **490 giờ**, gồm **40 giờ** chuẩn bị (tuần 0), **174 giờ** ước tính cho 48 mã đủ L7 ngoài tuần 0 (sau nghiệm thu T88) và **276 giờ** dự kiến còn lại (các mốc lịch sử để đối chiếu: 43/96 tương ứng 158/292 giờ; sau T18 là 44/96 tương ứng 160/290 giờ; sau T85 là 45/96 tương ứng 164/286 giờ; sau T86 là 46/96 tương ứng 168/282 giờ; sau T87 là 47/96 tương ứng 171/279 giờ). Chưa có số giờ thực tế.
 5. **Đồng phiếu (`T71`) và trần lịch lặp (`T47`)**. Khi đồng phiếu, Owner chọn trong các khung giờ có số phiếu cao nhất. Trần lịch lặp vẫn cần thống nhất (đề xuất tối đa 90 ngày hoặc 52 lần).
 
 ## 7. Phạm vi bổ sung đã duyệt T105–T115
