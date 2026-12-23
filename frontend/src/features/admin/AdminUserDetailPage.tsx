@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Lock, ShieldAlert, Unlock } from 'lucide-react';
+import { ArrowLeft, Lock, Unlock } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
@@ -117,7 +117,9 @@ export function AdminUserDetailPage() {
                     {user.status === 'ACTIVE' ? 'Hoạt động' : 'Đã khóa'}
                   </Badge>
                 </div>
-                <p className="truncate text-sm text-[var(--color-text-secondary)]">{user.email}</p>
+                <p className="wrap-anywhere text-sm text-[var(--color-text-secondary)]">
+                  {user.email}
+                </p>
               </div>
             </div>
 
@@ -161,13 +163,8 @@ export function AdminUserDetailPage() {
       )}
 
       <Alert variant="info">
-        <div className="flex items-center gap-2">
-          <ShieldAlert className="h-4 w-4 shrink-0" />
-          <span>
-            Quyền riêng tư: Quản trị viên chỉ được xem thông tin hồ sơ cơ bản, tuyệt đối không truy
-            cập lịch cá nhân hoặc nội dung prompt AI của người dùng.
-          </span>
-        </div>
+        Quyền riêng tư: Quản trị viên chỉ được xem thông tin hồ sơ cơ bản, tuyệt đối không truy cập
+        lịch cá nhân hoặc nội dung prompt AI của người dùng.
       </Alert>
 
       {user && (
@@ -195,8 +192,9 @@ export function AdminUserDetailPage() {
             });
           }}
         >
-          <FormField label="Lý do thực hiện" required>
+          <FormField label="Lý do thực hiện" htmlFor="admin-user-detail-reason" required>
             <Textarea
+              id="admin-user-detail-reason"
               aria-label="Lý do thực hiện"
               rows={3}
               value={reason}

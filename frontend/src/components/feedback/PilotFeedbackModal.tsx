@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Star } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   Alert,
@@ -67,6 +67,22 @@ export function PilotFeedbackModal({ open, onClose }: PilotFeedbackModalProps) {
     },
   });
 
+  const resetMutationRef = useRef(mutation.reset);
+  resetMutationRef.current = mutation.reset;
+
+  useEffect(() => {
+    if (!open && !mutation.isPending) {
+      setError('');
+      resetMutationRef.current();
+    }
+  }, [open, mutation.isPending]);
+
+  function clearApiError() {
+    if (mutation.error && !mutation.isPending) {
+      mutation.reset();
+    }
+  }
+
   function closeForm() {
     resetForm();
     mutation.reset();
@@ -114,7 +130,10 @@ export function PilotFeedbackModal({ open, onClose }: PilotFeedbackModalProps) {
             id="pilot-feedback-category"
             aria-label="Phân loại phản hồi"
             value={category}
-            onChange={(e) => setCategory(e.target.value as PilotFeedbackDto['category'])}
+            onChange={(e) => {
+              setCategory(e.target.value as PilotFeedbackDto['category']);
+              clearApiError();
+            }}
             options={[
               { value: 'UX', label: 'Giao diện & Trải nghiệm (UX)' },
               { value: 'FEATURE', label: 'Đề xuất tính năng mới' },
@@ -131,7 +150,10 @@ export function PilotFeedbackModal({ open, onClose }: PilotFeedbackModalProps) {
               <button
                 key={star}
                 type="button"
-                onClick={() => setRating(star)}
+                onClick={() => {
+                  setRating(star);
+                  clearApiError();
+                }}
                 aria-label={`Đánh giá ${star} sao`}
                 aria-pressed={rating === star}
                 className="rounded-md p-1 transition hover:bg-[var(--color-bg-elevated)]"
@@ -151,7 +173,10 @@ export function PilotFeedbackModal({ open, onClose }: PilotFeedbackModalProps) {
             {rating !== null && (
               <button
                 type="button"
-                onClick={() => setRating(null)}
+                onClick={() => {
+                  setRating(null);
+                  clearApiError();
+                }}
                 className="ml-auto text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] hover:underline"
               >
                 Bỏ chọn
@@ -175,6 +200,7 @@ export function PilotFeedbackModal({ open, onClose }: PilotFeedbackModalProps) {
             onChange={(e) => {
               setMessage(e.target.value);
               if (error) setError('');
+              clearApiError();
             }}
             placeholder="Chia sẻ điều bạn thích hoặc điểm cần cải thiện tại trang này..."
           />

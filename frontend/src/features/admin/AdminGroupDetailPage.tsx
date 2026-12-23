@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ShieldCheck } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { Alert, Badge, Breadcrumb, Button, Card, Skeleton } from '@/components/ui';
 import { ROUTES } from '@/constants/routes';
@@ -135,14 +135,9 @@ export function AdminGroupDetailPage() {
       )}
 
       <Alert variant="info">
-        <div className="flex items-start gap-2">
-          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>
-            Chính sách bảo mật: Trang này chỉ cung cấp metadata tổng hợp ở chế độ chỉ đọc để phục
-            vụ vận hành hệ thống. Lịch cá nhân, bình chọn, sự kiện và lời mời riêng của nhóm được ẩn
-            hoàn toàn.
-          </span>
-        </div>
+        Chính sách bảo mật: Trang này chỉ cung cấp metadata tổng hợp ở chế độ chỉ đọc để phục vụ
+        vận hành hệ thống. Lịch cá nhân, bình chọn, sự kiện và lời mời riêng của nhóm được ẩn hoàn
+        toàn.
       </Alert>
     </div>
   );

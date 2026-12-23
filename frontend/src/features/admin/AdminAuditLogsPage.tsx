@@ -434,7 +434,9 @@ export function AdminAuditLogsPage() {
                 {
                   key: 'reason',
                   header: 'Lý do',
-                  render: (l) => <span className="wrap-anywhere text-xs">{l.reason || '—'}</span>,
+                  render: (l) => (
+                    <div className="wrap-anywhere text-xs sm:min-w-[180px]">{l.reason || '—'}</div>
+                  ),
                 },
                 {
                   key: 'createdAt',

@@ -150,6 +150,32 @@ test('T88 trên Spring Boot + MySQL 8.4 + Redis 7.4 thật: AI Usage, System Hea
   await expect(page.getByText('Cảm ơn bạn đã gửi phản hồi!')).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'Gửi phản hồi trải nghiệm' })).toHaveCount(0);
 
+  // REV-05 / T89: USER gửi thêm phản hồi không chọn số sao (rating: null)
+  if (project === 'desktop') {
+    await page.getByRole('button', { name: 'Gửi phản hồi Pilot' }).click();
+    const noRatingModal = page.getByRole('dialog', { name: 'Gửi phản hồi trải nghiệm' });
+    await expect(noRatingModal).toBeVisible();
+    await noRatingModal.getByRole('button', { name: 'Bỏ chọn' }).click();
+    await expect(noRatingModal.getByText('Chưa đánh giá')).toBeVisible();
+    const noRatingMessage = `Phản hồi không chọn sao ${project} mã ${tag} kiểm tra T89`;
+    await noRatingModal.getByLabel('Phân loại phản hồi').selectOption('OTHER');
+    await noRatingModal.getByLabel(/Nội dung góp ý/i).fill(noRatingMessage);
+
+    const noRatingPostPromise = page.waitForResponse(
+      (resp) => resp.url() === `${apiBase}/feedbacks` && resp.request().method() === 'POST',
+    );
+    await noRatingModal.getByRole('button', { name: 'Gửi phản hồi' }).click();
+    const noRatingPostResp = await noRatingPostPromise;
+    expect(noRatingPostResp.status()).toBe(201);
+    const noRatingBody = (await noRatingPostResp.json()) as {
+      data: { rating: number | null; category: string; status: string };
+    };
+    expect(noRatingBody.data.rating).toBeNull();
+    expect(noRatingBody.data.category).toBe('OTHER');
+    expect(noRatingBody.data.status).toBe('NEW');
+    await expect(page.getByRole('dialog', { name: 'Gửi phản hồi trải nghiệm' })).toHaveCount(0);
+  }
+
   // Đăng xuất USER để đăng nhập ADMIN
   await page.getByRole('button', { name: 'Mở menu tài khoản' }).click();
   await page.getByRole('menuitem', { name: 'Đăng xuất' }).click();
@@ -234,6 +260,8 @@ test('T88 trên Spring Boot + MySQL 8.4 + Redis 7.4 thật: AI Usage, System Hea
   await expect(page.getByText('Kiểm tra trực tiếp').first()).toBeVisible();
   await expect(page.getByText('Đánh giá cấu hình').first()).toBeVisible();
   await expect(page.getByText(/99\.9/)).toHaveCount(0);
+  // REV-01: không hiển thị mã task nội bộ T106/T53 trên màn hình System Health
+  await expect(page.getByText(/T106|T53/)).toHaveCount(0);
   await expectNoHorizontalOverflow(page, `${project} health light`);
   await captureIfEnabled(page, `${project}-health-light`);
 
@@ -339,10 +367,43 @@ test('T88 trên Spring Boot + MySQL 8.4 + Redis 7.4 thật: AI Usage, System Hea
   expect(patch2Body.data.status).toBe('RESOLVED');
   expect(patch2Body.data.adminNote).toBe(noteText);
 
+  // REV-05 / T89: Chủ động xóa ghi chú cũ bằng chuỗi rỗng "", reload kiểm chứng MySQL lưu NULL và kiểm tra Audit Log
+  if (project === 'desktop') {
+    await page.getByLabel('Lọc phản hồi theo trạng thái').selectOption('RESOLVED');
+    await expect(page.getByText(noteText)).toBeVisible();
+    await page.getByRole('button', { name: 'Xử lý' }).first().click();
+    const editDialog3 = page.getByRole('dialog', {
+      name: `Cập nhật phản hồi #${createdFeedback.id}`,
+    });
+    await editDialog3.getByLabel('Ghi chú quản trị').fill('');
+    await expect(editDialog3.getByText('Ghi chú cũ sẽ bị xóa khi lưu.')).toBeVisible();
+
+    const patchClearPromise = page.waitForResponse(
+      (resp) =>
+        resp.url() === `${apiBase}/admin/feedbacks/${createdFeedback.id}` &&
+        resp.request().method() === 'PATCH',
+    );
+    await editDialog3.getByRole('button', { name: 'Lưu trạng thái phản hồi' }).click();
+    const patchClearResp = await patchClearPromise;
+    expect(patchClearResp.status()).toBe(200);
+    const patchClearBody = (await patchClearResp.json()) as {
+      data: { status: string; adminNote: string | null };
+    };
+    expect(patchClearBody.data.status).toBe('RESOLVED');
+    expect(patchClearBody.data.adminNote).toBeNull();
+
+    await page.reload();
+    await expect(page.getByText(feedbackMessage)).toBeVisible();
+    await expect(page.getByText(noteText)).toHaveCount(0);
+  }
+
   // 8. Kiểm tra Audit Log FEEDBACK_UPDATED thực tế trong /admin/audit-logs
   await page.goto('/admin/audit-logs?action=FEEDBACK_UPDATED&targetType=PILOT_FEEDBACK');
   await expect(page.getByText(`PILOT_FEEDBACK #${createdFeedback.id}`).first()).toBeVisible();
   await expect(page.getByText(/IN_REVIEW -> RESOLVED/).first()).toBeVisible();
+  if (project === 'desktop') {
+    await expect(page.getByText(/đã xóa ghi chú/).first()).toBeVisible();
+  }
 
   // 9. Chuyển sang Dark mode và kiểm tra không tràn ngang trên cả 3 trang Admin T88
   await page.getByRole('button', { name: /chuyển giao diện sáng tối/i }).click();
@@ -377,7 +438,54 @@ test('T88 trên Spring Boot + MySQL 8.4 + Redis 7.4 thật: AI Usage, System Hea
   await page.getByRole('button', { name: 'Thử lại' }).click();
   await expect(page.getByRole('heading', { name: 'Backend API' })).toBeVisible();
 
-  // 11. Đăng xuất ADMIN -> quay lại /admin/health bị chặn về /login và không còn dữ liệu Admin
+  // 10.5. T89: ADMIN khóa rồi mở khóa USER thử nghiệm và kiểm chứng phiên cũ của USER bị thu hồi tức thì (401)
+  if (project === 'desktop') {
+    await page.goto('/admin/users');
+    const searchUserPromise = page.waitForResponse(
+      (resp) =>
+        resp.url().startsWith(`${apiBase}/admin/users?`) &&
+        resp.url().includes(encodeURIComponent(userEmail)) &&
+        resp.request().method() === 'GET',
+    );
+    await page.getByRole('searchbox').fill(userEmail);
+    expect((await searchUserPromise).status()).toBe(200);
+
+    await page.getByRole('button', { name: 'Khóa', exact: true }).first().click();
+    const lockDialog = page.getByRole('dialog');
+    await lockDialog.getByLabel('Lý do thực hiện').fill(`Khóa kiểm thử phiên T89 ${tag}`);
+    const lockRespPromise = page.waitForResponse(
+      (resp) =>
+        resp.url() === `${apiBase}/admin/users/${registeredUser.user.id}/status` &&
+        resp.request().method() === 'PATCH',
+    );
+    await lockDialog.getByRole('button', { name: 'Khóa tài khoản', exact: true }).click();
+    expect((await lockRespPromise).status()).toBe(200);
+
+    // Token cũ của USER lập tức bị backend từ chối 401 ngay sau khi bị khóa
+    const revokedResp = await request.get(`${apiBase}/users/me`, {
+      headers: { Authorization: `Bearer ${registeredUser.accessToken}` },
+    });
+    expect(revokedResp.status()).toBe(401);
+
+    // Mở khóa lại USER: token cấp trước lúc khóa VẪN bị từ chối 401
+    await page.getByRole('button', { name: 'Mở khóa', exact: true }).first().click();
+    const unlockDialog = page.getByRole('dialog');
+    await unlockDialog.getByLabel('Lý do thực hiện').fill(`Mở khóa kiểm thử phiên T89 ${tag}`);
+    const unlockRespPromise = page.waitForResponse(
+      (resp) =>
+        resp.url() === `${apiBase}/admin/users/${registeredUser.user.id}/status` &&
+        resp.request().method() === 'PATCH',
+    );
+    await unlockDialog.getByRole('button', { name: 'Mở khóa tài khoản', exact: true }).click();
+    expect((await unlockRespPromise).status()).toBe(200);
+
+    const stillRevokedResp = await request.get(`${apiBase}/users/me`, {
+      headers: { Authorization: `Bearer ${registeredUser.accessToken}` },
+    });
+    expect(stillRevokedResp.status()).toBe(401);
+  }
+
+  // 11. Đăng xuất ADMIN -> quay lại /admin/health bị chặn về /login và chuyển sang USER không giữ lại cache Admin
   await page.getByRole('button', { name: 'Mở menu tài khoản quản trị' }).click();
   await page.getByRole('menuitem', { name: 'Đăng xuất' }).click();
   await page
@@ -387,4 +495,16 @@ test('T88 trên Spring Boot + MySQL 8.4 + Redis 7.4 thật: AI Usage, System Hea
   await expect(page).toHaveURL(/\/login$/);
   await page.goto('/admin/health');
   await expect(page).toHaveURL(/\/login/);
+
+  if (project === 'desktop') {
+    await context.clearCookies();
+    await uiLogin(page, userEmail, userPassword);
+    await expect(page).toHaveURL(/\/app\/dashboard$/);
+    for (const adminRoute of ['/admin/feedbacks', '/admin/ai-usage', '/admin/audit-logs']) {
+      await page.goto(adminRoute);
+      await expect(page).toHaveURL(/\/403$/);
+      await expect(page.getByRole('heading', { name: 'Phản hồi Pilot' })).toHaveCount(0);
+      await expect(page.getByRole('heading', { name: 'Mức sử dụng AI' })).toHaveCount(0);
+    }
+  }
 });

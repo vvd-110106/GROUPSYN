@@ -145,7 +145,7 @@ export function AdminAiUsagePage() {
     commitParams(new URLSearchParams());
   }
 
-  const { data, isPending, isFetching, error, refetch } = useQuery<
+  const { data, isPending, isFetching, isPlaceholderData, error, refetch } = useQuery<
     AdminAiUsageDto,
     NormalizedApiError
   >({
@@ -187,6 +187,9 @@ export function AdminAiUsagePage() {
   const hasChartData = (data?.dailySeries ?? []).some(
     (point) => point.gemini > 0 || point.mock > 0 || point.fallback > 0,
   );
+  // Theo hợp đồng T87: đổi days làm mới cả KPI/biểu đồ và nhật ký; đổi provider/featureType chỉ lọc nhật ký gần nhất.
+  const isUpdatingSummary = Boolean(isPlaceholderData && data && data.windowDays !== days);
+  const isUpdatingLogs = isPlaceholderData;
 
   return (
     <div className="space-y-5">
@@ -248,7 +251,12 @@ export function AdminAiUsagePage() {
         </Alert>
       ) : isPending ? (
         <div className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div
+            aria-busy={isUpdatingSummary || undefined}
+            className={`grid gap-4 transition-opacity sm:grid-cols-2 lg:grid-cols-4 ${
+              isUpdatingSummary ? 'opacity-60' : ''
+            }`}
+          >
             <Skeleton className="h-28" />
             <Skeleton className="h-28" />
             <Skeleton className="h-28" />
@@ -308,7 +316,12 @@ export function AdminAiUsagePage() {
             </div>
           </Card>
 
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div
+            aria-busy={isUpdatingSummary || undefined}
+            className={`grid gap-4 transition-opacity sm:grid-cols-2 lg:grid-cols-4 ${
+              isUpdatingSummary ? 'opacity-60' : ''
+            }`}
+          >
             <Card>
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs text-[var(--color-text-secondary)]">Hạn mức Gemini hôm nay</p>
@@ -365,11 +378,25 @@ export function AdminAiUsagePage() {
             </Card>
           </div>
 
-          <Card className="space-y-3">
+          <Card
+            aria-busy={isUpdatingSummary || undefined}
+            className={`space-y-3 transition-opacity ${isUpdatingSummary ? 'opacity-60' : ''}`}
+          >
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-base font-semibold">
-                Phân bổ lượt gọi theo ngày ({data.windowDays} ngày UTC)
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold">
+                  Phân bổ lượt gọi theo ngày ({data.windowDays} ngày UTC)
+                </h2>
+                {isUpdatingSummary && (
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    className="rounded-full bg-[var(--color-primary-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--color-primary)]"
+                  >
+                    Đang cập nhật...
+                  </span>
+                )}
+              </div>
               <span className="text-xs text-[var(--color-text-muted)]">
                 Phân biệt tách bạch Gemini, Mock cục bộ và Dự phòng
               </span>
@@ -433,9 +460,20 @@ export function AdminAiUsagePage() {
           </Card>
 
           <Card className="space-y-4">
-            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
               <div>
-                <h2 className="text-base font-semibold">Nhật ký kỹ thuật gần nhất</h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-semibold">Nhật ký kỹ thuật gần nhất</h2>
+                  {isUpdatingLogs && !isUpdatingSummary && (
+                    <span
+                      role="status"
+                      aria-live="polite"
+                      className="rounded-full bg-[var(--color-primary-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--color-primary)]"
+                    >
+                      Đang cập nhật...
+                    </span>
+                  )}
+                </div>
                 <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
                   Bộ lọc nhà cung cấp và chức năng áp dụng cho danh sách nhật ký bên dưới (hạn mức
                   toàn hệ thống phía trên giữ nguyên theo toàn bộ cửa sổ).
@@ -471,8 +509,12 @@ export function AdminAiUsagePage() {
               </div>
             </div>
 
-            <Table
-              data={visibleLogs}
+            <div
+              aria-busy={isUpdatingLogs || undefined}
+              className={`transition-opacity ${isUpdatingLogs ? 'opacity-60' : ''}`}
+            >
+              <Table
+                data={visibleLogs}
               rowKey={(r) => r.id}
               emptyTitle="Chưa có nhật ký gọi AI phù hợp"
               emptyDescription="Thử mở rộng khoảng ngày hoặc xóa bộ lọc nhà cung cấp/chức năng."
@@ -560,11 +602,13 @@ export function AdminAiUsagePage() {
                   ),
                 },
               ]}
-            />
+              />
+            </div>
 
             {recentLogs.length > 0 && (
               <Pagination
                 page={currentLogPage}
+                pending={isUpdatingLogs}
                 totalPages={totalLogPages}
                 totalItems={recentLogs.length}
                 pageSize={LOG_PAGE_SIZE}

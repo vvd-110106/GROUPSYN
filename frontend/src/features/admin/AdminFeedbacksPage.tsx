@@ -329,11 +329,12 @@ export function AdminFeedbacksPage() {
     },
   });
 
-  const initialNote = selected?.adminNote ?? '';
-  const noteChanged = adminNote !== initialNote;
-  const trimmedNoteLength = adminNote.trim().length;
+  const normalizedInitialNote = (selected?.adminNote ?? '').trim();
+  const normalizedNote = adminNote.trim();
+  const noteChanged = normalizedNote !== normalizedInitialNote;
+  const trimmedNoteLength = normalizedNote.length;
   const noteTooLong = trimmedNoteLength > MAX_ADMIN_NOTE_LENGTH;
-  const willClearExistingNote = Boolean(initialNote.trim()) && noteChanged && trimmedNoteLength === 0;
+  const willClearExistingNote = Boolean(normalizedInitialNote) && trimmedNoteLength === 0;
   const hasDialogChanges = Boolean(
     selected && (nextStatus !== selected.status || noteChanged),
   );
@@ -341,12 +342,12 @@ export function AdminFeedbacksPage() {
   const updateMutation = useMutation({
     mutationFn: () => {
       if (!selected) throw new Error('Không có phản hồi nào được chọn.');
-      // Tuân thủ ngữ nghĩa PATCH của T87: chỉ gửi adminNote khi người dùng thực sự sửa đổi để không xóa nhầm ghi chú cũ.
+      // Tuân thủ ngữ nghĩa PATCH của T87: chỉ gửi adminNote khi nội dung sau trim thực sự đổi để không ghi nhận PATCH/Audit Log thừa.
       const payload: { status: PilotFeedbackDto['status']; adminNote?: string } = {
         status: nextStatus,
       };
       if (noteChanged) {
-        payload.adminNote = adminNote.trim();
+        payload.adminNote = normalizedNote;
       }
       return adminApi.updateFeedback(selected.id, payload);
     },
@@ -515,7 +516,7 @@ export function AdminFeedbacksPage() {
                   key: 'user',
                   header: 'Người gửi',
                   render: (f) => (
-                    <div className="min-w-[150px] space-y-0.5">
+                    <div className="space-y-0.5 sm:min-w-[150px]">
                       <div className="wrap-anywhere text-xs font-medium sm:text-sm">
                         {f.userEmail || 'Người dùng đã xóa / Ẩn danh'}
                       </div>
@@ -551,7 +552,7 @@ export function AdminFeedbacksPage() {
                   key: 'message',
                   header: 'Nội dung',
                   render: (f) => (
-                    <div className="min-w-[160px] max-w-xs space-y-1">
+                    <div className="max-w-xs space-y-1 sm:min-w-[160px]">
                       <p className="line-clamp-2 wrap-anywhere text-xs text-[var(--color-text-primary)]">
                         {f.message}
                       </p>
@@ -626,7 +627,7 @@ export function AdminFeedbacksPage() {
         variant="primary"
         size="md"
         confirmDisabled={!hasDialogChanges || noteTooLong}
-        formValues={[nextStatus, adminNote]}
+        formValues={[nextStatus, normalizedNote]}
         onConfirm={() => updateMutation.mutateAsync()}
       >
         {selected && (

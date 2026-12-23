@@ -294,7 +294,7 @@ describe('T88 Admin AI Usage, System Health & Pilot Feedbacks', () => {
               latencyMs: null,
               uptimePercent: null,
               liveProbe: false,
-              detail: 'Chưa tích hợp nhà cung cấp thời tiết trực tiếp (T106)',
+              detail: 'Dịch vụ thời tiết chưa được tích hợp (giữ ngân sách 0 VNĐ).',
               checkedAt: '2026-12-23T02:30:00Z',
             },
           ],
@@ -312,6 +312,7 @@ describe('T88 Admin AI Usage, System Health & Pilot Feedbacks', () => {
     // Không báo lỗi hệ thống chỉ vì weather_provider đang DEGRADED
     expect(screen.getByText(/Thành phần lõi ổn định/i)).toBeInTheDocument();
     expect(screen.queryByText(/99\.9/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\bT106\b|\bT53\b/)).not.toBeInTheDocument();
     expect(screen.getAllByText('Kiểm tra trực tiếp')).toHaveLength(4);
     expect(screen.getAllByText('Đánh giá cấu hình')).toHaveLength(4);
 
@@ -588,5 +589,404 @@ describe('T88 Admin AI Usage, System Health & Pilot Feedbacks', () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it('keeps MSW admin mocks aligned with backend T87 contract (REV-01 & REV-08)', async () => {
+    const { mockDb } = await import('@/mocks/db');
+
+    // REV-01: weather_provider trong mockDb không chứa mã task nội bộ T106/T53
+    const weatherHealth = mockDb.serviceHealth.find((item) => item.code === 'weather_provider');
+    expect(weatherHealth?.status).toBe('DEGRADED');
+    expect(weatherHealth?.detail).not.toMatch(/T106|T53/);
+
+    // REV-08: seed audit log dùng đúng mã FEEDBACK_UPDATED theo backend T87
+    expect(mockDb.auditLogs.some((log) => log.action === 'FEEDBACK_REVIEWED')).toBe(false);
+    expect(mockDb.auditLogs.some((log) => log.action === 'FEEDBACK_UPDATED')).toBe(true);
+
+    // REV-08: dashboard aiCallsToday phản ánh totalCallsToday (không nhầm với usedToday của Gemini)
+    const dashRes = await fetch(`${API}/admin/dashboard`);
+    expect(dashRes.status).toBe(200);
+    const dashJson = (await dashRes.json()) as { data: { aiCallsToday: number } };
+    expect(dashJson.data.aiCallsToday).toBe(mockDb.aiUsage.totalCallsToday);
+
+    // REV-08: alias POST /feedback hoạt động giống /feedbacks và làm sạch pagePath
+    const aliasRes = await fetch(`${API}/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        category: 'UX',
+        rating: null,
+        message: 'Kiểm thử alias POST /feedback đồng bộ với backend',
+        pagePath: '/app/groups?token=secret#tab',
+      }),
+    });
+    expect(aliasRes.status).toBe(201);
+    const aliasJson = (await aliasRes.json()) as {
+      data: { id: number; pagePath: string | null; rating: number | null; status: string };
+    };
+    expect(aliasJson.data.pagePath).toBe('/app/groups');
+    expect(aliasJson.data.rating).toBeNull();
+    expect(aliasJson.data.status).toBe('NEW');
+    // Dọn bản ghi tạm khỏi mockDb để không ảnh hưởng test khác
+    const createdIdx = mockDb.feedbacks.findIndex((f) => f.id === aliasJson.data.id);
+    if (createdIdx >= 0) mockDb.feedbacks.splice(createdIdx, 1);
+
+    // REV-08: GET /admin/feedbacks trả 400 VALIDATION_ERROR với tham số sai biên hoặc không hợp lệ
+    for (const badQuery of [
+      '?page=-1',
+      '?size=0',
+      '?size=101',
+      '?status=UNKNOWN',
+      '?category=INVALID',
+      '?rating=0',
+      '?rating=6',
+      '?sort=passwordHash,asc',
+      '?from=2026-12-25&to=2026-12-20',
+      '?from=bad-date',
+      `?search=${'a'.repeat(256)}`,
+    ]) {
+      const badRes = await fetch(`${API}/admin/feedbacks${badQuery}`);
+      expect(badRes.status, badQuery).toBe(400);
+      const badJson = (await badRes.json()) as { error?: { code?: string } };
+      expect(badJson.error?.code, badQuery).toBe('VALIDATION_ERROR');
+    }
+  });
+
+  it('shows updating indicator on AdminAiUsagePage when filters change slowly and keeps filters interactive (REV-02)', async () => {
+    const user = userEvent.setup();
+    const buildAiUsagePayload = (overrides: Record<string, unknown> = {}) => ({
+      quotaLimitDaily: 40,
+      userDailyLimit: 5,
+      minuteLimit: 5,
+      usedToday: 1,
+      minuteUsedCurrent: 0,
+      configuredMode: 'mock',
+      externalCallsAllowed: false,
+      emergencyStopActive: false,
+      quotaStoreStatus: 'UP',
+      totalCalls: 42,
+      totalCallsToday: 3,
+      avgLatencyMs: 180,
+      successRate: 100,
+      errorCount: 0,
+      rateLimitErrorCount: 0,
+      fallbackCount: 0,
+      fallbackRate: 0,
+      totalEstimatedTokens: 200,
+      windowDays: 7,
+      timezone: 'UTC',
+      byProvider: [
+        { provider: 'GEMINI', count: 1 },
+        { provider: 'MOCK', count: 41 },
+        { provider: 'FALLBACK', count: 0 },
+      ],
+      dailySeries: [
+        { date: '23/12', gemini: 1, mock: 2, fallback: 0, errorCount: 0, latencyMs: 180 },
+      ],
+      recentLogs: [
+        {
+          id: 901,
+          featureType: 'RECOMMENDATION',
+          provider: 'MOCK',
+          modelName: 'mock',
+          promptVersion: 'recommendation-v1',
+          httpStatus: 200,
+          latencyMs: 12,
+          estimatedTokens: 0,
+          errorCode: null,
+          createdAt: '2026-12-23T01:00:00Z',
+        },
+      ],
+      ...overrides,
+    });
+    let releaseSlow14: (() => void) | undefined;
+    let releaseFastGemini: (() => void) | undefined;
+
+    server.use(
+      http.get(`${API}/admin/ai-usage`, async ({ request }) => {
+        const url = new URL(request.url);
+        const days = Number(url.searchParams.get('days') || '7');
+        const provider = url.searchParams.get('provider') || '';
+
+        if (days === 14 && !provider) {
+          await new Promise<void>((resolve) => {
+            releaseSlow14 = resolve;
+          });
+          return HttpResponse.json({
+            success: true,
+            data: buildAiUsagePayload({ windowDays: 14, totalCalls: 99, usedToday: 3 }),
+            message: 'OK',
+            timestamp: '2026-12-23T02:01:00Z',
+          });
+        }
+
+        if (days === 14 && provider === 'GEMINI') {
+          await new Promise<void>((resolve) => {
+            releaseFastGemini = resolve;
+          });
+          return HttpResponse.json({
+            success: true,
+            data: buildAiUsagePayload({
+              windowDays: 14,
+              totalCalls: 18,
+              usedToday: 3,
+              recentLogs: [],
+            }),
+            message: 'OK',
+            timestamp: '2026-12-23T02:02:00Z',
+          });
+        }
+
+        return HttpResponse.json({
+          success: true,
+          data: buildAiUsagePayload({ windowDays: 7, totalCalls: 42, usedToday: 1 }),
+          message: 'OK',
+          timestamp: '2026-12-23T02:00:00Z',
+        });
+      }),
+    );
+
+    loginAs('ADMIN');
+    renderAt('/admin/ai-usage');
+
+    try {
+      expect(await screen.findByText('42')).toBeInTheDocument();
+
+      // Đổi khoảng ngày sang 14 (request chậm): hiển thị "Đang cập nhật..." nhưng giữ nguyên dropdown
+      const daysSelect = screen.getByLabelText('Khoảng thời gian thống kê AI');
+      await user.selectOptions(daysSelect, '14');
+
+      expect(await screen.findByText(/Đang cập nhật/i)).toBeInTheDocument();
+      expect(screen.getByLabelText('Lọc log AI theo nhà cung cấp')).toBeInTheDocument();
+      expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
+
+      // Đổi tiếp sang lọc GEMINI khi request 14 ngày trước chưa về
+      await user.selectOptions(screen.getByLabelText('Lọc log AI theo nhà cung cấp'), 'GEMINI');
+
+      await waitFor(() => expect(releaseFastGemini).toBeDefined());
+      act(() => {
+        releaseFastGemini?.();
+      });
+
+      expect(await screen.findByText('18')).toBeInTheDocument();
+      expect(await screen.findByText('Chưa có nhật ký gọi AI phù hợp')).toBeInTheDocument();
+      await waitFor(() => {
+        expect(screen.queryByText(/Đang cập nhật/i)).not.toBeInTheDocument();
+      });
+
+      // Giải phóng request cũ (days=14 không lọc) sau đó -> không được ghi đè kết quả mới
+      act(() => {
+        releaseSlow14?.();
+      });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(screen.getByText('18')).toBeInTheDocument();
+      expect(screen.queryByText('99')).not.toBeInTheDocument();
+    } finally {
+      releaseSlow14?.();
+      releaseFastGemini?.();
+    }
+  });
+
+  it('ignores whitespace-only adminNote edits in AdminFeedbacksPage while still supporting explicit clearing (REV-06)', async () => {
+    const user = userEvent.setup();
+    const capturedPatches: Array<Record<string, unknown>> = [];
+    const feedbackState = [
+      {
+        id: 501,
+        userEmail: 'empty-note@groupsync.vn',
+        category: 'UX' as const,
+        rating: 5,
+        message: 'Phản hồi chưa có ghi chú quản trị ban đầu',
+        pagePath: '/app/dashboard',
+        status: 'NEW' as const,
+        adminNote: null as string | null,
+        createdAt: '2026-12-23T01:00:00Z',
+        updatedAt: '2026-12-23T01:00:00Z',
+      },
+      {
+        id: 502,
+        userEmail: 'has-note@groupsync.vn',
+        category: 'BUG' as const,
+        rating: 4,
+        message: 'Phản hồi đã có ghi chú quản trị cần kiểm tra khoảng trắng',
+        pagePath: '/app/groups',
+        status: 'IN_REVIEW' as const,
+        adminNote: 'Ghi chú ban đầu' as string | null,
+        createdAt: '2026-12-23T01:10:00Z',
+        updatedAt: '2026-12-23T01:10:00Z',
+      },
+    ];
+
+    server.use(
+      http.get(`${API}/admin/feedbacks`, () =>
+        HttpResponse.json({
+          success: true,
+          data: {
+            items: feedbackState.map((item) => ({ ...item })),
+            page: 0,
+            size: 10,
+            totalItems: feedbackState.length,
+            totalPages: 1,
+          },
+          message: 'OK',
+          timestamp: '2026-12-23T02:00:00Z',
+        }),
+      ),
+      http.patch(`${API}/admin/feedbacks/:id`, async ({ params, request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        capturedPatches.push({ id: Number(params.id), ...body });
+        const target = feedbackState.find((item) => item.id === Number(params.id));
+        if (target) {
+          target.status = body.status as typeof target.status;
+          if ('adminNote' in body && body.adminNote !== null) {
+            const trimmed = String(body.adminNote).trim();
+            target.adminNote = trimmed.length > 0 ? trimmed : null;
+          }
+        }
+        return HttpResponse.json({
+          success: true,
+          data: target,
+          message: 'Đã cập nhật trạng thái phản hồi',
+          timestamp: '2026-12-23T02:05:00Z',
+        });
+      }),
+    );
+
+    loginAs('ADMIN');
+    renderAt('/admin/feedbacks');
+
+    expect(await screen.findByText('Phản hồi chưa có ghi chú quản trị ban đầu')).toBeInTheDocument();
+
+    // 1. Ghi chú ban đầu rỗng + chỉ gõ dấu cách -> không coi là thay đổi, nút Lưu phải bị disabled
+    const actionButtons = screen.getAllByRole('button', { name: 'Xử lý' });
+    await user.click(actionButtons[0]);
+    const dialog1 = screen.getByRole('dialog');
+    await user.type(within(dialog1).getByLabelText('Ghi chú quản trị'), '     ');
+    expect(within(dialog1).getByRole('button', { name: 'Lưu trạng thái phản hồi' })).toBeDisabled();
+    expect(within(dialog1).queryByText(/Ghi chú cũ sẽ bị xóa khi lưu/i)).not.toBeInTheDocument();
+    expect(capturedPatches).toHaveLength(0);
+    await user.click(within(dialog1).getByRole('button', { name: 'Hủy' }));
+    // Nếu có modal bỏ thay đổi thì xác nhận đóng
+    const discardBtn = screen.queryByRole('button', { name: 'Bỏ thay đổi' });
+    if (discardBtn) await user.click(discardBtn);
+
+    // 2. Ghi chú ban đầu có nội dung + chỉ thêm khoảng trắng đầu/cuối -> không coi là đổi ghi chú
+    await user.click(screen.getAllByRole('button', { name: 'Xử lý' })[1]);
+    const dialog2 = screen.getByRole('dialog');
+    const noteBox2 = within(dialog2).getByLabelText('Ghi chú quản trị');
+    await user.clear(noteBox2);
+    await user.type(noteBox2, '  Ghi chú ban đầu  ');
+    expect(within(dialog2).getByRole('button', { name: 'Lưu trạng thái phản hồi' })).toBeDisabled();
+
+    // Đổi trạng thái khi ghi chú chỉ khác khoảng trắng -> gửi PATCH KHÔNG chứa adminNote để giữ nguyên ghi chú cũ
+    await user.selectOptions(within(dialog2).getByLabelText('Trạng thái xử lý'), 'RESOLVED');
+    await user.click(within(dialog2).getByRole('button', { name: 'Lưu trạng thái phản hồi' }));
+    await waitFor(() => expect(capturedPatches).toHaveLength(1));
+    expect(capturedPatches[0]).toEqual({ id: 502, status: 'RESOLVED' });
+    expect('adminNote' in capturedPatches[0]).toBe(false);
+
+    // 3. Ghi chú ban đầu có nội dung + xóa thành khoảng trắng -> vẫn xóa tường minh bằng adminNote: ""
+    await user.click(screen.getAllByRole('button', { name: 'Xử lý' })[1]);
+    const dialog3 = screen.getByRole('dialog');
+    const noteBox3 = within(dialog3).getByLabelText('Ghi chú quản trị');
+    await user.clear(noteBox3);
+    await user.type(noteBox3, '   ');
+    expect(within(dialog3).getByText(/Ghi chú cũ sẽ bị xóa khi lưu/i)).toBeInTheDocument();
+    await user.click(within(dialog3).getByRole('button', { name: 'Lưu trạng thái phản hồi' }));
+    await waitFor(() => expect(capturedPatches).toHaveLength(2));
+    expect(capturedPatches[1]).toEqual({ id: 502, status: 'RESOLVED', adminNote: '' });
+  }, 15_000);
+
+  it('clears stale API error in PilotFeedbackModal on field edit and reopen without dropping input (REV-07)', async () => {
+    const user = userEvent.setup();
+    let attempt = 0;
+
+    server.use(
+      http.post(`${API}/feedbacks`, async ({ request }) => {
+        attempt += 1;
+        const body = (await request.json()) as Record<string, unknown>;
+        if (attempt <= 3) {
+          return HttpResponse.json(
+            {
+              success: false,
+              error: { code: 'INTERNAL_ERROR', message: `Lỗi máy chủ lần ${attempt}` },
+              timestamp: '2026-12-23T02:00:00Z',
+            },
+            { status: 500 },
+          );
+        }
+        return HttpResponse.json(
+          {
+            success: true,
+            data: {
+              id: 777,
+              userEmail: 'user@groupsync.vn',
+              category: body.category ?? 'OTHER',
+              rating: body.rating ?? null,
+              message: body.message,
+              pagePath: body.pagePath ?? null,
+              status: 'NEW',
+              adminNote: null,
+              createdAt: '2026-12-23T02:10:00Z',
+              updatedAt: '2026-12-23T02:10:00Z',
+            },
+            message: 'Đã gửi phản hồi thành công',
+            timestamp: '2026-12-23T02:10:00Z',
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    const onClose = vi.fn();
+    loginAs('USER', 5, 'user@groupsync.vn');
+
+    const { rerender } = render(
+      <AppProviders>
+        <MemoryRouter initialEntries={['/app/dashboard']}>
+          <PilotFeedbackModal open onClose={onClose} />
+        </MemoryRouter>
+      </AppProviders>,
+    );
+
+    const textarea = screen.getByLabelText(/Nội dung góp ý/i);
+    await user.type(textarea, 'Nội dung phản hồi kiểm thử lỗi cũ modal REV-07');
+    await user.click(screen.getByRole('button', { name: 'Gửi phản hồi' }));
+    expect(await screen.findByText('Lỗi máy chủ lần 1')).toBeInTheDocument();
+
+    // 1. Sửa nội dung -> thông báo lỗi API cũ biến mất ngay nhưng nội dung vẫn giữ nguyên
+    await user.type(textarea, ' bổ sung');
+    expect(screen.queryByText('Lỗi máy chủ lần 1')).not.toBeInTheDocument();
+    expect(textarea).toHaveValue('Nội dung phản hồi kiểm thử lỗi cũ modal REV-07 bổ sung');
+
+    // 2. Gửi lại gặp lỗi lần 2 -> đổi phân loại -> lỗi cũ cũng biến mất
+    await user.click(screen.getByRole('button', { name: 'Gửi phản hồi' }));
+    expect(await screen.findByText('Lỗi máy chủ lần 2')).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Phân loại phản hồi'), 'BUG');
+    expect(screen.queryByText('Lỗi máy chủ lần 2')).not.toBeInTheDocument();
+
+    // 3. Gửi lại gặp lỗi lần 3 -> đóng mở lại modal từ props -> không còn lỗi cũ
+    await user.click(screen.getByRole('button', { name: 'Gửi phản hồi' }));
+    expect(await screen.findByText('Lỗi máy chủ lần 3')).toBeInTheDocument();
+
+    rerender(
+      <AppProviders>
+        <MemoryRouter initialEntries={['/app/dashboard']}>
+          <PilotFeedbackModal open={false} onClose={onClose} />
+        </MemoryRouter>
+      </AppProviders>,
+    );
+    rerender(
+      <AppProviders>
+        <MemoryRouter initialEntries={['/app/dashboard']}>
+          <PilotFeedbackModal open onClose={onClose} />
+        </MemoryRouter>
+      </AppProviders>,
+    );
+    expect(screen.queryByText('Lỗi máy chủ lần 3')).not.toBeInTheDocument();
+
+    // 4. Gửi lại lần 4 thành công -> gọi onClose
+    await user.click(screen.getByRole('button', { name: 'Gửi phản hồi' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 });

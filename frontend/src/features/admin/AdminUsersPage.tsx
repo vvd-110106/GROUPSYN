@@ -169,12 +169,12 @@ export function AdminUsersPage() {
               render: (u) => (
                 <Link
                   to={`/admin/users/${u.id}`}
-                  className="flex items-center gap-2.5 font-medium text-[var(--color-primary)] hover:underline"
+                  className="flex min-w-0 items-center gap-2.5 font-medium text-[var(--color-primary)] hover:underline"
                 >
                   <Avatar name={u.fullName} size="sm" />
-                  <div>
-                    <div>{u.fullName}</div>
-                    <div className="text-xs font-normal text-[var(--color-text-secondary)]">
+                  <div className="min-w-0">
+                    <div className="wrap-anywhere">{u.fullName}</div>
+                    <div className="wrap-anywhere text-xs font-normal text-[var(--color-text-secondary)]">
                       {u.email}
                     </div>
                   </div>
@@ -270,8 +270,9 @@ export function AdminUsersPage() {
           });
         }}
       >
-        <FormField label="Lý do thực hiện" required>
+        <FormField label="Lý do thực hiện" htmlFor="admin-user-status-reason" required>
           <Textarea
+            id="admin-user-status-reason"
             aria-label="Lý do thực hiện"
             rows={3}
             value={reason}

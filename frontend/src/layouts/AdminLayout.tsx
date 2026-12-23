@@ -180,11 +180,11 @@ export function AdminLayout() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="gs-glass sticky top-0 z-20 flex h-[var(--header-height)] items-center justify-between gap-2 border-b border-[var(--color-border)] px-4 md:px-6">
-          <div className="flex items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
             <IconButton label="Mở menu quản trị" onClick={mobileMenu.open} className="lg:hidden">
               <Menu className="h-5 w-5" />
             </IconButton>
-            <span className="text-sm font-semibold">Cổng vận hành hệ thống</span>
+            <span className="min-w-0 truncate text-sm font-semibold">Cổng vận hành hệ thống</span>
             <span className="hidden shrink-0 md:inline-flex">
               <Badge tone="neutral" dot>Chỉ đọc metadata</Badge>
             </span>
@@ -214,7 +214,11 @@ export function AdminLayout() {
 
         <main className="flex-1 p-4 md:p-6">
           <div className="gs-page-enter mx-auto w-full max-w-6xl">
-            {env.apiMode === 'mock' && <p className="mb-3 text-xs">Môi trường phát triển có dữ liệu mô phỏng. Các thao tác thử có thể không được lưu.</p>}
+            {env.apiMode === 'mock' && (
+              <p className="mb-3 text-xs text-[var(--color-text-muted)]">
+                Môi trường phát triển có dữ liệu mô phỏng. Các thao tác thử có thể không được lưu.
+              </p>
+            )}
             <Outlet />
           </div>
         </main>

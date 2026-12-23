@@ -15,9 +15,10 @@ import { ErrorState } from '@/components/feedback/ErrorState';
 import { Alert, AnimatedNumber, Badge, Card, Skeleton } from '@/components/ui';
 import { ROUTES } from '@/constants/routes';
 import { adminApi } from '@/services/endpoints/admin.api';
+import { useAuthStore } from '@/stores/authStore';
 import type { AdminDashboardDto, AuditLogDto } from '@/types/admin';
 import type { NormalizedApiError, PageResponse } from '@/types/api';
-import { formatDateTime } from '@/utils/format';
+import { formatDateTimeInTimeZone, resolveDisplayTimeZone } from '@/utils/format';
 
 const CHART_TOOLTIP_STYLE = {
   backgroundColor: 'var(--color-bg-surface)',
@@ -52,6 +53,8 @@ function shouldRetryAdminQuery(failureCount: number, error: NormalizedApiError):
 }
 
 export function AdminDashboardPage() {
+  const userTimeZone = useAuthStore((s) => s.user?.timezone);
+  const displayTimeZone = resolveDisplayTimeZone(userTimeZone);
   const {
     data: stats,
     isPending: statsPending,
@@ -235,7 +238,10 @@ export function AdminDashboardPage() {
                       axisLine={false}
                       width={32}
                     />
-                    <ReTooltip contentStyle={CHART_TOOLTIP_STYLE} />
+                    <ReTooltip
+                      contentStyle={CHART_TOOLTIP_STYLE}
+                      itemStyle={{ color: 'var(--color-text-primary)' }}
+                    />
                     <Legend wrapperStyle={{ fontSize: '12px' }} />
                     <Area
                       type="monotone"
@@ -304,7 +310,7 @@ export function AdminDashboardPage() {
                       {AUDIT_ACTION_LABELS[log.action] || log.action}
                     </Badge>
                     <span className="text-[11px] text-[var(--color-text-muted)] tabular-nums">
-                      {formatDateTime(log.createdAt)}
+                      {formatDateTimeInTimeZone(log.createdAt, displayTimeZone)}
                     </span>
                   </div>
                   <p className="wrap-anywhere text-xs text-[var(--color-text-primary)]">

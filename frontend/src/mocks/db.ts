@@ -877,10 +877,10 @@ export const mockDb = {
     {
       id: 2,
       actorEmail: 'admin@groupsync.vn',
-      action: 'FEEDBACK_REVIEWED',
+      action: 'FEEDBACK_UPDATED',
       targetType: 'PILOT_FEEDBACK',
       targetId: 2,
-      reason: 'Đã ghi nhận đề xuất tối ưu giao diện Mobile cho trang Lịch.',
+      reason: 'Cập nhật phản hồi: NEW -> IN_REVIEW | Ghi chú: Đã ghi nhận đề xuất tối ưu giao diện Mobile cho trang Lịch.',
       createdAt: '2026-12-10T04:20:00Z',
     },
     {
@@ -1086,7 +1086,7 @@ export const mockDb = {
       latencyMs: null,
       uptimePercent: null,
       liveProbe: false,
-      detail: 'Chưa tích hợp nhà cung cấp thời tiết trực tiếp (thuộc phạm vi T106, giữ ngân sách 0 VNĐ)',
+      detail: 'Dịch vụ thời tiết chưa được tích hợp (giữ ngân sách 0 VNĐ)',
       checkedAt: new Date().toISOString(),
     },
   ] as AdminServiceHealthDto[],
