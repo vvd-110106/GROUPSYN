@@ -118,6 +118,21 @@ test('chủ lịch chia sẻ theo quyền qua link và QR, khách tải ICS và 
     expect(createdEvent.endTimeUtc).toBe(`${eventDate}T12:30:00Z`);
 
     await owner.goto('/app/calendar/share');
+    expect(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2)).toBe(true);
+    // Kiểm tra VAL-018 & VAL-029: chặn ngày hết hạn quá khứ ngay trên form và focus ô ngày
+    await owner.getByRole('button', { name: 'Tạo liên kết chia sẻ', exact: true }).first().click();
+    const shareDialog = owner.getByRole('dialog', { name: 'Tạo liên kết chia sẻ lịch' });
+    await shareDialog.locator('#calendar-share-expiry').fill('2020-01-01');
+    await shareDialog.getByRole('button', { name: 'Tạo liên kết', exact: true }).click();
+    await expect(shareDialog.getByText('Thời hạn liên kết phải sau thời điểm hiện tại.')).toBeVisible();
+    await expect(shareDialog.locator('#calendar-share-expiry')).toBeFocused();
+    await shareDialog.getByRole('button', { name: 'Hủy', exact: true }).click();
+    await owner
+      .getByRole('dialog', { name: 'Bỏ thay đổi chưa lưu?' })
+      .getByRole('button', { name: 'Bỏ thay đổi', exact: true })
+      .click();
+    await expect(shareDialog).toBeHidden();
+
     const busy = await createLink(owner, 'FREE_BUSY');
     shareIds.push(busy.id);
     const details = await createLink(owner, 'READ_DETAILS');

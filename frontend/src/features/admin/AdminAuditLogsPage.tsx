@@ -20,12 +20,15 @@ import { useAuthStore } from '@/stores/authStore';
 import type { AuditLogDto } from '@/types/admin';
 import type { NormalizedApiError, PageResponse } from '@/types/api';
 import {
+  formatDatePartInTimeZone,
   formatDateTimeInTimeZone,
   localDateToUtcRange,
   resolveDisplayTimeZone,
+  validateHistoricalDateRange,
 } from '@/utils/format';
 
 const PAGE_SIZE = 10;
+const MAX_ACTOR_LENGTH = 255;
 const ACTOR_DEBOUNCE_MS = 300;
 const DEFAULT_SORT_KEY = 'createdAt';
 const DEFAULT_SORT_DIR = 'desc';
@@ -139,13 +142,16 @@ export function AdminAuditLogsPage() {
   }, [actorInput, actor, setSearchParams]);
 
   const trimmedActor = actor.trim();
+  const actorTooLong = actorInput.trim().length > MAX_ACTOR_LENGTH || trimmedActor.length > MAX_ACTOR_LENGTH;
   const sortParam = `${sortKey},${sortDir}`;
-  const isIsoDateOnly = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value.trim());
-  const hasInvalidDateRange = Boolean(
-    isIsoDateOnly(from) && isIsoDateOnly(to) && from.trim() > to.trim(),
-  );
-  const apiFrom = from ? localDateToUtcRange(from, 'start', displayTimeZone) : undefined;
-  const apiTo = to ? localDateToUtcRange(to, 'end', displayTimeZone) : undefined;
+  const todayInDisplayTz = formatDatePartInTimeZone(new Date().toISOString(), displayTimeZone);
+  const dateRangeError = validateHistoricalDateRange(from, to, displayTimeZone);
+  const filterValidationError = actorTooLong
+    ? `Email người thực hiện tối đa ${MAX_ACTOR_LENGTH} ký tự. Vui lòng rút gọn từ khóa.`
+    : dateRangeError;
+  const hasInvalidDateRange = Boolean(filterValidationError);
+  const apiFrom = !dateRangeError && from ? localDateToUtcRange(from, 'start', displayTimeZone) : undefined;
+  const apiTo = !dateRangeError && to ? localDateToUtcRange(to, 'end', displayTimeZone) : undefined;
   const hasActiveFilters = Boolean(
     action || actorInput.trim() || trimmedActor || targetType || from || to || sortParam !== DEFAULT_SORT,
   );
@@ -331,7 +337,8 @@ export function AdminAuditLogsPage() {
               aria-label="Từ ngày"
               title={`Từ ngày theo múi giờ ${displayTimeZone}`}
               value={from}
-              aria-invalid={hasInvalidDateRange || undefined}
+              max={todayInDisplayTz}
+              aria-invalid={Boolean(dateRangeError) || undefined}
               onChange={(e) => updateQuery({ from: e.target.value, page: 0 })}
             />
 
@@ -340,7 +347,8 @@ export function AdminAuditLogsPage() {
               title={`Đến ngày theo múi giờ ${displayTimeZone}`}
               value={to}
               min={from || undefined}
-              aria-invalid={hasInvalidDateRange || undefined}
+              max={todayInDisplayTz}
+              aria-invalid={Boolean(dateRangeError) || undefined}
               onChange={(e) => updateQuery({ to: e.target.value, page: 0 })}
             />
           </div>
@@ -372,9 +380,7 @@ export function AdminAuditLogsPage() {
           </div>
 
           {hasInvalidDateRange ? (
-            <Alert variant="warning">
-              Ngày bắt đầu không được sau ngày kết thúc. Vui lòng chọn lại khoảng ngày hợp lệ.
-            </Alert>
+            <Alert variant="warning">{filterValidationError}</Alert>
           ) : (
             <Table
               loading={isPending}

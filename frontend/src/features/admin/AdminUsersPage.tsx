@@ -19,15 +19,20 @@ import {
 } from '@/components/ui';
 import { ROUTES } from '@/constants/routes';
 import { adminApi } from '@/services/endpoints/admin.api';
+import { useAuthStore } from '@/stores/authStore';
 import type { AdminUserDto } from '@/types/admin';
 import type { NormalizedApiError, PageResponse } from '@/types/api';
-import { formatDateTime } from '@/utils/format';
+import { formatDateTimeInTimeZone, resolveDisplayTimeZone } from '@/utils/format';
 
 const PAGE_SIZE = 5;
+const MAX_SEARCH_LENGTH = 255;
+const MAX_REASON_LENGTH = 500;
 
 export function AdminUsersPage() {
   const toast = useToast();
   const queryClient = useQueryClient();
+  const userTimeZone = useAuthStore((s) => s.user?.timezone);
+  const displayTimeZone = resolveDisplayTimeZone(userTimeZone);
 
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
@@ -37,29 +42,33 @@ export function AdminUsersPage() {
   const [page, setPage] = useState(0);
   const [targetUser, setTargetUser] = useState<AdminUserDto | null>(null);
   const [reason, setReason] = useState('');
+  const [reasonError, setReasonError] = useState('');
 
+  const trimmedSearch = search.trim();
+  const searchTooLong = trimmedSearch.length > MAX_SEARCH_LENGTH;
   const sortParam = `${sortKey},${sortAsc ? 'asc' : 'desc'}`;
 
   const { data, isPending, isPlaceholderData, error, refetch } = useQuery<
     PageResponse<AdminUserDto>,
     NormalizedApiError
   >({
-    queryKey: ['admin', 'users', page, search, status, role, sortParam],
+    queryKey: ['admin', 'users', page, trimmedSearch, status, role, sortParam],
     queryFn: ({ signal }) =>
       adminApi.listUsers(
         {
           page,
           size: PAGE_SIZE,
-          search: search.trim() || undefined,
+          search: trimmedSearch || undefined,
           status: status || undefined,
           role: role || undefined,
           sort: sortParam,
         },
         signal,
       ),
+    enabled: !searchTooLong,
     retry: (failureCount, err) => err.status !== 403 && err.status !== 404 && failureCount < 1,
     placeholderData: (previous, query) =>
-      query?.queryKey[3] === search &&
+      query?.queryKey[3] === trimmedSearch &&
       query?.queryKey[4] === status &&
       query?.queryKey[5] === role &&
       query?.queryKey[6] === sortParam
@@ -81,6 +90,7 @@ export function AdminUsersPage() {
       toast.show('Đã cập nhật trạng thái tài khoản người dùng!', 'success');
       setTargetUser(null);
       setReason('');
+      setReasonError('');
     },
   });
 
@@ -144,111 +154,126 @@ export function AdminUsersPage() {
             />
           </div>
 
-          <Table
-            loading={isPending}
-            error={error?.message}
-            onRetry={() => void refetch()}
-            data={data?.items || []}
-            rowKey={(u) => u.id}
-            sortKey={sortKey}
-            sortDirection={sortAsc ? 'asc' : 'desc'}
-            onSort={(key) => {
-              const k = key as 'fullName' | 'status' | 'createdAt';
-              if (sortKey === k) setSortAsc((v) => !v);
-              else {
-                setSortKey(k);
-                setSortAsc(true);
-              }
-              setPage(0);
-            }}
-          columns={[
-            {
-              key: 'fullName',
-              header: 'Người dùng',
-              sortable: true,
-              render: (u) => (
-                <Link
-                  to={`/admin/users/${u.id}`}
-                  className="flex min-w-0 items-center gap-2.5 font-medium text-[var(--color-primary)] hover:underline"
-                >
-                  <Avatar name={u.fullName} size="sm" />
-                  <div className="min-w-0">
-                    <div className="wrap-anywhere">{u.fullName}</div>
-                    <div className="wrap-anywhere text-xs font-normal text-[var(--color-text-secondary)]">
-                      {u.email}
-                    </div>
-                  </div>
-                </Link>
-              ),
-            },
-            {
-              key: 'role',
-              header: 'Vai trò',
-              render: (u) => (
-                <Badge tone={u.role === 'ADMIN' ? 'ai' : 'neutral'}>{u.role}</Badge>
-              ),
-            },
-            {
-              key: 'status',
-              header: 'Trạng thái',
-              sortable: true,
-              render: (u) => (
-                <Badge tone={u.status === 'ACTIVE' ? 'success' : 'danger'} dot>
-                  {u.status === 'ACTIVE' ? 'Hoạt động' : 'Đã khóa'}
-                </Badge>
-              ),
-            },
-            {
-              key: 'createdAt',
-              header: 'Ngày tạo',
-              sortable: true,
-              render: (u) => <span className="text-xs tabular-nums">{formatDateTime(u.createdAt)}</span>,
-            },
-            {
-              key: 'actions',
-              header: 'Thao tác',
-              render: (u) => (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    setTargetUser(u);
-                    setReason('');
-                  }}
-                >
-                  {u.status === 'ACTIVE' ? (
-                    <>
-                      <Lock className="h-3.5 w-3.5" />
-                      Khóa
-                    </>
-                  ) : (
-                    <>
-                      <Unlock className="h-3.5 w-3.5" />
-                      Mở khóa
-                    </>
-                  )}
-                </Button>
-              ),
-            },
-          ]}
-        />
+          {searchTooLong ? (
+            <Alert variant="warning">
+              Từ khóa tìm kiếm tối đa {MAX_SEARCH_LENGTH} ký tự. Vui lòng rút gọn từ khóa.
+            </Alert>
+          ) : (
+            <Table
+              loading={isPending}
+              error={error?.message}
+              onRetry={() => void refetch()}
+              data={data?.items || []}
+              rowKey={(u) => u.id}
+              sortKey={sortKey}
+              sortDirection={sortAsc ? 'asc' : 'desc'}
+              onSort={(key) => {
+                const k = key as 'fullName' | 'status' | 'createdAt';
+                if (sortKey === k) setSortAsc((v) => !v);
+                else {
+                  setSortKey(k);
+                  setSortAsc(true);
+                }
+                setPage(0);
+              }}
+              columns={[
+                {
+                  key: 'fullName',
+                  header: 'Người dùng',
+                  sortable: true,
+                  render: (u) => (
+                    <Link
+                      to={`/admin/users/${u.id}`}
+                      className="flex min-w-0 items-center gap-2.5 font-medium text-[var(--color-primary)] hover:underline"
+                    >
+                      <Avatar name={u.fullName} size="sm" />
+                      <div className="min-w-0">
+                        <div className="wrap-anywhere">{u.fullName}</div>
+                        <div className="wrap-anywhere text-xs font-normal text-[var(--color-text-secondary)]">
+                          {u.email}
+                        </div>
+                      </div>
+                    </Link>
+                  ),
+                },
+                {
+                  key: 'role',
+                  header: 'Vai trò',
+                  render: (u) => (
+                    <Badge tone={u.role === 'ADMIN' ? 'ai' : 'neutral'}>{u.role}</Badge>
+                  ),
+                },
+                {
+                  key: 'status',
+                  header: 'Trạng thái',
+                  sortable: true,
+                  render: (u) => (
+                    <Badge tone={u.status === 'ACTIVE' ? 'success' : 'danger'} dot>
+                      {u.status === 'ACTIVE' ? 'Hoạt động' : 'Đã khóa'}
+                    </Badge>
+                  ),
+                },
+                {
+                  key: 'createdAt',
+                  header: 'Ngày tạo',
+                  sortable: true,
+                  render: (u) => (
+                    <span className="text-xs tabular-nums">
+                      {formatDateTimeInTimeZone(u.createdAt, displayTimeZone)}
+                    </span>
+                  ),
+                },
+                {
+                  key: 'actions',
+                  header: 'Thao tác',
+                  render: (u) => (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setTargetUser(u);
+                        setReason('');
+                        setReasonError('');
+                      }}
+                    >
+                      {u.status === 'ACTIVE' ? (
+                        <>
+                          <Lock className="h-3.5 w-3.5" />
+                          Khóa
+                        </>
+                      ) : (
+                        <>
+                          <Unlock className="h-3.5 w-3.5" />
+                          Mở khóa
+                        </>
+                      )}
+                    </Button>
+                  ),
+                },
+              ]}
+            />
+          )}
 
-        {data && (
-          <Pagination
-            page={data.page}
-            pending={isPlaceholderData}
-            totalPages={data.totalPages}
-            totalItems={data.totalItems}
-            pageSize={PAGE_SIZE}
-            onPageChange={setPage}
-          />
-        )}
+          {data && !searchTooLong && (
+            <Pagination
+              page={data.page}
+              pending={isPlaceholderData}
+              totalPages={data.totalPages}
+              totalItems={data.totalItems}
+              pageSize={PAGE_SIZE}
+              onPageChange={setPage}
+            />
+          )}
       </Card>
       )}
 
       <ConfirmDialog
         open={Boolean(targetUser)}
-        onClose={() => setTargetUser(null)}
+        onClose={() => {
+          setTargetUser(null);
+          setReason('');
+          setReasonError('');
+        }}
         title={
           targetUser?.status === 'ACTIVE'
             ? `Khóa tài khoản: ${targetUser.fullName}`
@@ -261,22 +286,42 @@ export function AdminUsersPage() {
         variant={targetUser?.status === 'ACTIVE' ? 'danger' : 'primary'}
         formValues={[reason]}
         onConfirm={async () => {
-          if (!targetUser) return;
-          if (!reason.trim()) throw new Error('Bắt buộc nhập lý do thay đổi trạng thái.');
+          if (!targetUser) return false;
+          const trimmed = reason.trim();
+          if (!trimmed) {
+            setReasonError('Bắt buộc nhập lý do thay đổi trạng thái.');
+            document.getElementById('admin-user-status-reason')?.focus();
+            return false;
+          }
+          if (trimmed.length > MAX_REASON_LENGTH) {
+            setReasonError(`Lý do thay đổi trạng thái tối đa ${MAX_REASON_LENGTH} ký tự.`);
+            document.getElementById('admin-user-status-reason')?.focus();
+            return false;
+          }
+          setReasonError('');
           await statusMutation.mutateAsync({
             userId: targetUser.id,
             nextStatus: targetUser.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE',
-            reasonText: reason.trim(),
+            reasonText: trimmed,
           });
         }}
       >
-        <FormField label="Lý do thực hiện" htmlFor="admin-user-status-reason" required>
+        <FormField
+          label="Lý do thực hiện"
+          htmlFor="admin-user-status-reason"
+          required
+          error={reasonError}
+          hint={`${reason.trim().length}/${MAX_REASON_LENGTH} ký tự`}
+        >
           <Textarea
             id="admin-user-status-reason"
             aria-label="Lý do thực hiện"
             rows={3}
             value={reason}
-            onChange={(e) => setReason(e.target.value)}
+            onChange={(e) => {
+              setReason(e.target.value);
+              if (reasonError) setReasonError('');
+            }}
             placeholder="Nhập lý do rõ ràng để lưu vào Audit Log..."
           />
         </FormField>

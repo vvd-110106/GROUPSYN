@@ -3,6 +3,7 @@ package com.groupsync.modules.calendar;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.groupsync.common.response.ErrorResponse;
 import com.groupsync.config.AppProperties;
 import com.groupsync.exception.AppException;
 import com.groupsync.exception.ErrorCode;
@@ -67,11 +68,23 @@ public class CalendarShareService {
 
     @Transactional
     public ShareResponse create(Long ownerId, CreateShareRequest request) {
+        Instant now = clock.instant();
         Instant expiresAt = request.expiresAt();
         if (expiresAt != null) {
             expiresAt = expiresAt.truncatedTo(ChronoUnit.MILLIS);
-            if (!expiresAt.isAfter(clock.instant()) || expiresAt.isAfter(MAX_EXPIRY)) {
-                throw new AppException(ErrorCode.VALIDATION_ERROR, "Thời hạn liên kết không hợp lệ.");
+            if (!expiresAt.isAfter(now)) {
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Thời hạn liên kết phải sau thời điểm hiện tại.",
+                        List.of(new ErrorResponse.FieldErrorItem("expiresAt", "Thời hạn liên kết phải sau thời điểm hiện tại."))
+                );
+            }
+            if (expiresAt.isAfter(MAX_EXPIRY)) {
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Thời hạn liên kết vượt quá giới hạn lưu trữ cho phép.",
+                        List.of(new ErrorResponse.FieldErrorItem("expiresAt", "Thời hạn liên kết vượt quá giới hạn lưu trữ cho phép."))
+                );
             }
         }
 
@@ -79,6 +92,7 @@ public class CalendarShareService {
         share.setUser(users.getReferenceById(ownerId));
         share.setPermission(request.permission());
         share.setExpiresAt(expiresAt);
+        share.setCreatedAt(now.truncatedTo(ChronoUnit.MILLIS));
         // Cần ID do MySQL cấp để tái tạo link khi chủ lịch tải lại danh sách mà vẫn chỉ lưu hash.
         share.setTokenHash(sha256(UUID.randomUUID().toString()));
         shares.save(share);
@@ -89,10 +103,17 @@ public class CalendarShareService {
 
     @Transactional
     public void revoke(Long ownerId, Long shareId) {
+        if (shareId == null || shareId <= 0) {
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Mã liên kết chia sẻ không hợp lệ.",
+                    List.of(new ErrorResponse.FieldErrorItem("id", "Mã liên kết chia sẻ phải là số nguyên dương."))
+            );
+        }
         CalendarShareEntity share = shares.findByIdAndUserId(shareId, ownerId)
                 .orElseThrow(CalendarShareService::notFound);
         if (share.getRevokedAt() == null) {
-            share.setRevokedAt(clock.instant());
+            share.setRevokedAt(clock.instant().truncatedTo(ChronoUnit.MILLIS));
         }
     }
 

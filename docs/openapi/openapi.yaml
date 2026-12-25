@@ -35,12 +35,13 @@ components:
             actualUsagePercent: { type: number, nullable: true, minimum: 0, description: 'Tỷ lệ tổng chi tiêu thực tế trên hạn mức (%), làm tròn HALF_UP đến hai chữ số thập phân. Bằng null nếu hạn mức bằng 0.' }
     ErrorResponse:
       type: object
+      description: 'Cấu trúc lỗi chuẩn toàn hệ thống cho các mã HTTP 400/401/403/404/405/409/410/415/429/500/503 (không trả stack trace hay chi tiết nội bộ).'
       properties:
         success: { type: boolean, example: false }
         error:
           type: object
           properties:
-            code: { type: string, example: VALIDATION_ERROR }
+            code: { type: string, example: VALIDATION_ERROR, description: 'Mã lỗi chuẩn gồm VALIDATION_ERROR (400), UNAUTHORIZED/TOKEN_EXPIRED (401), ACCOUNT_LOCKED/FORBIDDEN (403), NOT_FOUND (404), METHOD_NOT_ALLOWED (405), CONFLICT/POLL_CLOSED (409), SHARE_EXPIRED/SHARE_REVOKED (410), UNSUPPORTED_MEDIA_TYPE (415), RATE_LIMITED/AI_QUOTA_EXCEEDED (429), EXTERNAL_SERVICE_UNAVAILABLE (503), INTERNAL_ERROR (500).' }
             message: { type: string }
             fieldErrors:
               type: array
@@ -128,17 +129,17 @@ paths:
   /events/check-conflicts:
     post: { tags: [Conflict], summary: Kiểm tra xung đột cho sự kiện đơn hoặc toàn bộ buổi của chuỗi lặp (hỗ trợ excludeEventId và excludeRecurrenceRuleId) và đề xuất khung giờ tương lai thay thế, security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Thiếu trường bắt buộc hoặc khung giờ không hợp lệ } } }
   /shares:
-    get: { tags: [Sharing], summary: Danh sách link chia sẻ lịch, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-    post: { tags: [Sharing], summary: Tạo link chia sẻ lịch (FREE_BUSY / READ_DETAILS), security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
+    get: { tags: [Sharing], summary: Danh sách link chia sẻ lịch (Cache-Control no-store), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '401': { description: Chưa xác thực } } }
+    post: { tags: [Sharing], summary: Tạo link chia sẻ lịch (FREE_BUSY / READ_DETAILS, expiresAt tùy chọn > now theo Clock UTC), security: [{ bearerAuth: [] }], responses: { '201': { description: Created }, '400': { description: Quyền hiển thị hoặc thời hạn liên kết không hợp lệ }, '401': { description: Chưa xác thực }, '415': { description: Content-Type không phải application/json (UNSUPPORTED_MEDIA_TYPE) } } }
   /shares/{id}:
-    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
-    delete: { tags: [Sharing], summary: Thu hồi liên kết, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    delete: { tags: [Sharing], summary: Thu hồi liên kết (idempotent cho chủ sở hữu), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Mã liên kết không hợp lệ }, '401': { description: Chưa xác thực }, '404': { description: Không tìm thấy liên kết thuộc tài khoản hiện tại } } }
   /public/shares/{token}:
     parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
-    get: { tags: [Sharing], summary: Xem lịch chia sẻ công khai, responses: { '200': { description: OK } } }
+    get: { tags: [Sharing], summary: Xem lịch chia sẻ công khai (Cache-Control no-store, ẩn chi tiết khi FREE_BUSY), responses: { '200': { description: OK }, '404': { description: Token sai định dạng hoặc không tồn tại }, '410': { description: SHARE_REVOKED hoặc SHARE_EXPIRED } } }
   /public/shares/{token}/ics:
     parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
-    get: { tags: [Sharing], summary: Xuất lịch chuẩn iCalendar (.ics), responses: { '200': { description: text/calendar } } }
+    get: { tags: [Sharing], summary: Xuất lịch chuẩn iCalendar (.ics, Cache-Control no-store, tuân thủ quyền FREE_BUSY/READ_DETAILS), responses: { '200': { description: text/calendar }, '404': { description: Token sai định dạng hoặc không tồn tại }, '410': { description: SHARE_REVOKED hoặc SHARE_EXPIRED } } }
   /groups:
     get: { tags: [Groups], summary: Danh sách nhóm tham gia, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
     post: { tags: [Groups], summary: Tạo nhóm mới, security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
@@ -252,19 +253,21 @@ paths:
   /notifications:
     get:
       tags: [Notification]
-      summary: Danh sách thông báo của tài khoản hiện tại, mới nhất trước
+      summary: Danh sách thông báo của tài khoản hiện tại, mới nhất trước (Cache-Control no-store)
       security: [{ bearerAuth: [] }]
       parameters:
-        - { name: unreadOnly, in: query, schema: { type: boolean, default: false } }
+        - { name: unreadOnly, in: query, schema: { type: boolean, default: false }, description: 'Chỉ chấp nhận true hoặc false (để trống mặc định false)' }
         - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
         - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
       responses:
-        '200': { description: 'Dữ liệu gồm items, unreadCount trên toàn hộp thư, totalItems và hasNext.' }
+        '200': { description: 'Dữ liệu gồm items, unreadCount (>= 0) trên toàn hộp thư, totalItems và hasNext.' }
+        '400': { description: Phân trang tràn offset/ngoài biên hoặc tham số unreadOnly không hợp lệ }
+        '401': { description: Chưa xác thực }
   /notifications/{id}/read:
-    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
-    patch: { tags: [Notification], summary: Đánh dấu đã đọc, security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '404': { description: Không tìm thấy thông báo của người dùng } } }
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    patch: { tags: [Notification], summary: Đánh dấu đã đọc (idempotent), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Mã thông báo không hợp lệ (<= 0 hoặc sai kiểu) }, '401': { description: Chưa xác thực }, '404': { description: Không tìm thấy thông báo của người dùng } } }
   /notifications/read-all:
-    patch: { tags: [Notification], summary: Đánh dấu tất cả thông báo của tài khoản hiện tại đã đọc, security: [{ bearerAuth: [] }], responses: { '200': { description: Số thông báo đã cập nhật } } }
+    patch: { tags: [Notification], summary: Đánh dấu tất cả thông báo chưa đọc của tài khoản hiện tại đã đọc, security: [{ bearerAuth: [] }], responses: { '200': { description: Số thông báo thực sự chuyển sang đã đọc }, '401': { description: Chưa xác thực } } }
   /feedbacks:
     post:
       tags: [Feedbacks]
@@ -286,15 +289,15 @@ paths:
   /admin/dashboard:
     get: { tags: [Admin], summary: 'Thống kê tổng quan hệ thống và xu hướng 7 ngày UTC gần nhất', security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
   /admin/users:
-    get: { tags: [Admin], summary: 'Danh sách người dùng có tìm kiếm, lọc, phân trang', security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    get: { tags: [Admin], summary: 'Danh sách người dùng có tìm kiếm (<= 255 ký tự), lọc, sắp xếp và phân trang (size 1..100, chống tràn offset)', security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Tham số tìm kiếm, lọc hoặc phân trang không hợp lệ }, '401': { description: Chưa xác thực }, '403': { description: Không có quyền ADMIN } } }
   /admin/health/ping:
     get: { tags: [Admin], summary: Kiểm tra quyền quản trị, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
   /admin/users/{id}:
-    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
-    get: { tags: [Admin], summary: Đọc chi tiết tài khoản, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    get: { tags: [Admin], summary: Đọc chi tiết tài khoản, security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Mã người dùng không hợp lệ }, '404': { description: Không tìm thấy người dùng } } }
   /admin/users/{id}/status:
-    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
-    patch: { tags: [Admin], summary: Khóa hoặc mở khóa người dùng kèm lý do bắt buộc và audit log, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    patch: { tags: [Admin], summary: Khóa hoặc mở khóa người dùng kèm lý do bắt buộc (<= 500 ký tự), chống khóa admin cuối/tự khóa và ghi audit log, security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Mã người dùng, trạng thái hoặc lý do không hợp lệ }, '403': { description: Không đủ quyền, không thể khóa admin cuối hoặc tự khóa bản thân }, '404': { description: Không tìm thấy người dùng }, '409': { description: Tài khoản đã ở trạng thái yêu cầu }, '415': { description: Content-Type không phải application/json (UNSUPPORTED_MEDIA_TYPE) } } }
   /admin/groups:
     get:
       tags: [Admin]
@@ -391,3 +394,4 @@ paths:
         '403': { description: Không có quyền ADMIN }
         '404': { description: Không tìm thấy phản hồi }
         '405': { description: Phương thức HTTP không được hỗ trợ (METHOD_NOT_ALLOWED) }
+        '415': { description: Content-Type không phải application/json (UNSUPPORTED_MEDIA_TYPE) }

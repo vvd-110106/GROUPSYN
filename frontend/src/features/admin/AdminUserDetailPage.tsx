@@ -17,9 +17,12 @@ import {
 } from '@/components/ui';
 import { ROUTES } from '@/constants/routes';
 import { adminApi } from '@/services/endpoints/admin.api';
+import { useAuthStore } from '@/stores/authStore';
 import type { AdminUserDto } from '@/types/admin';
 import type { NormalizedApiError } from '@/types/api';
-import { formatDateTime } from '@/utils/format';
+import { formatDateTimeInTimeZone, resolveDisplayTimeZone } from '@/utils/format';
+
+const MAX_REASON_LENGTH = 500;
 
 export function AdminUserDetailPage() {
   const { userId } = useParams();
@@ -27,9 +30,12 @@ export function AdminUserDetailPage() {
   const isValidId = Number.isInteger(id) && id > 0;
   const toast = useToast();
   const queryClient = useQueryClient();
+  const userTimeZone = useAuthStore((s) => s.user?.timezone);
+  const displayTimeZone = resolveDisplayTimeZone(userTimeZone);
 
   const [statusDialogOpen, setStatusDialogOpen] = useState(false);
   const [reason, setReason] = useState('');
+  const [reasonError, setReasonError] = useState('');
 
   const { data: user, isPending, error, refetch } = useQuery<AdminUserDto, NormalizedApiError>({
     queryKey: ['admin', 'user', id],
@@ -49,6 +55,7 @@ export function AdminUserDetailPage() {
       toast.show('Đã cập nhật trạng thái tài khoản người dùng!', 'success');
       setStatusDialogOpen(false);
       setReason('');
+      setReasonError('');
     },
   });
 
@@ -128,6 +135,7 @@ export function AdminUserDetailPage() {
               variant={user.status === 'ACTIVE' ? 'danger' : 'primary'}
               onClick={() => {
                 setReason('');
+                setReasonError('');
                 setStatusDialogOpen(true);
               }}
             >
@@ -152,7 +160,9 @@ export function AdminUserDetailPage() {
             </div>
             <div>
               <span className="text-xs text-[var(--color-text-secondary)]">Ngày tạo</span>
-              <div className="mt-0.5 font-semibold">{formatDateTime(user.createdAt)}</div>
+              <div className="mt-0.5 font-semibold">
+                {formatDateTimeInTimeZone(user.createdAt, displayTimeZone)}
+              </div>
             </div>
             <div>
               <span className="text-xs text-[var(--color-text-secondary)]">Lý do khóa (nếu có)</span>
@@ -170,7 +180,11 @@ export function AdminUserDetailPage() {
       {user && (
         <ConfirmDialog
           open={statusDialogOpen}
-          onClose={() => setStatusDialogOpen(false)}
+          onClose={() => {
+            setStatusDialogOpen(false);
+            setReason('');
+            setReasonError('');
+          }}
           title={
             user.status === 'ACTIVE'
               ? `Khóa tài khoản: ${user.fullName}`
@@ -185,20 +199,40 @@ export function AdminUserDetailPage() {
           variant={user.status === 'ACTIVE' ? 'danger' : 'primary'}
           formValues={[reason]}
           onConfirm={async () => {
-            if (!reason.trim()) throw new Error('Bắt buộc nhập lý do thay đổi trạng thái.');
+            const trimmed = reason.trim();
+            if (!trimmed) {
+              setReasonError('Bắt buộc nhập lý do thay đổi trạng thái.');
+              document.getElementById('admin-user-detail-reason')?.focus();
+              return false;
+            }
+            if (trimmed.length > MAX_REASON_LENGTH) {
+              setReasonError(`Lý do thay đổi trạng thái tối đa ${MAX_REASON_LENGTH} ký tự.`);
+              document.getElementById('admin-user-detail-reason')?.focus();
+              return false;
+            }
+            setReasonError('');
             await statusMutation.mutateAsync({
               nextStatus: user.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE',
-              reasonText: reason.trim(),
+              reasonText: trimmed,
             });
           }}
         >
-          <FormField label="Lý do thực hiện" htmlFor="admin-user-detail-reason" required>
+          <FormField
+            label="Lý do thực hiện"
+            htmlFor="admin-user-detail-reason"
+            required
+            error={reasonError}
+            hint={`${reason.trim().length}/${MAX_REASON_LENGTH} ký tự`}
+          >
             <Textarea
               id="admin-user-detail-reason"
               aria-label="Lý do thực hiện"
               rows={3}
               value={reason}
-              onChange={(e) => setReason(e.target.value)}
+              onChange={(e) => {
+                setReason(e.target.value);
+                if (reasonError) setReasonError('');
+              }}
               placeholder="Nhập lý do rõ ràng để lưu vào Audit Log..."
             />
           </FormField>

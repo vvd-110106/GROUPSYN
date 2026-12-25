@@ -5,6 +5,7 @@ import { Badge, Button, Card, EmptyState, Skeleton, useToast } from '@/component
 import { eventsApi } from '@/services/endpoints/events.api';
 import type { NormalizedApiError } from '@/types/api';
 import type { SharedCalendarDto } from '@/types/calendar';
+import { resolveDisplayTimeZone } from '@/utils/format';
 
 export function SharedCalendarPage() {
   const { token = '' } = useParams();
@@ -40,8 +41,9 @@ export function SharedCalendarPage() {
   const shared = calendar.data;
   const freeBusy = shared?.permission === 'FREE_BUSY';
   const unavailable = calendar.error?.status === 404 || calendar.error?.status === 410;
+  const displayTimeZone = shared ? resolveDisplayTimeZone(shared.timezone) : 'Asia/Ho_Chi_Minh';
   const formatTime = shared && new Intl.DateTimeFormat('vi-VN', {
-    dateStyle: 'short', timeStyle: 'short', timeZone: shared.timezone,
+    dateStyle: 'short', timeStyle: 'short', timeZone: displayTimeZone,
   });
 
   return (

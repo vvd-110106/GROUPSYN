@@ -1,5 +1,6 @@
 package com.groupsync.modules.admin;
 
+import com.groupsync.common.response.ErrorResponse;
 import com.groupsync.common.response.PageResponse;
 import com.groupsync.exception.AppException;
 import com.groupsync.exception.ErrorCode;
@@ -11,10 +12,13 @@ import com.groupsync.modules.group.entity.GroupEntity;
 import com.groupsync.modules.group.repository.GroupRepository;
 import com.groupsync.modules.user.entity.UserEntity;
 import com.groupsync.modules.user.repository.UserRepository;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -36,6 +40,10 @@ public class AdminOperationsService {
     private static final int MAX_ACTION_LENGTH = 80;
     private static final int MAX_TARGET_TYPE_LENGTH = 50;
     private static final int TREND_DAYS = 7;
+    // Biên kỹ thuật cột DATETIME(3) của MySQL (1000-01-01..9999-12-31) và giới hạn cửa sổ truy vấn tối đa 5 năm (1827 ngày tính cả 2 năm nhuận).
+    private static final Instant MIN_MYSQL_DATETIME_UTC = Instant.parse("1000-01-01T00:00:00Z");
+    private static final Instant MAX_MYSQL_DATETIME_UTC = Instant.parse("9999-12-31T23:59:59.999Z");
+    private static final Duration MAX_QUERY_SPAN = Duration.ofDays(1827);
     private static final DateTimeFormatter TREND_DATE_FORMAT = DateTimeFormatter.ofPattern("dd/MM");
     private static final Set<String> GROUP_SORT_FIELDS = Set.of("createdAt", "name", "status", "memberCount");
     private static final Set<String> AUDIT_SORT_FIELDS = Set.of("createdAt", "action", "targetType");
@@ -45,19 +53,22 @@ public class AdminOperationsService {
     private final AiUsageLogRepository aiUsageLogs;
     private final PilotFeedbackRepository pilotFeedbacks;
     private final AuditLogRepository auditLogs;
+    private final Clock clock;
 
     public AdminOperationsService(
             UserRepository users,
             GroupRepository groups,
             AiUsageLogRepository aiUsageLogs,
             PilotFeedbackRepository pilotFeedbacks,
-            AuditLogRepository auditLogs
+            AuditLogRepository auditLogs,
+            Clock clock
     ) {
         this.users = users;
         this.groups = groups;
         this.aiUsageLogs = aiUsageLogs;
         this.pilotFeedbacks = pilotFeedbacks;
         this.auditLogs = auditLogs;
+        this.clock = clock;
     }
 
     public AdminDashboardSummary getDashboard() {
@@ -68,7 +79,7 @@ public class AdminOperationsService {
         long newFeedbackCount = pilotFeedbacks.countByStatus(PilotFeedbackEntity.Status.NEW);
 
         // Tính đủ 7 mốc ngày UTC liên tiếp (từ 6 ngày trước đến hết hôm nay) để khớp đồng hồ quota AI và chống lệch múi giờ.
-        LocalDate todayUtc = LocalDate.now(ZoneOffset.UTC);
+        LocalDate todayUtc = LocalDate.now(clock.withZone(ZoneOffset.UTC));
         LocalDate firstDayUtc = todayUtc.minusDays(TREND_DAYS - 1L);
         Instant[] boundaries = new Instant[TREND_DAYS + 1];
         for (int i = 0; i <= TREND_DAYS; i++) {
@@ -132,6 +143,13 @@ public class AdminOperationsService {
     }
 
     public AdminGroupMetadata getGroupDetail(Long groupId) {
+        if (groupId == null || groupId <= 0) {
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Mã nhóm không hợp lệ",
+                    List.of(new ErrorResponse.FieldErrorItem("id", "Mã nhóm phải là số nguyên dương"))
+            );
+        }
         GroupRepository.GroupMetadataRow row = groups.findAdminMetadataById(groupId)
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy nhóm"));
         return toGroupMetadata(row);
@@ -149,12 +167,7 @@ public class AdminOperationsService {
             String sort
     ) {
         validatePagination(page, size);
-        if (fromUtc != null && toInclusiveUtc != null && fromUtc.isAfter(toInclusiveUtc)) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Thời gian bắt đầu không được sau thời gian kết thúc");
-        }
-        if (fromUtc != null && toExclusiveUtc != null && !fromUtc.isBefore(toExclusiveUtc)) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Thời gian bắt đầu không được sau thời gian kết thúc");
-        }
+        validateHistoricalDateRange(fromUtc, toInclusiveUtc, toExclusiveUtc, clock.instant());
 
         String normalizedAction = normalizeCodeFilter(action, MAX_ACTION_LENGTH, "Mã hành động lọc tối đa 80 ký tự");
         String normalizedTargetType = normalizeCodeFilter(targetType, MAX_TARGET_TYPE_LENGTH, "Loại đối tượng lọc tối đa 50 ký tự");
@@ -185,10 +198,95 @@ public class AdminOperationsService {
 
     private static void validatePagination(int page, int size) {
         if (page < 0) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Số trang không hợp lệ");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Số trang không hợp lệ",
+                    List.of(new ErrorResponse.FieldErrorItem("page", "Số trang phải lớn hơn hoặc bằng 0"))
+            );
         }
         if (size < 1 || size > MAX_PAGE_SIZE) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Kích thước trang phải từ 1 đến 100");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Kích thước trang phải từ 1 đến 100",
+                    List.of(new ErrorResponse.FieldErrorItem("size", "Kích thước trang phải từ 1 đến 100"))
+            );
+        }
+        if ((long) page * size > Integer.MAX_VALUE) {
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Phân trang vượt quá giới hạn cho phép",
+                    List.of(new ErrorResponse.FieldErrorItem("page", "Vị trí trang vượt quá giới hạn cho phép"))
+            );
+        }
+    }
+
+    // Nhật ký kiểm toán chỉ phục vụ tra cứu lịch sử: giữ biên kỹ thuật DATETIME(3), chặn mốc tương lai vượt biên ngày hiện tại và khoảng > 5 năm.
+    private static void validateHistoricalDateRange(
+            Instant fromUtc,
+            Instant toInclusiveUtc,
+            Instant toExclusiveUtc,
+            Instant now
+    ) {
+        // Cận trên cho ISO-8601 `to` là cuối ngày hiện tại tại múi giờ người dùng (tối đa +24h kể từ now); `from` date-only theo UTC+14 tối đa +14h.
+        Instant maxFromFallback = now.plus(14, ChronoUnit.HOURS);
+        Instant maxToIso = now.plus(24, ChronoUnit.HOURS);
+        Instant maxToDateOnly = now.plus(38, ChronoUnit.HOURS);
+        if (fromUtc != null) {
+            if (fromUtc.isBefore(MIN_MYSQL_DATETIME_UTC) || fromUtc.isAfter(MAX_MYSQL_DATETIME_UTC)) {
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Mốc thời gian bắt đầu nằm ngoài phạm vi hợp lệ",
+                        List.of(new ErrorResponse.FieldErrorItem("from", "Mốc thời gian bắt đầu nằm ngoài phạm vi hợp lệ"))
+                );
+            }
+            if (fromUtc.isAfter(maxFromFallback)) {
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Thời gian bắt đầu tra cứu lịch sử không được ở tương lai",
+                        List.of(new ErrorResponse.FieldErrorItem("from", "Không thể chọn thời gian bắt đầu ở tương lai"))
+                );
+            }
+        }
+        Instant effectiveEnd = toInclusiveUtc != null
+                ? toInclusiveUtc
+                : (toExclusiveUtc != null ? toExclusiveUtc.minusMillis(1) : null);
+        if (effectiveEnd != null) {
+            if (effectiveEnd.isBefore(MIN_MYSQL_DATETIME_UTC) || effectiveEnd.isAfter(MAX_MYSQL_DATETIME_UTC)) {
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Mốc thời gian kết thúc nằm ngoài phạm vi hợp lệ",
+                        List.of(new ErrorResponse.FieldErrorItem("to", "Mốc thời gian kết thúc nằm ngoài phạm vi hợp lệ"))
+                );
+            }
+            Instant upperLimit = toInclusiveUtc != null ? maxToIso : maxToDateOnly;
+            if (effectiveEnd.isAfter(upperLimit)) {
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Thời gian kết thúc tra cứu lịch sử không được ở tương lai",
+                        List.of(new ErrorResponse.FieldErrorItem("to", "Không thể chọn thời gian kết thúc ở tương lai"))
+                );
+            }
+        }
+        if (fromUtc != null && toInclusiveUtc != null && fromUtc.isAfter(toInclusiveUtc)) {
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Thời gian bắt đầu không được sau thời gian kết thúc",
+                    List.of(new ErrorResponse.FieldErrorItem("from", "Thời gian bắt đầu không được sau thời gian kết thúc"))
+            );
+        }
+        if (fromUtc != null && toExclusiveUtc != null && !fromUtc.isBefore(toExclusiveUtc)) {
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Thời gian bắt đầu không được sau thời gian kết thúc",
+                    List.of(new ErrorResponse.FieldErrorItem("from", "Thời gian bắt đầu không được sau thời gian kết thúc"))
+            );
+        }
+        if (fromUtc != null && effectiveEnd != null && Duration.between(fromUtc, effectiveEnd).compareTo(MAX_QUERY_SPAN) > 0) {
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Khoảng thời gian tra cứu tối đa là 5 năm",
+                    List.of(new ErrorResponse.FieldErrorItem("to", "Khoảng thời gian tra cứu tối đa là 5 năm"))
+            );
         }
     }
 

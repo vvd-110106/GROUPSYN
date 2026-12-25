@@ -423,13 +423,18 @@ test('T86 + DX-FE-01 trên Spring Boot và MySQL thật: 4 màn hình Admin, RBA
   expect((await emptyRangePromise).status()).toBe(200);
   await expect(page.getByText('Không tìm thấy nhật ký phù hợp')).toBeVisible();
 
-  // Kiểm tra lỗi 400 thật từ backend khi tham số URL ngày sai định dạng
-  const badDatePromise = page.waitForResponse((resp) =>
-    matchesParams(resp, '/admin/audit-logs', { from: 'invalid-date' }),
-  );
+  // Kiểm tra cả API backend (400) lẫn phản hồi sớm trên UI khi tham số URL ngày sai định dạng
+  const badDateApi = await request.get(`${apiBase}/admin/audit-logs`, {
+    headers: { Authorization: `Bearer ${adminSession.accessToken}` },
+    params: { from: 'invalid-date' },
+  });
+  expect(badDateApi.status()).toBe(400);
+  const badDateBody = (await badDateApi.json()) as { error: { code: string; message: string } };
+  expect(badDateBody.error.code).toBe('VALIDATION_ERROR');
+  expect(badDateBody.error.message).toContain('Mốc thời gian truy vấn không hợp lệ');
+
   await page.goto('/admin/audit-logs?from=invalid-date');
-  expect((await badDatePromise).status()).toBe(400);
-  await expect(page.getByText('Mốc thời gian truy vấn không hợp lệ')).toBeVisible();
+  await expect(page.getByText('Ngày bắt đầu không đúng định dạng hoặc không tồn tại.')).toBeVisible();
 
   // 7. Kiểm tra Dark mode + không tràn ngang trên các màn hình chính
   await page.getByRole('button', { name: /chuyển giao diện sáng tối/i }).click();

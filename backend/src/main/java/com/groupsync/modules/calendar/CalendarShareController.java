@@ -8,6 +8,7 @@ import com.groupsync.modules.calendar.CalendarShareService.SharedCalendar;
 import com.groupsync.modules.calendar.CalendarShareService.ShareResponse;
 import com.groupsync.security.UserPrincipal;
 import jakarta.validation.Valid;
+import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.CacheControl;
@@ -23,7 +24,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -31,27 +31,35 @@ import org.springframework.web.bind.annotation.RestController;
 public class CalendarShareController {
 
     private final CalendarShareService shares;
+    private final Clock clock;
 
-    public CalendarShareController(CalendarShareService shares) {
+    public CalendarShareController(CalendarShareService shares, Clock clock) {
         this.shares = shares;
+        this.clock = clock;
     }
 
     @GetMapping("/shares")
-    public ApiResponse<List<ShareResponse>> list(@AuthenticationPrincipal UserPrincipal principal) {
-        return ApiResponse.ok(shares.list(principal.userId()));
+    public ResponseEntity<ApiResponse<List<ShareResponse>>> list(@AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(ApiResponse.ok(shares.list(principal.userId())));
     }
 
     @PostMapping("/shares")
-    @ResponseStatus(HttpStatus.CREATED)
-    public ApiResponse<ShareResponse> create(@AuthenticationPrincipal UserPrincipal principal,
-                                             @Valid @RequestBody CreateShareRequest request) {
-        return ApiResponse.ok(shares.create(principal.userId(), request), "Đã tạo liên kết chia sẻ lịch.");
+    public ResponseEntity<ApiResponse<ShareResponse>> create(@AuthenticationPrincipal UserPrincipal principal,
+                                                             @Valid @RequestBody CreateShareRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .cacheControl(CacheControl.noStore())
+                .body(ApiResponse.ok(shares.create(principal.userId(), request), "Đã tạo liên kết chia sẻ lịch."));
     }
 
     @DeleteMapping("/shares/{id}")
-    public ApiResponse<Map<String, Long>> revoke(@AuthenticationPrincipal UserPrincipal principal, @PathVariable Long id) {
+    public ResponseEntity<ApiResponse<Map<String, Long>>> revoke(@AuthenticationPrincipal UserPrincipal principal,
+                                                                 @PathVariable Long id) {
         shares.revoke(principal.userId(), id);
-        return ApiResponse.ok(Map.of("revokedId", id), "Đã thu hồi liên kết chia sẻ lịch.");
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(ApiResponse.ok(Map.of("revokedId", id), "Đã thu hồi liên kết chia sẻ lịch."));
     }
 
     @GetMapping("/public/shares/{token}")
@@ -66,6 +74,6 @@ public class CalendarShareController {
                 .contentType(new MediaType("text", "calendar", UTF_8))
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
                         .filename("groupsync-shared-calendar.ics").build().toString())
-                .body(CalendarIcs.write(shares.read(token)).getBytes(UTF_8));
+                .body(CalendarIcs.write(shares.read(token), clock.instant()).getBytes(UTF_8));
     }
 }

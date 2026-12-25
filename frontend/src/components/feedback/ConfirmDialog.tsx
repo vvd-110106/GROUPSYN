@@ -53,7 +53,10 @@ export function ConfirmDialog({
     setLoading(true);
     setError('');
     try {
-      await onConfirm();
+      const result = await onConfirm();
+      if (result === false) {
+        return;
+      }
       handleClose();
     } catch (reason) {
       const message = typeof reason === 'object' && reason && 'message' in reason ? reason.message : '';

@@ -21,7 +21,7 @@ import { notificationsApi } from '@/services/endpoints/notifications.api';
 import { useAuthStore } from '@/stores/authStore';
 import { useNotifications } from './useNotifications';
 import type { NotificationDto, NotificationType } from '@/types/notification';
-import { formatDateTime } from '@/utils/format';
+import { formatDateTimeInTimeZone, resolveDisplayTimeZone } from '@/utils/format';
 
 const TYPE_META: Record<
   NotificationType,
@@ -94,6 +94,8 @@ export function NotificationsPage() {
 }
 
 function Inbox() {
+  const userTimeZone = useAuthStore((state) => state.user?.timezone);
+  const displayTimeZone = resolveDisplayTimeZone(userTimeZone);
   const [filter, setFilter] = useState('all');
   const [detailTarget, setDetailTarget] = useState<NotificationDto | null>(null);
   const { query, queryKey, items, unreadCount, total, markRead, markAllRead, openNotification } = useNotifications();
@@ -129,7 +131,7 @@ function Inbox() {
 
   function handleOpenDetail(n: NotificationDto) {
     setDetailTarget(n);
-    if (!n.read) {
+    if (!n.read && !markRead.isPending) {
       markRead.mutate(n.id, {
         onSuccess: () => setDetailTarget((current) => current?.id === n.id ? { ...n, read: true } : current),
       });
@@ -234,7 +236,7 @@ function Inbox() {
                       {n.body}
                     </p>
                     <p className="mt-1 text-[11px] text-[var(--color-text-muted)] tabular-nums">
-                      {formatDateTime(n.createdAt)}
+                      {formatDateTimeInTimeZone(n.createdAt, displayTimeZone)}
                     </p>
                   </div>
                 </div>
@@ -281,7 +283,7 @@ function Inbox() {
                 {(TYPE_META[detailTarget.type] || TYPE_META.SYSTEM).label}
               </Badge>
               <span className="text-xs text-[var(--color-text-muted)] tabular-nums">
-                {formatDateTime(detailTarget.createdAt)}
+                {formatDateTimeInTimeZone(detailTarget.createdAt, displayTimeZone)}
               </span>
             </div>
             <p className="text-sm [overflow-wrap:anywhere] leading-relaxed text-[var(--color-text-secondary)]">

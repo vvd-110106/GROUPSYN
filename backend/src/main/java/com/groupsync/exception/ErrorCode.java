@@ -10,6 +10,7 @@ public enum ErrorCode {
     FORBIDDEN(HttpStatus.FORBIDDEN, "Bạn không có quyền thực hiện thao tác này"),
     NOT_FOUND(HttpStatus.NOT_FOUND, "Không tìm thấy tài nguyên yêu cầu"),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "Phương thức HTTP không được hỗ trợ cho đường dẫn này"),
+    UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Định dạng dữ liệu gửi lên không được hỗ trợ"),
     INVITE_EXPIRED(HttpStatus.GONE, "Liên kết mời đã hết hạn."),
     INVITE_REVOKED(HttpStatus.GONE, "Liên kết mời đã bị thu hồi."),
     INVITE_EXHAUSTED(HttpStatus.GONE, "Liên kết mời đã hết lượt sử dụng."),

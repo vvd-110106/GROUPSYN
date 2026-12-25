@@ -1,17 +1,20 @@
 package com.groupsync.modules.admin;
 
 import com.groupsync.common.response.ApiResponse;
+import com.groupsync.common.response.ErrorResponse;
 import com.groupsync.common.response.PageResponse;
 import com.groupsync.exception.AppException;
 import com.groupsync.exception.ErrorCode;
 import com.groupsync.modules.group.entity.GroupEntity;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
+import java.util.List;
 import java.util.Locale;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
@@ -28,10 +31,14 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Admin", description = "Thống kê tổng quan, metadata nhóm chỉ đọc và nhật ký kiểm toán")
 public class AdminOperationsController {
 
-    private final AdminOperationsService adminOperationsService;
+    private static final ZoneOffset MAX_IANA_OFFSET = ZoneOffset.ofHours(14);
 
-    public AdminOperationsController(AdminOperationsService adminOperationsService) {
+    private final AdminOperationsService adminOperationsService;
+    private final Clock clock;
+
+    public AdminOperationsController(AdminOperationsService adminOperationsService, Clock clock) {
         this.adminOperationsService = adminOperationsService;
+        this.clock = clock;
     }
 
     @GetMapping("/dashboard")
@@ -86,8 +93,9 @@ public class AdminOperationsController {
             @RequestParam(required = false) String to,
             @RequestParam(required = false) String sort
     ) {
-        Instant fromUtc = parseFromUtc(from);
-        ToBoundary toBoundary = parseToBoundary(to);
+        Instant now = clock.instant();
+        Instant fromUtc = parseFromUtc(from, now);
+        ToBoundary toBoundary = parseToBoundary(to, now);
         PageResponse<AdminOperationsService.AdminAuditLogItem> result = adminOperationsService.listAuditLogs(
                 page,
                 size,
@@ -111,29 +119,61 @@ public class AdminOperationsController {
         try {
             return GroupEntity.Status.valueOf(raw.strip().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Trạng thái nhóm lọc không hợp lệ");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Trạng thái nhóm lọc không hợp lệ",
+                    List.of(new ErrorResponse.FieldErrorItem("status", "Trạng thái nhóm lọc không hợp lệ"))
+            );
         }
     }
 
     // Chấp nhận cả mốc ISO-8601 có múi giờ và ngày YYYY-MM-DD (quy đổi về đầu ngày UTC 00:00:00Z).
-    private static Instant parseFromUtc(String raw) {
+    private static Instant parseFromUtc(String raw, Instant now) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
         String trimmed = raw.strip();
         try {
-            return OffsetDateTime.parse(trimmed).toInstant();
+            Instant parsed = OffsetDateTime.parse(trimmed).toInstant();
+            if (parsed.isAfter(now)) {
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Thời gian bắt đầu tra cứu lịch sử không được ở tương lai",
+                        List.of(new ErrorResponse.FieldErrorItem("from", "Không thể chọn thời gian bắt đầu ở tương lai"))
+                );
+            }
+            return parsed;
         } catch (DateTimeParseException ignored) {
             try {
-                return LocalDate.parse(trimmed).atStartOfDay().toInstant(ZoneOffset.UTC);
+                LocalDate parsed = LocalDate.parse(trimmed);
+                if (parsed.getYear() < 1000 || parsed.getYear() > 9998) {
+                    throw new AppException(
+                            ErrorCode.VALIDATION_ERROR,
+                            "Mốc thời gian truy vấn nằm ngoài phạm vi hợp lệ",
+                            List.of(new ErrorResponse.FieldErrorItem("from", "Mốc thời gian nằm ngoài phạm vi hợp lệ"))
+                    );
+                }
+                // UTC+14 là múi giờ IANA lớn nhất; mọi ngày lớn hơn hôm nay tại UTC+14 chắc chắn là ngày tương lai ở mọi nơi.
+                if (parsed.isAfter(LocalDate.ofInstant(now, MAX_IANA_OFFSET))) {
+                    throw new AppException(
+                            ErrorCode.VALIDATION_ERROR,
+                            "Thời gian bắt đầu tra cứu lịch sử không được ở tương lai",
+                            List.of(new ErrorResponse.FieldErrorItem("from", "Không thể chọn ngày bắt đầu ở tương lai"))
+                    );
+                }
+                return parsed.atStartOfDay().toInstant(ZoneOffset.UTC);
             } catch (DateTimeParseException ex) {
-                throw new AppException(ErrorCode.VALIDATION_ERROR, "Mốc thời gian truy vấn không hợp lệ");
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Mốc thời gian truy vấn không hợp lệ",
+                        List.of(new ErrorResponse.FieldErrorItem("from", "Định dạng ngày/giờ không hợp lệ"))
+                );
             }
         }
     }
 
     // Với ngày YYYY-MM-DD dùng biên trên nửa mở (< đầu ngày kế tiếp UTC) để không mất bản ghi sát cuối ngày; ISO-8601 giữ nguyên ngữ nghĩa <=.
-    private static ToBoundary parseToBoundary(String raw) {
+    private static ToBoundary parseToBoundary(String raw, Instant now) {
         if (raw == null || raw.isBlank()) {
             return new ToBoundary(null, null);
         }
@@ -142,10 +182,29 @@ public class AdminOperationsController {
             return new ToBoundary(OffsetDateTime.parse(trimmed).toInstant(), null);
         } catch (DateTimeParseException ignored) {
             try {
-                Instant nextDayStartUtc = LocalDate.parse(trimmed).plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+                LocalDate parsed = LocalDate.parse(trimmed);
+                if (parsed.getYear() < 1000 || parsed.getYear() > 9998) {
+                    throw new AppException(
+                            ErrorCode.VALIDATION_ERROR,
+                            "Mốc thời gian truy vấn nằm ngoài phạm vi hợp lệ",
+                            List.of(new ErrorResponse.FieldErrorItem("to", "Mốc thời gian nằm ngoài phạm vi hợp lệ"))
+                    );
+                }
+                if (parsed.isAfter(LocalDate.ofInstant(now, MAX_IANA_OFFSET))) {
+                    throw new AppException(
+                            ErrorCode.VALIDATION_ERROR,
+                            "Thời gian kết thúc tra cứu lịch sử không được ở tương lai",
+                            List.of(new ErrorResponse.FieldErrorItem("to", "Không thể chọn ngày kết thúc ở tương lai"))
+                    );
+                }
+                Instant nextDayStartUtc = parsed.plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC);
                 return new ToBoundary(null, nextDayStartUtc);
             } catch (DateTimeParseException ex) {
-                throw new AppException(ErrorCode.VALIDATION_ERROR, "Mốc thời gian truy vấn không hợp lệ");
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Mốc thời gian truy vấn không hợp lệ",
+                        List.of(new ErrorResponse.FieldErrorItem("to", "Định dạng ngày/giờ không hợp lệ"))
+                );
             }
         }
     }

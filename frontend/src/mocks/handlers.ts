@@ -26,6 +26,18 @@ const mockResetCodes = new Map<string, number>();
 const mockResetTokens = new Map<string, number>();
 const mockEventIdempotency = new Map<string, { payloadHash: string; eventId: number }>();
 const mockSeriesDeletedFlags = new Set<number>();
+const mockRevokedShareTokens = new Set<string>();
+const MAX_MOCK_OFFSET = 2_147_483_647;
+const MIN_HISTORY_UTC_MS = Date.parse('1000-01-01T00:00:00Z');
+const MAX_HISTORY_SPAN_MS = 1827 * 86_400_000;
+
+function checkUnsupportedMediaType(request: Request) {
+  const contentType = request.headers.get('content-type');
+  if (contentType && !contentType.toLowerCase().includes('application/json')) {
+    return fail('UNSUPPORTED_MEDIA_TYPE', 'Định dạng dữ liệu gửi lên không được hỗ trợ', 415);
+  }
+  return null;
+}
 
 function hashMockEventPayload(body: Omit<CalendarEventDto, 'id'>): string {
   return JSON.stringify({
@@ -173,6 +185,8 @@ function fail(
 }
 
 async function handleCreateFeedback(request: Request) {
+  const mediaErr = checkUnsupportedMediaType(request);
+  if (mediaErr) return mediaErr;
   const body = (await request.json()) as {
     category?: PilotFeedbackDto['category'];
     rating?: number | null;
@@ -215,6 +229,9 @@ async function handleCreateFeedback(request: Request) {
 }
 
 function readMockCalendarShare(token: string) {
+  if (mockRevokedShareTokens.has(token)) {
+    return fail('SHARE_REVOKED', 'Liên kết chia sẻ lịch đã bị thu hồi.', 410);
+  }
   const share = mockDb.shares.find((item) => item.shareUrl.endsWith('/shared/' + token));
   if (!share) return fail('NOT_FOUND', 'Không tìm thấy liên kết chia sẻ lịch.', 404);
   if (share.expiresAt && new Date(share.expiresAt).getTime() <= Date.now()) {
@@ -253,6 +270,7 @@ function checkScenario(request: Request) {
   if (scenario === 'network') return HttpResponse.error();
   if (scenario === '401') return fail('TOKEN_EXPIRED', 'Phiên đăng nhập đã hết hạn', 401);
   if (scenario === '403') return fail('FORBIDDEN', 'Bạn không có quyền thực hiện thao tác này', 403);
+  if (scenario === '415') return fail('UNSUPPORTED_MEDIA_TYPE', 'Định dạng dữ liệu gửi lên không được hỗ trợ', 415);
   if (scenario === '429') return fail('AI_QUOTA_EXCEEDED', 'Đã hết hạn mức AI, đang dùng gợi ý dự phòng', 429);
   if (scenario === '500') return fail('INTERNAL_ERROR', 'Đã xảy ra lỗi hệ thống', 500);
   return null;
@@ -991,13 +1009,30 @@ export const handlers = [
 
   http.get(`${API}/shares`, () => ok(mockDb.shares)),
   http.post(`${API}/shares`, async ({ request }) => {
-    const body = (await request.json()) as { permission: 'FREE_BUSY' | 'READ_DETAILS'; expiresAt?: string };
+    const mediaErr = checkUnsupportedMediaType(request);
+    if (mediaErr) return mediaErr;
+    const body = (await request.json()) as { permission?: string; expiresAt?: string | null };
+    if (body.permission !== 'FREE_BUSY' && body.permission !== 'READ_DETAILS') {
+      return fail('VALIDATION_ERROR', 'Vui lòng chọn quyền hiển thị hợp lệ.', 400, [
+        { field: 'permission', message: 'Quyền hiển thị phải là FREE_BUSY hoặc READ_DETAILS.' },
+      ]);
+    }
+    let expiresAt: string | undefined;
+    if (body.expiresAt != null && body.expiresAt !== '') {
+      const parsed = Date.parse(body.expiresAt);
+      if (Number.isNaN(parsed) || parsed <= Date.now()) {
+        return fail('VALIDATION_ERROR', 'Thời hạn liên kết phải sau thời điểm hiện tại.', 400, [
+          { field: 'expiresAt', message: 'Thời hạn liên kết phải sau thời điểm hiện tại.' },
+        ]);
+      }
+      expiresAt = new Date(parsed).toISOString();
+    }
     const token = Math.random().toString(36).slice(2, 10);
     const created: CalendarShareDto = {
       id: Date.now(),
       shareUrl: `${window.location.origin}/shared/${token}`,
       permission: body.permission,
-      expiresAt: body.expiresAt,
+      expiresAt,
       createdAt: new Date().toISOString(),
     };
     mockDb.shares.unshift(created);
@@ -1005,6 +1040,17 @@ export const handlers = [
   }),
   http.delete(`${API}/shares/:id`, ({ params }) => {
     const id = Number(params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return fail('VALIDATION_ERROR', 'Mã liên kết chia sẻ không hợp lệ.', 400, [
+        { field: 'id', message: 'Mã liên kết chia sẻ phải là số nguyên dương.' },
+      ]);
+    }
+    const found = mockDb.shares.find((s) => s.id === id);
+    if (!found) {
+      return fail('NOT_FOUND', 'Không tìm thấy liên kết chia sẻ lịch.', 404);
+    }
+    const token = found.shareUrl.split('/').at(-1);
+    if (token) mockRevokedShareTokens.add(token);
     mockDb.shares = mockDb.shares.filter((s) => s.id !== id);
     return ok({ revokedId: id }, 'Đã thu hồi liên kết chia sẻ');
   }),
@@ -1697,24 +1743,63 @@ export const handlers = [
 
   http.get(`${API}/notifications`, ({ request }) => {
     const params = new URL(request.url).searchParams;
-    const page = Number(params.get('page') ?? 0);
-    const size = Number(params.get('size') ?? 20);
+    const rawPage = params.get('page');
+    const rawSize = params.get('size');
+    const rawUnreadOnly = (params.get('unreadOnly') ?? '').trim().toLowerCase();
+    if (rawUnreadOnly && rawUnreadOnly !== 'true' && rawUnreadOnly !== 'false') {
+      return fail('VALIDATION_ERROR', 'Tham số unreadOnly chỉ chấp nhận giá trị true hoặc false.', 400, [
+        { field: 'unreadOnly', message: 'Chỉ chấp nhận true hoặc false.' },
+      ]);
+    }
+    const page = rawPage === null || rawPage === '' ? 0 : Number(rawPage);
+    const size = rawSize === null || rawSize === '' ? 20 : Number(rawSize);
+    if (!Number.isInteger(page) || page < 0) {
+      return fail('VALIDATION_ERROR', 'Số trang thông báo không hợp lệ.', 400, [
+        { field: 'page', message: 'Số trang phải lớn hơn hoặc bằng 0.' },
+      ]);
+    }
+    if (!Number.isInteger(size) || size < 1 || size > 100) {
+      return fail('VALIDATION_ERROR', 'Kích thước trang thông báo phải từ 1 đến 100.', 400, [
+        { field: 'size', message: 'Kích thước trang phải từ 1 đến 100.' },
+      ]);
+    }
+    if (page * size > MAX_MOCK_OFFSET) {
+      return fail('VALIDATION_ERROR', 'Phân trang thông báo vượt quá giới hạn cho phép.', 400, [
+        { field: 'page', message: 'Vị trí trang vượt quá giới hạn cho phép.' },
+      ]);
+    }
     const unread = mockDb.notifications.filter((item) => !item.read);
-    const all = params.get('unreadOnly') === 'true' ? unread : mockDb.notifications;
-    return ok({ items: all.slice(page * size, (page + 1) * size), totalItems: all.length,
-      hasNext: (page + 1) * size < all.length, unreadCount: unread.length });
+    const all = rawUnreadOnly === 'true' ? unread : mockDb.notifications;
+    return ok({
+      items: all.slice(page * size, (page + 1) * size),
+      totalItems: all.length,
+      hasNext: (page + 1) * size < all.length,
+      unreadCount: unread.length,
+    });
   }),
   http.patch(`${API}/notifications/:id/read`, ({ params }) => {
     const id = Number(params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return fail('VALIDATION_ERROR', 'Mã thông báo không hợp lệ.', 400, [
+        { field: 'id', message: 'Mã thông báo phải là số nguyên dương.' },
+      ]);
+    }
     const n = mockDb.notifications.find((item) => item.id === id);
-    if (n) n.read = true;
-    return ok(n);
+    if (!n) {
+      return fail('NOT_FOUND', 'Không tìm thấy thông báo.', 404);
+    }
+    n.read = true;
+    return ok({ id });
   }),
   http.patch(`${API}/notifications/read-all`, () => {
+    let updated = 0;
     mockDb.notifications.forEach((n) => {
-      n.read = true;
+      if (!n.read) {
+        n.read = true;
+        updated += 1;
+      }
     });
-    return ok({ updated: mockDb.notifications.length });
+    return ok({ updated });
   }),
   http.delete(`${API}/notifications/:id`, ({ params }) => {
     const id = Number(params.id);
@@ -1778,7 +1863,21 @@ export const handlers = [
 
   http.get(`${API}/admin/users`, ({ request }) => {
     const url = new URL(request.url);
-    const search = (url.searchParams.get('search') || '').toLowerCase();
+    const rawPage = url.searchParams.get('page');
+    const rawSize = url.searchParams.get('size');
+    const page = rawPage === null ? 0 : Number(rawPage);
+    const size = rawSize === null ? 20 : Number(rawSize);
+    if (!Number.isInteger(page) || page < 0 || page * size > MAX_MOCK_OFFSET) {
+      return fail('VALIDATION_ERROR', 'Số trang không hợp lệ', 400);
+    }
+    if (!Number.isInteger(size) || size < 1 || size > 100) {
+      return fail('VALIDATION_ERROR', 'Kích thước trang phải từ 1 đến 100', 400);
+    }
+    const rawSearch = (url.searchParams.get('search') || '').trim();
+    if (rawSearch.length > 255) {
+      return fail('VALIDATION_ERROR', 'Từ khóa tìm kiếm tối đa 255 ký tự', 400);
+    }
+    const search = rawSearch.toLowerCase();
     const status = url.searchParams.get('status') || '';
     const role = url.searchParams.get('role') || '';
     const sort = url.searchParams.get('sort') || 'createdAt,desc';
@@ -1805,6 +1904,9 @@ export const handlers = [
 
   http.get(`${API}/admin/users/:id`, ({ params }) => {
     const id = Number(params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return fail('VALIDATION_ERROR', 'Mã người dùng không hợp lệ', 400);
+    }
     const user = mockDb.users.find((u) => u.id === id);
     if (!user) return fail('NOT_FOUND', 'Không tìm thấy người dùng', 404);
     return ok(user);
@@ -1812,26 +1914,47 @@ export const handlers = [
 
   http.patch(`${API}/admin/users/:id/status`, async ({ params, request }) => {
     const id = Number(params.id);
-    const body = (await request.json()) as { status: 'ACTIVE' | 'LOCKED'; reason?: string };
+    if (!Number.isInteger(id) || id <= 0) {
+      return fail('VALIDATION_ERROR', 'Mã người dùng không hợp lệ', 400);
+    }
+    const body = (await request.json()) as { status?: 'ACTIVE' | 'LOCKED'; reason?: string };
+    if (body.status !== 'ACTIVE' && body.status !== 'LOCKED') {
+      return fail('VALIDATION_ERROR', 'Vui lòng chọn trạng thái tài khoản', 400, [
+        { field: 'status', message: 'Trạng thái tài khoản không hợp lệ' },
+      ]);
+    }
+    const trimmedReason = (body.reason ?? '').trim();
+    if (!trimmedReason) {
+      return fail('VALIDATION_ERROR', 'Bắt buộc nhập lý do thay đổi trạng thái', 400, [
+        { field: 'reason', message: 'Bắt buộc nhập lý do thay đổi trạng thái' },
+      ]);
+    }
+    if (trimmedReason.length > 500) {
+      return fail('VALIDATION_ERROR', 'Lý do thay đổi trạng thái tối đa 500 ký tự', 400, [
+        { field: 'reason', message: 'Lý do thay đổi trạng thái tối đa 500 ký tự' },
+      ]);
+    }
     const user = mockDb.users.find((u) => u.id === id);
     if (!user) return fail('NOT_FOUND', 'Không tìm thấy người dùng', 404);
     if (user.role === 'ADMIN' && body.status === 'LOCKED') {
       return fail('FORBIDDEN', 'Không thể khóa tài khoản quản trị viên cuối cùng', 403);
     }
-    if (!body.reason || !body.reason.trim()) {
-      return fail('VALIDATION_ERROR', 'Bắt buộc nhập lý do thay đổi trạng thái', 400, [
-        { field: 'reason', message: 'Lý do không được để trống' },
-      ]);
+    if (user.status === body.status) {
+      return fail(
+        'CONFLICT',
+        body.status === 'LOCKED' ? 'Tài khoản này hiện đã bị khóa.' : 'Tài khoản này hiện đang hoạt động.',
+        409,
+      );
     }
     user.status = body.status;
-    user.lockReason = body.status === 'LOCKED' ? body.reason : undefined;
+    user.lockReason = body.status === 'LOCKED' ? trimmedReason : undefined;
     mockDb.auditLogs.unshift({
       id: Date.now(),
       actorEmail: 'admin@groupsync.vn',
       action: body.status === 'LOCKED' ? 'USER_LOCKED' : 'USER_UNLOCKED',
       targetType: 'USER',
       targetId: user.id,
-      reason: body.reason,
+      reason: trimmedReason,
       createdAt: new Date().toISOString(),
     });
     return ok(user, 'Cập nhật trạng thái thành công');
@@ -1843,7 +1966,7 @@ export const handlers = [
     const rawSize = url.searchParams.get('size');
     const page = rawPage === null ? 0 : Number(rawPage);
     const size = rawSize === null ? 20 : Number(rawSize);
-    if (!Number.isInteger(page) || page < 0) {
+    if (!Number.isInteger(page) || page < 0 || page * size > MAX_MOCK_OFFSET) {
       return fail('VALIDATION_ERROR', 'Số trang không hợp lệ', 400);
     }
     if (!Number.isInteger(size) || size < 1 || size > 100) {
@@ -1910,6 +2033,9 @@ export const handlers = [
 
   http.get(`${API}/admin/groups/:id`, ({ params }) => {
     const id = Number(params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return fail('VALIDATION_ERROR', 'Mã nhóm không hợp lệ', 400);
+    }
     const g = mockDb.adminGroups.find((item) => item.id === id);
     if (!g) return fail('NOT_FOUND', 'Không tìm thấy nhóm', 404);
     return ok(g);
@@ -1921,7 +2047,7 @@ export const handlers = [
     const rawSize = url.searchParams.get('size');
     const page = rawPage === null ? 0 : Number(rawPage);
     const size = rawSize === null ? 20 : Number(rawSize);
-    if (!Number.isInteger(page) || page < 0) {
+    if (!Number.isInteger(page) || page < 0 || page * size > MAX_MOCK_OFFSET) {
       return fail('VALIDATION_ERROR', 'Số trang không hợp lệ', 400);
     }
     if (!Number.isInteger(size) || size < 1 || size > 100) {
@@ -1995,6 +2121,32 @@ export const handlers = [
     if (fromMs !== null && toExclusiveMs !== null && fromMs >= toExclusiveMs) {
       return fail('VALIDATION_ERROR', 'Thời gian bắt đầu không được sau thời gian kết thúc', 400);
     }
+    const nowMs = Date.now();
+    const maxDateUtcPlus14 = new Date(nowMs + 14 * 3_600_000).toISOString().slice(0, 10);
+    if (from) {
+      if (dateOnlyRegex.test(from) && from > maxDateUtcPlus14) {
+        return fail('VALIDATION_ERROR', 'Thời gian bắt đầu tra cứu lịch sử không được ở tương lai', 400);
+      }
+      if (!dateOnlyRegex.test(from) && fromMs !== null && fromMs > nowMs) {
+        return fail('VALIDATION_ERROR', 'Thời gian bắt đầu tra cứu lịch sử không được ở tương lai', 400);
+      }
+    }
+    if (fromMs !== null && fromMs < MIN_HISTORY_UTC_MS) {
+      return fail('VALIDATION_ERROR', 'Mốc thời gian bắt đầu nằm ngoài phạm vi hợp lệ', 400);
+    }
+    if (to && dateOnlyRegex.test(to) && to > maxDateUtcPlus14) {
+      return fail('VALIDATION_ERROR', 'Thời gian kết thúc tra cứu lịch sử không được ở tương lai', 400);
+    }
+    const effectiveEndMs = toInclusiveMs ?? (toExclusiveMs !== null ? toExclusiveMs - 1 : null);
+    if (effectiveEndMs !== null && effectiveEndMs < MIN_HISTORY_UTC_MS) {
+      return fail('VALIDATION_ERROR', 'Mốc thời gian kết thúc nằm ngoài phạm vi hợp lệ', 400);
+    }
+    if (toInclusiveMs !== null && toInclusiveMs > nowMs + 86_400_000) {
+      return fail('VALIDATION_ERROR', 'Thời gian kết thúc tra cứu lịch sử không được ở tương lai', 400);
+    }
+    if (fromMs !== null && effectiveEndMs !== null && effectiveEndMs - fromMs > MAX_HISTORY_SPAN_MS) {
+      return fail('VALIDATION_ERROR', 'Khoảng thời gian tra cứu tối đa là 5 năm', 400);
+    }
 
     const actorLower = actor.toLowerCase();
     const filtered = mockDb.auditLogs.filter((l) => {
@@ -2059,7 +2211,7 @@ export const handlers = [
     const rawSize = searchParams.get('size');
     const page = rawPage === null ? 0 : Number(rawPage);
     const size = rawSize === null ? 20 : Number(rawSize);
-    if (!Number.isInteger(page) || page < 0) {
+    if (!Number.isInteger(page) || page < 0 || page * size > MAX_MOCK_OFFSET) {
       return fail('VALIDATION_ERROR', 'Số trang không hợp lệ', 400);
     }
     if (!Number.isInteger(size) || size < 1 || size > 100) {
@@ -2144,6 +2296,32 @@ export const handlers = [
     if (fromMs !== null && toExclusiveMs !== null && fromMs >= toExclusiveMs) {
       return fail('VALIDATION_ERROR', 'Thời gian bắt đầu không được sau thời gian kết thúc', 400);
     }
+    const nowMs = Date.now();
+    const maxDateUtcPlus14 = new Date(nowMs + 14 * 3_600_000).toISOString().slice(0, 10);
+    if (from) {
+      if (dateOnlyRegex.test(from) && from > maxDateUtcPlus14) {
+        return fail('VALIDATION_ERROR', 'Thời gian bắt đầu tra cứu lịch sử không được ở tương lai', 400);
+      }
+      if (!dateOnlyRegex.test(from) && fromMs !== null && fromMs > nowMs) {
+        return fail('VALIDATION_ERROR', 'Thời gian bắt đầu tra cứu lịch sử không được ở tương lai', 400);
+      }
+    }
+    if (fromMs !== null && fromMs < MIN_HISTORY_UTC_MS) {
+      return fail('VALIDATION_ERROR', 'Mốc thời gian bắt đầu nằm ngoài phạm vi hợp lệ', 400);
+    }
+    if (to && dateOnlyRegex.test(to) && to > maxDateUtcPlus14) {
+      return fail('VALIDATION_ERROR', 'Thời gian kết thúc tra cứu lịch sử không được ở tương lai', 400);
+    }
+    const effectiveEndMs = toInclusiveMs ?? (toExclusiveMs !== null ? toExclusiveMs - 1 : null);
+    if (effectiveEndMs !== null && effectiveEndMs < MIN_HISTORY_UTC_MS) {
+      return fail('VALIDATION_ERROR', 'Mốc thời gian kết thúc nằm ngoài phạm vi hợp lệ', 400);
+    }
+    if (toInclusiveMs !== null && toInclusiveMs > nowMs + 86_400_000) {
+      return fail('VALIDATION_ERROR', 'Thời gian kết thúc tra cứu lịch sử không được ở tương lai', 400);
+    }
+    if (fromMs !== null && effectiveEndMs !== null && effectiveEndMs - fromMs > MAX_HISTORY_SPAN_MS) {
+      return fail('VALIDATION_ERROR', 'Khoảng thời gian tra cứu tối đa là 5 năm', 400);
+    }
 
     const filtered = mockDb.feedbacks.filter((f) => {
       const matchStatus = !status || f.status === status;
@@ -2184,6 +2362,9 @@ export const handlers = [
 
   http.patch(`${API}/admin/feedbacks/:id`, async ({ params, request }) => {
     const id = Number(params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return fail('VALIDATION_ERROR', 'Mã phản hồi không hợp lệ', 400);
+    }
     const body = (await request.json()) as {
       status?: PilotFeedbackDto['status'];
       adminNote?: string | null;

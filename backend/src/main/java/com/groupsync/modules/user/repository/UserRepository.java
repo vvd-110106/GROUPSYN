@@ -47,6 +47,9 @@ public interface UserRepository extends JpaRepository<UserEntity, Long> {
     @Query("select user.id from UserEntity user where user.email = :email")
     Optional<Long> findIdByEmail(String email);
 
+    @Query("select user.role from UserEntity user where user.id = :id")
+    Optional<Role> findRoleById(@Param("id") Long id);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select user from UserEntity user where user.id = :id")
     Optional<UserEntity> findForUpdate(@Param("id") Long id);

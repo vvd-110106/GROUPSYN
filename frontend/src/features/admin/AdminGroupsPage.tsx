@@ -5,11 +5,13 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Alert, Badge, Button, Card, Pagination, SearchInput, Select, Table } from '@/components/ui';
 import { ROUTES } from '@/constants/routes';
 import { adminApi } from '@/services/endpoints/admin.api';
+import { useAuthStore } from '@/stores/authStore';
 import type { AdminGroupMetadataDto } from '@/types/admin';
 import type { NormalizedApiError, PageResponse } from '@/types/api';
-import { formatDateTime } from '@/utils/format';
+import { formatDateTimeInTimeZone, resolveDisplayTimeZone } from '@/utils/format';
 
 const PAGE_SIZE = 10;
+const MAX_SEARCH_LENGTH = 255;
 const SEARCH_DEBOUNCE_MS = 300;
 const DEFAULT_SORT_KEY = 'createdAt';
 const DEFAULT_SORT_DIR = 'desc';
@@ -43,6 +45,8 @@ function parseSortParam(raw: string | null): { sortKey: GroupSortKey; sortDir: S
 
 export function AdminGroupsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const userTimeZone = useAuthStore((s) => s.user?.timezone);
+  const displayTimeZone = resolveDisplayTimeZone(userTimeZone);
 
   const search = searchParams.get('search') ?? '';
   const status = parseStatusParam(searchParams.get('status'));
@@ -101,6 +105,7 @@ export function AdminGroupsPage() {
   }, [searchInput, search, setSearchParams]);
 
   const trimmedSearch = search.trim();
+  const searchTooLong = searchInput.trim().length > MAX_SEARCH_LENGTH || trimmedSearch.length > MAX_SEARCH_LENGTH;
   const sortParam = `${sortKey},${sortDir}`;
   const hasActiveFilters = Boolean(searchInput.trim() || trimmedSearch || status || sortParam !== DEFAULT_SORT);
 
@@ -158,6 +163,7 @@ export function AdminGroupsPage() {
         },
         signal,
       ),
+    enabled: !searchTooLong,
     retry: (failureCount, err) =>
       err.status !== 400 &&
       err.status !== 401 &&
@@ -253,73 +259,81 @@ export function AdminGroupsPage() {
             </div>
           )}
 
-          <Table
-            loading={isPending}
-            error={error?.message}
-            onRetry={() => void refetch()}
-            data={data?.items ?? []}
-            rowKey={(g) => g.id}
-            sortKey={sortKey}
-            sortDirection={sortDir}
-            emptyTitle={hasActiveFilters ? 'Không tìm thấy nhóm phù hợp' : 'Chưa có nhóm nào'}
-            emptyDescription={
-              hasActiveFilters
-                ? 'Hãy thử điều chỉnh từ khóa tìm kiếm hoặc trạng thái lọc.'
-                : 'Hệ thống hiện chưa ghi nhận nhóm nào.'
-            }
-            onSort={(key) => {
-              const nextKey = key as GroupSortKey;
-              const nextDir: SortDirection =
-                sortKey === nextKey ? (sortDir === 'asc' ? 'desc' : 'asc') : 'asc';
-              updateQuery({ sort: `${nextKey},${nextDir}`, page: 0 });
-            }}
-            columns={[
-              {
-                key: 'name',
-                header: 'Tên nhóm',
-                sortable: true,
-                render: (g) => (
-                  <Link
-                    to={`/admin/groups/${g.id}`}
-                    className="wrap-anywhere font-medium text-[var(--color-primary)] hover:underline"
-                  >
-                    {g.name}
-                  </Link>
-                ),
-              },
-              {
-                key: 'ownerEmail',
-                header: 'Trưởng nhóm',
-                render: (g) => <span className="wrap-anywhere text-xs sm:text-sm">{g.ownerEmail}</span>,
-              },
-              {
-                key: 'memberCount',
-                header: 'Số thành viên',
-                sortable: true,
-                render: (g) => <span className="font-medium tabular-nums">{g.memberCount}</span>,
-              },
-              {
-                key: 'status',
-                header: 'Trạng thái',
-                sortable: true,
-                render: (g) => (
-                  <Badge tone={g.status === 'ACTIVE' ? 'success' : 'neutral'} dot>
-                    {g.status === 'ACTIVE' ? 'Hoạt động' : 'Lưu trữ'}
-                  </Badge>
-                ),
-              },
-              {
-                key: 'createdAt',
-                header: 'Ngày tạo',
-                sortable: true,
-                render: (g) => (
-                  <span className="text-xs tabular-nums">{formatDateTime(g.createdAt)}</span>
-                ),
-              },
-            ]}
-          />
+          {searchTooLong ? (
+            <Alert variant="warning">
+              Từ khóa tìm kiếm tối đa {MAX_SEARCH_LENGTH} ký tự. Vui lòng rút gọn từ khóa.
+            </Alert>
+          ) : (
+            <Table
+              loading={isPending}
+              error={error?.message}
+              onRetry={() => void refetch()}
+              data={data?.items ?? []}
+              rowKey={(g) => g.id}
+              sortKey={sortKey}
+              sortDirection={sortDir}
+              emptyTitle={hasActiveFilters ? 'Không tìm thấy nhóm phù hợp' : 'Chưa có nhóm nào'}
+              emptyDescription={
+                hasActiveFilters
+                  ? 'Hãy thử điều chỉnh từ khóa tìm kiếm hoặc trạng thái lọc.'
+                  : 'Hệ thống hiện chưa ghi nhận nhóm nào.'
+              }
+              onSort={(key) => {
+                const nextKey = key as GroupSortKey;
+                const nextDir: SortDirection =
+                  sortKey === nextKey ? (sortDir === 'asc' ? 'desc' : 'asc') : 'asc';
+                updateQuery({ sort: `${nextKey},${nextDir}`, page: 0 });
+              }}
+              columns={[
+                {
+                  key: 'name',
+                  header: 'Tên nhóm',
+                  sortable: true,
+                  render: (g) => (
+                    <Link
+                      to={`/admin/groups/${g.id}`}
+                      className="wrap-anywhere font-medium text-[var(--color-primary)] hover:underline"
+                    >
+                      {g.name}
+                    </Link>
+                  ),
+                },
+                {
+                  key: 'ownerEmail',
+                  header: 'Trưởng nhóm',
+                  render: (g) => <span className="wrap-anywhere text-xs sm:text-sm">{g.ownerEmail}</span>,
+                },
+                {
+                  key: 'memberCount',
+                  header: 'Số thành viên',
+                  sortable: true,
+                  render: (g) => <span className="font-medium tabular-nums">{g.memberCount}</span>,
+                },
+                {
+                  key: 'status',
+                  header: 'Trạng thái',
+                  sortable: true,
+                  render: (g) => (
+                    <Badge tone={g.status === 'ACTIVE' ? 'success' : 'neutral'} dot>
+                      {g.status === 'ACTIVE' ? 'Hoạt động' : 'Lưu trữ'}
+                    </Badge>
+                  ),
+                },
+                {
+                  key: 'createdAt',
+                  header: 'Ngày tạo',
+                  sortable: true,
+                  render: (g) => (
+                    <span className="text-xs tabular-nums">
+                      {formatDateTimeInTimeZone(g.createdAt, displayTimeZone)}
+                    </span>
+                  ),
+                },
+              ]}
+            />
+          )}
 
-          {data && (
+          {data && !searchTooLong && (
             <Pagination
               page={data.page}
               pending={isPlaceholderData}

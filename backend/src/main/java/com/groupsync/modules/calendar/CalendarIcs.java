@@ -17,13 +17,19 @@ final class CalendarIcs {
             .withZone(ZoneOffset.UTC);
     private static final DateTimeFormatter DATE = DateTimeFormatter.BASIC_ISO_DATE;
 
+    private static final ZoneId DEFAULT_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+
     private CalendarIcs() {}
 
     static String write(SharedCalendar calendar) {
+        return write(calendar, Instant.now());
+    }
+
+    static String write(SharedCalendar calendar, Instant generatedAt) {
         StringBuilder output = new StringBuilder("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
                 + "PRODID:-//GROUPSYNC//Shared Calendar//VI\r\n");
-        String stamp = UTC.format(Instant.now());
-        ZoneId zone = ZoneId.of(calendar.timezone());
+        String stamp = UTC.format(generatedAt != null ? generatedAt : Instant.now());
+        ZoneId zone = resolveZone(calendar.timezone());
         for (SharedEvent event : calendar.events()) {
             output.append("BEGIN:VEVENT\r\n");
             output.append("UID:").append(event.uid()).append("@groupsync.vn\r\n");
@@ -35,6 +41,17 @@ final class CalendarIcs {
             output.append("END:VEVENT\r\n");
         }
         return output.append("END:VCALENDAR\r\n").toString();
+    }
+
+    private static ZoneId resolveZone(String rawZone) {
+        if (rawZone == null || rawZone.isBlank()) {
+            return DEFAULT_ZONE;
+        }
+        try {
+            return ZoneId.of(rawZone.strip());
+        } catch (RuntimeException ignored) {
+            return DEFAULT_ZONE;
+        }
     }
 
     private static void appendTimes(StringBuilder output, SharedEvent event, ZoneId zone) {

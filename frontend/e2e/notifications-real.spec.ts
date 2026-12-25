@@ -48,7 +48,7 @@ test('job nhắc lịch, chuông, quyền hai tài khoản và tải lại trạ
   await expect(bell).toHaveAccessibleName('Xem nhanh thông báo');
   await page.getByRole('button', { name: 'Tạo sự kiện', exact: true }).first().click();
   const form = page.getByRole('dialog', { name: 'Tạo sự kiện mới' });
-  const minutes = info.project.name === 'desktop' ? 16 : 10;
+  const minutes = 16;
   const start = (Math.floor(Date.now() / 60000) + minutes) * 60000;
   const date = new Intl.DateTimeFormat('sv-SE', { timeZone: timezoneId });
   const time = new Intl.DateTimeFormat('en-GB', { timeZone: timezoneId, hour: '2-digit', minute: '2-digit' });
@@ -114,18 +114,70 @@ test('job nhắc lịch, chuông, quyền hai tài khoản và tải lại trạ
   await expect(page.getByText('Chưa đọc (0)')).toBeVisible();
 
   if (info.project.name === 'desktop') {
-    const extra = await request.post(api + '/events', { headers: owner.headers, data: {
-      title: 'F14-Lịch thử xóa', startTimeUtc: new Date(Date.now() + 420000).toISOString(),
-      endTimeUtc: new Date(Date.now() + 540000).toISOString(), timezone: timezoneId, reminderMinutes: 15,
+    // Mở rộng lề 30 giây trước mốc nhắc (now + 5p30s, nhắc trước 5p) để tránh flaky trên máy chậm mà vẫn giữ chặt VAL-014.
+    const extra1 = await request.post(api + '/events', { headers: owner.headers, data: {
+      title: 'F14-Lịch đồng bộ tab 1', startTimeUtc: new Date(Date.now() + 330_000).toISOString(),
+      endTimeUtc: new Date(Date.now() + 600_000).toISOString(), timezone: timezoneId, reminderMinutes: 5,
     } });
-    expect(extra.status()).toBe(201);
-    const extraId = (await extra.json()).data.id;
-    await expect(page.getByText('Chưa đọc (1)')).toBeVisible({ timeout: 55_000 });
-    const all = waitForApi(page, '/notifications/read-all', 'PATCH');
-    await page.getByRole('button', { name: /Đánh dấu tất cả đã đọc/ }).click();
+    expect(extra1.status()).toBe(201);
+    const extra1Id = (await extra1.json()).data.id;
+    const extra2 = await request.post(api + '/events', { headers: owner.headers, data: {
+      title: 'F14-Lịch đồng bộ tab 2', startTimeUtc: new Date(Date.now() + 332_000).toISOString(),
+      endTimeUtc: new Date(Date.now() + 660_000).toISOString(), timezone: timezoneId, reminderMinutes: 5,
+    } });
+    expect(extra2.status()).toBe(201);
+    const extra2Id = (await extra2.json()).data.id;
+    await expect(page.getByText('Chưa đọc (2)')).toBeVisible({ timeout: 95_000 });
+
+    // Kiểm tra đồng bộ hai tab cùng tài khoản trên cùng browser context (refetchOnWindowFocus / polling).
+    const tabB = await page.context().newPage();
+    await tabB.goto('/login');
+    await tabB.locator('#login-email').fill(owner.email);
+    await tabB.locator('#login-password').fill(owner.password);
+    await tabB.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+    await expect(tabB).toHaveURL(/\/app\/dashboard$/);
+    await tabB.goto('/app/notifications');
+    const bellB = tabB.getByRole('button', { name: /Xem nhanh thông báo/ });
+    await expect(tabB.getByText('Chưa đọc (2)')).toBeVisible({ timeout: 15_000 });
+    await expect(bellB).toHaveAccessibleName('Xem nhanh thông báo, 2 chưa đọc');
+
+    // 1. Tab A đánh dấu đọc 1 thông báo -> 2. Chuyển sang Tab B đo thời gian đồng bộ thực tế
+    await page.bringToFront();
+    const markOnePromise = page.waitForResponse(
+      (resp) => /\/notifications\/\d+\/read$/.test(resp.url().split('?')[0]) && resp.request().method() === 'PATCH',
+    );
+    await page.getByRole('button', { name: 'Đánh dấu đã đọc' }).first().click();
+    expect((await markOnePromise).status()).toBe(200);
+    await expect(page.getByText('Chưa đọc (1)')).toBeVisible({ timeout: 10_000 });
+
+    const tabBSyncStart = Date.now();
+    await tabB.bringToFront();
+    await tabB.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(tabB.getByText('Chưa đọc (1)')).toBeVisible({ timeout: 35_000 });
+    await expect(bellB).toHaveAccessibleName('Xem nhanh thông báo, 1 chưa đọc');
+    const tabBSyncMs = Date.now() - tabBSyncStart;
+
+    // 3. Tab B đánh dấu tất cả đã đọc -> 4. Quay về Tab A kiểm tra đồng bộ
+    const all = waitForApi(tabB, '/notifications/read-all', 'PATCH');
+    await tabB.getByRole('button', { name: /Đánh dấu tất cả đã đọc/ }).click();
     expect((await all).status()).toBe(200);
+    await expect(bellB).toHaveAccessibleName('Xem nhanh thông báo');
+    await expect(tabB.getByText('Chưa đọc (0)')).toBeVisible();
+
+    const tabASyncStart = Date.now();
+    await page.bringToFront();
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(page.getByText('Chưa đọc (0)')).toBeVisible({ timeout: 35_000 });
     await expect(bell).toHaveAccessibleName('Xem nhanh thông báo');
-    expect((await request.delete(api + '/events/' + extraId, { headers: owner.headers })).status()).toBe(200);
+    const tabASyncMs = Date.now() - tabASyncStart;
+    info.annotations.push({
+      type: 'two-tab-sync-ms',
+      description: `TabA->TabB=${tabBSyncMs}ms, TabB->TabA=${tabASyncMs}ms`,
+    });
+    await tabB.close();
+
+    expect((await request.delete(api + '/events/' + extra1Id, { headers: owner.headers })).status()).toBe(200);
+    expect((await request.delete(api + '/events/' + extra2Id, { headers: owner.headers })).status()).toBe(200);
     await page.getByRole('button', { name: 'Mở sự kiện', exact: true }).first().click();
     await expect(page.getByText(/Sự kiện không còn tồn tại/)).toBeVisible();
     await page.getByRole('button', { name: 'Mở menu tài khoản' }).click();

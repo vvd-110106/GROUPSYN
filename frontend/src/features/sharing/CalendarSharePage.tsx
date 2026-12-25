@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, ExternalLink, Eye, Link2, Lock, Plus, QrCode, ShieldCheck, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
+  Alert,
   Badge,
   Button,
   ButtonLink,
@@ -20,16 +21,30 @@ import { eventsApi } from '@/services/endpoints/events.api';
 import { useAuthStore } from '@/stores/authStore';
 import type { NormalizedApiError } from '@/types/api';
 import type { CalendarShareDto, CalendarSharePermission } from '@/types/calendar';
-import { formatDateTime } from '@/utils/format';
+import {
+  formatDatePartInTimeZone,
+  formatDateTimeInTimeZone,
+  isValidIsoDateOnly,
+  localDateToUtcRange,
+  resolveDisplayTimeZone,
+} from '@/utils/format';
+
+const ALLOWED_PERMISSIONS = new Set<CalendarSharePermission>(['FREE_BUSY', 'READ_DETAILS']);
 
 export function CalendarSharePage() {
   const toast = useToast();
   const queryClient = useQueryClient();
-  const ownerId = useAuthStore((state) => state.user?.id);
+  const user = useAuthStore((state) => state.user);
+  const ownerId = user?.id;
+  const displayTimeZone = resolveDisplayTimeZone(user?.timezone);
   const shareQueryKey = ['calendar-shares', ownerId];
+  const submittingRef = useRef(false);
+
   const [createOpen, setCreateOpen] = useState(false);
   const [permission, setPermission] = useState<CalendarSharePermission>('FREE_BUSY');
   const [expiresAt, setExpiresAt] = useState('');
+  const [permissionError, setPermissionError] = useState('');
+  const [expiresAtError, setExpiresAtError] = useState('');
   const [revokeTarget, setRevokeTarget] = useState<CalendarShareDto | null>(null);
   const [qrUrl, setQrUrl] = useState<string | null>(null);
 
@@ -45,6 +60,9 @@ export function CalendarSharePage() {
       toast.show('Đã tạo liên kết chia sẻ lịch mới!', 'success');
       closeCreate();
     },
+    onSettled: () => {
+      submittingRef.current = false;
+    },
   });
 
   const revokeMutation = useMutation({
@@ -54,7 +72,6 @@ export function CalendarSharePage() {
       toast.show('Đã thu hồi liên kết chia sẻ.', 'info');
       setRevokeTarget(null);
     },
-    onError: () => toast.show('Không thể thu hồi liên kết. Vui lòng thử lại.', 'error'),
   });
 
   const qrMutation = useMutation({
@@ -64,12 +81,83 @@ export function CalendarSharePage() {
     },
   });
 
+  function openCreate() {
+    setPermission('FREE_BUSY');
+    setExpiresAt('');
+    setPermissionError('');
+    setExpiresAtError('');
+    createMutation.reset();
+    setCreateOpen(true);
+  }
+
   function closeCreate() {
     setCreateOpen(false);
     setPermission('FREE_BUSY');
     setExpiresAt('');
+    setPermissionError('');
+    setExpiresAtError('');
     createMutation.reset();
   }
+
+  function clearMutationError() {
+    if (createMutation.error && !createMutation.isPending) {
+      createMutation.reset();
+    }
+  }
+
+  function handleCreateSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (submittingRef.current || createMutation.isPending) return;
+
+    let nextPermissionError = '';
+    let nextExpiresError = '';
+
+    if (!ALLOWED_PERMISSIONS.has(permission)) {
+      nextPermissionError = 'Vui lòng chọn quyền hiển thị hợp lệ.';
+    }
+
+    let expiresAtUtc: string | undefined;
+    const trimmedExpiry = expiresAt.trim();
+    if (trimmedExpiry) {
+      if (!isValidIsoDateOnly(trimmedExpiry)) {
+        nextExpiresError = 'Ngày hết hạn không hợp lệ hoặc không tồn tại.';
+      } else {
+        const year = Number(trimmedExpiry.slice(0, 4));
+        if (year > 9999) {
+          nextExpiresError = 'Ngày hết hạn vượt quá giới hạn cho phép.';
+        } else {
+          // Quy đổi cuối ngày (23:59:59.999) theo múi giờ người dùng sang UTC thay vì dùng múi giờ trình duyệt.
+          const candidateUtc = localDateToUtcRange(trimmedExpiry, 'end', displayTimeZone);
+          const candidateMs = Date.parse(candidateUtc);
+          if (Number.isNaN(candidateMs) || candidateMs <= Date.now()) {
+            nextExpiresError = 'Thời hạn liên kết phải sau thời điểm hiện tại.';
+          } else {
+            expiresAtUtc = candidateUtc;
+          }
+        }
+      }
+    }
+
+    setPermissionError(nextPermissionError);
+    setExpiresAtError(nextExpiresError);
+
+    if (nextPermissionError) {
+      document.getElementById('calendar-share-permission')?.focus();
+      return;
+    }
+    if (nextExpiresError) {
+      document.getElementById('calendar-share-expiry')?.focus();
+      return;
+    }
+
+    submittingRef.current = true;
+    createMutation.mutate({
+      permission,
+      expiresAt: expiresAtUtc,
+    });
+  }
+
+  const todayInDisplayTz = formatDatePartInTimeZone(new Date().toISOString(), displayTimeZone);
 
   async function copyUrl(url: string) {
     try {
@@ -99,7 +187,7 @@ export function CalendarSharePage() {
             Tạo liên kết công khai chỉ xem Rảnh/Bận hoặc xem chi tiết, có thể thu hồi bất kỳ lúc nào.
           </p>
         </div>
-        <Button size="sm" onClick={() => setCreateOpen(true)}>
+        <Button size="sm" onClick={openCreate}>
           <Plus className="h-4 w-4" />
           Tạo liên kết chia sẻ
         </Button>
@@ -124,7 +212,7 @@ export function CalendarSharePage() {
           title="Chưa có liên kết chia sẻ nào"
           description="Tạo liên kết đầu tiên để chia sẻ khung giờ rảnh với bạn bè, đối tác hoặc xuất tệp .ics."
           action={
-            <Button size="sm" onClick={() => setCreateOpen(true)}>
+            <Button size="sm" onClick={openCreate}>
               <Plus className="h-4 w-4" />
               Tạo liên kết chia sẻ
             </Button>
@@ -136,6 +224,7 @@ export function CalendarSharePage() {
             const path = new URL(share.shareUrl, window.location.origin).pathname;
             const url = new URL(path, window.location.origin).href;
             const isFreeBusy = share.permission === 'FREE_BUSY';
+            const isExpired = Boolean(share.expiresAt && Date.parse(share.expiresAt) <= Date.now());
             return (
               <section
                 key={share.id}
@@ -163,10 +252,13 @@ export function CalendarSharePage() {
                         <Badge tone={isFreeBusy ? 'neutral' : 'primary'}>
                           {isFreeBusy ? 'Chỉ xem Rảnh / Bận' : 'Xem chi tiết'}
                         </Badge>
+                        {isExpired && <Badge tone="warning">Đã hết hạn</Badge>}
                       </div>
                       <p className="text-xs text-[var(--color-text-secondary)] tabular-nums">
-                        Tạo lúc {formatDateTime(share.createdAt)}
-                        {share.expiresAt ? ` · Hết hạn: ${formatDateTime(share.expiresAt)}` : ''}
+                        Tạo lúc {formatDateTimeInTimeZone(share.createdAt, displayTimeZone)}
+                        {share.expiresAt
+                          ? ` · Hết hạn: ${formatDateTimeInTimeZone(share.expiresAt, displayTimeZone)}`
+                          : ''}
                       </p>
                     </div>
                   </div>
@@ -204,22 +296,17 @@ export function CalendarSharePage() {
         title="Tạo liên kết chia sẻ lịch"
         size="sm"
       >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            createMutation.mutate({
-              permission,
-              expiresAt: expiresAt ? new Date(`${expiresAt}T23:59:59.999`).toISOString() : undefined,
-            });
-          }}
-          className="space-y-4"
-        >
-          {createMutation.error && <p role="alert" className="text-sm text-[var(--color-danger)]">{createMutation.error.message}</p>}
-          <FormField label="Quyền hiển thị" htmlFor="calendar-share-permission">
+        <form noValidate onSubmit={handleCreateSubmit} className="space-y-4">
+          {createMutation.error && <Alert tone="danger">{createMutation.error.message}</Alert>}
+          <FormField label="Quyền hiển thị" htmlFor="calendar-share-permission" error={permissionError} required>
             <Select
               id="calendar-share-permission"
               value={permission}
-              onChange={(e) => setPermission(e.target.value as CalendarSharePermission)}
+              onChange={(e) => {
+                setPermission(e.target.value as CalendarSharePermission);
+                if (permissionError) setPermissionError('');
+                clearMutationError();
+              }}
               options={[
                 { value: 'FREE_BUSY', label: 'Chỉ hiển thị Rảnh / Bận (Bảo mật cao)' },
                 { value: 'READ_DETAILS', label: 'Hiển thị tiêu đề, mô tả và địa điểm sự kiện' },
@@ -227,13 +314,28 @@ export function CalendarSharePage() {
             />
           </FormField>
 
-          <FormField label="Ngày hết hạn (không bắt buộc)" htmlFor="calendar-share-expiry">
-            <Input id="calendar-share-expiry" type="date" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />
+          <FormField
+            label="Ngày hết hạn (không bắt buộc)"
+            htmlFor="calendar-share-expiry"
+            error={expiresAtError}
+            hint={`Hết hiệu lực lúc 23:59 theo múi giờ ${displayTimeZone}. Để trống nếu không đặt hạn.`}
+          >
+            <Input
+              id="calendar-share-expiry"
+              type="date"
+              min={todayInDisplayTz}
+              value={expiresAt}
+              onChange={(e) => {
+                setExpiresAt(e.target.value);
+                if (expiresAtError) setExpiresAtError('');
+                clearMutationError();
+              }}
+            />
           </FormField>
 
           <div className="flex justify-end gap-2 pt-2">
             <ModalCancelButton />
-            <Button type="submit" loading={createMutation.isPending}>
+            <Button type="submit" loading={createMutation.isPending} disabled={createMutation.isPending}>
               Tạo liên kết
             </Button>
           </div>

@@ -32,7 +32,7 @@ import { useThemeStore } from '@/stores/themeStore';
 import { useDisclosure } from '@/hooks/useDisclosure';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useAuthStore } from '@/stores/authStore';
-import { formatDateTime } from '@/utils/format';
+import { formatDateTimeInTimeZone, resolveDisplayTimeZone } from '@/utils/format';
 
 const NAV_GROUPS = [
   {
@@ -125,6 +125,7 @@ function UserNavLinks({
 export function UserLayout() {
   const toggleMode = useThemeStore((state) => state.toggleMode);
   const user = useAuthStore((state) => state.user);
+  const displayTimeZone = resolveDisplayTimeZone(user?.timezone);
   const { requestLogout, logoutDialog } = useLogout();
   const navigate = useNavigate();
   const location = useLocation();
@@ -396,7 +397,7 @@ export function UserLayout() {
                       </div>
                       <p className="mt-0.5 opacity-90">{n.body}</p>
                       <div className="mt-1 text-xs opacity-70">
-                        {formatDateTime(n.createdAt)}
+                        {formatDateTimeInTimeZone(n.createdAt, displayTimeZone)}
                       </div>
                     </button>
                   ))}

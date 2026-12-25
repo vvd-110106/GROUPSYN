@@ -54,18 +54,101 @@ apiClient.interceptors.request.use((config: SessionRequest) => {
   return config;
 });
 
-function normalizeError(error: AxiosError<ErrorResponse>): NormalizedApiError {
+function fallbackCodeForStatus(status: number): string {
+  switch (status) {
+    case 0:
+      return 'NETWORK_ERROR';
+    case 400:
+      return 'VALIDATION_ERROR';
+    case 401:
+      return 'UNAUTHORIZED';
+    case 403:
+      return 'FORBIDDEN';
+    case 404:
+      return 'NOT_FOUND';
+    case 405:
+      return 'METHOD_NOT_ALLOWED';
+    case 409:
+      return 'CONFLICT';
+    case 410:
+      return 'GONE';
+    case 415:
+      return 'UNSUPPORTED_MEDIA_TYPE';
+    case 429:
+      return 'RATE_LIMITED';
+    case 503:
+      return 'EXTERNAL_SERVICE_UNAVAILABLE';
+    default:
+      return 'INTERNAL_ERROR';
+  }
+}
+
+function fallbackMessageForStatus(status: number): string {
+  switch (status) {
+    case 0:
+      return 'Không thể kết nối tới máy chủ. Vui lòng kiểm tra mạng.';
+    case 400:
+      return 'Dữ liệu đầu vào không hợp lệ.';
+    case 401:
+      return 'Vui lòng đăng nhập để tiếp tục.';
+    case 403:
+      return 'Bạn không có quyền thực hiện thao tác này.';
+    case 404:
+      return 'Không tìm thấy tài nguyên yêu cầu.';
+    case 405:
+      return 'Phương thức yêu cầu không được hỗ trợ.';
+    case 409:
+      return 'Yêu cầu xung đột với trạng thái hiện tại của dữ liệu.';
+    case 410:
+      return 'Liên kết hoặc tài nguyên này không còn hiệu lực.';
+    case 415:
+      return 'Định dạng dữ liệu gửi lên không được hỗ trợ.';
+    case 429:
+      return 'Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút.';
+    case 503:
+      return 'Dịch vụ tạm thời không khả dụng. Vui lòng thử lại sau.';
+    default:
+      return 'Đã xảy ra lỗi không mong muốn.';
+  }
+}
+
+async function readBlobText(blob: Blob): Promise<string> {
+  if (typeof blob.text === 'function') {
+    return blob.text();
+  }
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error ?? new Error('Không thể đọc dữ liệu Blob'));
+    reader.readAsText(blob);
+  });
+}
+
+async function extractErrorPayload(rawData: unknown): Promise<ErrorResponse | undefined> {
+  if (!rawData) return undefined;
+  if (typeof Blob !== 'undefined' && rawData instanceof Blob) {
+    try {
+      const text = await readBlobText(rawData);
+      if (!text.trim()) return undefined;
+      return JSON.parse(text) as ErrorResponse;
+    } catch {
+      return undefined;
+    }
+  }
+  if (typeof rawData === 'object') {
+    return rawData as ErrorResponse;
+  }
+  return undefined;
+}
+
+async function normalizeError(error: AxiosError<ErrorResponse>): Promise<NormalizedApiError> {
   const status = error.response?.status ?? 0;
-  const payload = error.response?.data;
+  const payload = await extractErrorPayload(error.response?.data);
   const retryAfter = Number(error.response?.headers['retry-after']);
   return {
     status,
-    code: payload?.error?.code ?? (status === 0 ? 'NETWORK_ERROR' : 'INTERNAL_ERROR'),
-    message:
-      payload?.error?.message ??
-      (status === 0
-        ? 'Không thể kết nối tới máy chủ. Vui lòng kiểm tra mạng.'
-        : 'Đã xảy ra lỗi không mong muốn.'),
+    code: payload?.error?.code ?? fallbackCodeForStatus(status),
+    message: payload?.error?.message ?? fallbackMessageForStatus(status),
     fieldErrors: payload?.error?.fieldErrors,
     traceId: payload?.traceId,
     retryAfterSeconds: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
@@ -120,7 +203,7 @@ apiClient.interceptors.response.use(
     if (axios.isCancel(error)) throw error;
     if (!axios.isAxiosError<ErrorResponse>(error)) throw error;
 
-    const normalized = normalizeError(error);
+    const normalized = await normalizeError(error);
     const request: SessionRequest | undefined = error.config;
     const session = useAuthStore.getState();
     if (

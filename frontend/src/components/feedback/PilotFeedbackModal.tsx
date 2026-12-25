@@ -95,10 +95,12 @@ export function PilotFeedbackModal({ open, onClose }: PilotFeedbackModalProps) {
     const trimmed = message.trim();
     if (trimmed.length < MIN_MESSAGE_LENGTH) {
       setError(`Vui lòng nhập nội dung phản hồi tối thiểu ${MIN_MESSAGE_LENGTH} ký tự.`);
+      document.getElementById('pilot-feedback-message')?.focus();
       return;
     }
     if (trimmed.length > MAX_MESSAGE_LENGTH) {
       setError(`Nội dung phản hồi tối đa ${MAX_MESSAGE_LENGTH} ký tự.`);
+      document.getElementById('pilot-feedback-message')?.focus();
       return;
     }
     setError('');
@@ -122,7 +124,7 @@ export function PilotFeedbackModal({ open, onClose }: PilotFeedbackModalProps) {
       formValues={[category, rating, message]}
       preventClose={mutation.isPending}
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form noValidate onSubmit={handleSubmit} className="space-y-4">
         {mutation.error && <Alert tone="danger">{mutation.error.message}</Alert>}
 
         <FormField label="Phân loại phản hồi" htmlFor="pilot-feedback-category">

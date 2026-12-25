@@ -29,6 +29,66 @@ export function formatDateTime(isoUtc: string): string {
 }
 
 const ISO_DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MAX_HISTORY_RANGE_DAYS = 1827;
+
+export function isValidIsoDateOnly(rawDate: string): boolean {
+  const match = ISO_DATE_ONLY.exec(rawDate.trim());
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return (
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() === month - 1 &&
+    check.getUTCDate() === day
+  );
+}
+
+export function validateHistoricalDateRange(
+  from: string,
+  to: string,
+  timeZone?: string,
+  now: Date = new Date(),
+): string | null {
+  const f = from.trim();
+  const t = to.trim();
+  const tz = resolveDisplayTimeZone(timeZone);
+  const todayInTz = formatDatePartInTimeZone(now.toISOString(), tz);
+
+  if (f) {
+    if (!isValidIsoDateOnly(f)) {
+      return 'Ngày bắt đầu không đúng định dạng hoặc không tồn tại.';
+    }
+    if (f < '1000-01-01') {
+      return 'Ngày bắt đầu nằm ngoài phạm vi thời gian hợp lệ.';
+    }
+    if (f > todayInTz) {
+      return 'Ngày bắt đầu tra cứu lịch sử không được ở tương lai.';
+    }
+  }
+  if (t) {
+    if (!isValidIsoDateOnly(t)) {
+      return 'Ngày kết thúc không đúng định dạng hoặc không tồn tại.';
+    }
+    if (t < '1000-01-01') {
+      return 'Ngày kết thúc nằm ngoài phạm vi thời gian hợp lệ.';
+    }
+    if (t > todayInTz) {
+      return 'Ngày kết thúc tra cứu lịch sử không được ở tương lai.';
+    }
+  }
+  if (f && t) {
+    if (f > t) {
+      return 'Ngày bắt đầu không được sau ngày kết thúc. Vui lòng chọn lại khoảng ngày hợp lệ.';
+    }
+    const inclusiveDays = (Date.parse(`${t}T00:00:00Z`) - Date.parse(`${f}T00:00:00Z`)) / 86_400_000 + 1;
+    if (inclusiveDays > MAX_HISTORY_RANGE_DAYS) {
+      return 'Khoảng thời gian tra cứu tối đa là 5 năm.';
+    }
+  }
+  return null;
+}
 
 export function resolveDisplayTimeZone(preferred?: string): string {
   const candidates = [preferred, Intl.DateTimeFormat().resolvedOptions().timeZone, 'Asia/Ho_Chi_Minh'];

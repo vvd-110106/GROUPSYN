@@ -1,5 +1,6 @@
 package com.groupsync.modules.admin;
 
+import com.groupsync.common.response.ErrorResponse;
 import com.groupsync.common.response.PageResponse;
 import com.groupsync.config.AppProperties;
 import com.groupsync.exception.AppException;
@@ -16,6 +17,8 @@ import com.groupsync.modules.admin.repository.AuditLogRepository;
 import com.groupsync.modules.admin.repository.PilotFeedbackRepository;
 import com.groupsync.modules.user.repository.UserRepository;
 import java.sql.Connection;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -29,6 +32,7 @@ import java.util.Map;
 import java.util.Set;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.actuate.health.HealthComponent;
 import org.springframework.boot.actuate.health.HealthEndpoint;
@@ -59,6 +63,10 @@ public class AdminMonitoringService {
     private static final int MAX_ADMIN_NOTE_LENGTH = 500;
     private static final int MAX_AUDIT_REASON_LENGTH = 500;
     private static final int DB_VALIDATION_TIMEOUT_SECONDS = 2;
+    // Biên kỹ thuật cột DATETIME(3) của MySQL (1000-01-01..9999-12-31) và giới hạn cửa sổ truy vấn tối đa 5 năm (1827 ngày tính cả 2 năm nhuận).
+    private static final Instant MIN_MYSQL_DATETIME_UTC = Instant.parse("1000-01-01T00:00:00Z");
+    private static final Instant MAX_MYSQL_DATETIME_UTC = Instant.parse("9999-12-31T23:59:59.999Z");
+    private static final Duration MAX_QUERY_SPAN = Duration.ofDays(1827);
     private static final DateTimeFormatter DAILY_LABEL_FORMAT = DateTimeFormatter.ofPattern("dd/MM");
     private static final Set<String> FEEDBACK_SORT_FIELDS = Set.of(
             "createdAt",
@@ -78,6 +86,7 @@ public class AdminMonitoringService {
     private final DataSource dataSource;
     private final ObjectProvider<StringRedisTemplate> redisProvider;
     private final ObjectProvider<HealthEndpoint> healthEndpointProvider;
+    private final Clock clock;
     private final String aiConfiguredMode;
     private final String placesConfiguredMode;
     private final boolean placesAllowExternalCalls;
@@ -94,6 +103,41 @@ public class AdminMonitoringService {
             ObjectProvider<StringRedisTemplate> redisProvider,
             ObjectProvider<HealthEndpoint> healthEndpointProvider,
             AppProperties appProperties,
+            String placesConfiguredMode,
+            boolean placesAllowExternalCalls
+    ) {
+        this(
+                aiUsageLogs,
+                pilotFeedbacks,
+                auditLogs,
+                users,
+                aiQuota,
+                geminiAiClient,
+                emailSender,
+                dataSource,
+                redisProvider,
+                healthEndpointProvider,
+                Clock.systemUTC(),
+                appProperties,
+                placesConfiguredMode,
+                placesAllowExternalCalls
+        );
+    }
+
+    @Autowired
+    public AdminMonitoringService(
+            AiUsageLogRepository aiUsageLogs,
+            PilotFeedbackRepository pilotFeedbacks,
+            AuditLogRepository auditLogs,
+            UserRepository users,
+            AiQuota aiQuota,
+            GeminiAiClient geminiAiClient,
+            EmailSender emailSender,
+            DataSource dataSource,
+            ObjectProvider<StringRedisTemplate> redisProvider,
+            ObjectProvider<HealthEndpoint> healthEndpointProvider,
+            Clock clock,
+            AppProperties appProperties,
             @Value("${app.places.mode:catalog}") String placesConfiguredMode,
             @Value("${app.places.allow-external-calls:false}") boolean placesAllowExternalCalls
     ) {
@@ -107,6 +151,7 @@ public class AdminMonitoringService {
         this.dataSource = dataSource;
         this.redisProvider = redisProvider;
         this.healthEndpointProvider = healthEndpointProvider;
+        this.clock = clock;
         String rawAiMode = appProperties.ai() != null && appProperties.ai().mode() != null
                 ? appProperties.ai().mode().strip().toLowerCase(Locale.ROOT)
                 : "mock";
@@ -125,14 +170,22 @@ public class AdminMonitoringService {
             AiUsageLogEntity.FeatureType featureTypeFilter
     ) {
         if (days < MIN_WINDOW_DAYS || days > MAX_WINDOW_DAYS) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Số ngày thống kê phải từ 1 đến 30");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Số ngày thống kê phải từ 1 đến 30",
+                    List.of(new ErrorResponse.FieldErrorItem("days", "Số ngày thống kê phải từ 1 đến 30"))
+            );
         }
         if (recentLimit < MIN_RECENT_LIMIT || recentLimit > MAX_RECENT_LIMIT) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Số lượng nhật ký gần đây phải từ 1 đến 100");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Số lượng nhật ký gần đây phải từ 1 đến 100",
+                    List.of(new ErrorResponse.FieldErrorItem("recentLimit", "Số lượng nhật ký gần đây phải từ 1 đến 100"))
+            );
         }
 
-        Instant now = Instant.now();
-        LocalDate todayUtc = LocalDate.now(ZoneOffset.UTC);
+        Instant now = clock.instant();
+        LocalDate todayUtc = LocalDate.now(clock.withZone(ZoneOffset.UTC));
         LocalDate firstDayUtc = todayUtc.minusDays(days - 1L);
         Instant windowStartUtc = firstDayUtc.atStartOfDay().toInstant(ZoneOffset.UTC);
         Instant todayStartUtc = todayUtc.atStartOfDay().toInstant(ZoneOffset.UTC);
@@ -223,7 +276,7 @@ public class AdminMonitoringService {
 
     // Không gắn @Transactional để lỗi kết nối cơ sở dữ liệu được bắt gọn trong probeDatabase và trả trạng thái DOWN thay vì lỗi 500.
     public List<AdminServiceHealth> getSystemHealth() {
-        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
         AiQuota.QuotaSnapshot quotaSnapshot = aiQuota.snapshot(now);
 
         List<AdminServiceHealth> components = new ArrayList<>(8);
@@ -298,7 +351,7 @@ public class AdminMonitoringService {
     ) {
         validatePagination(page, size);
         Byte validatedRating = validateRating(rating);
-        validateDateRange(fromUtc, toInclusiveUtc, toExclusiveUtc);
+        validateDateRange(fromUtc, toInclusiveUtc, toExclusiveUtc, clock.instant());
 
         String searchPattern = toLikePattern(search, MAX_SEARCH_LENGTH, "Từ khóa tìm kiếm tối đa 255 ký tự");
         Sort resolvedSort = parseFeedbackSort(sort);
@@ -334,8 +387,19 @@ public class AdminMonitoringService {
             String adminNote,
             String ipAddress
     ) {
+        if (feedbackId == null || feedbackId <= 0) {
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Mã phản hồi không hợp lệ",
+                    List.of(new ErrorResponse.FieldErrorItem("id", "Mã phản hồi phải là số nguyên dương"))
+            );
+        }
         if (nextStatus == null) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Trạng thái phản hồi không được để trống");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Trạng thái phản hồi không được để trống",
+                    List.of(new ErrorResponse.FieldErrorItem("status", "Trạng thái phản hồi không được để trống"))
+            );
         }
 
         PilotFeedbackEntity feedback = pilotFeedbacks.findById(feedbackId)
@@ -776,11 +840,19 @@ public class AdminMonitoringService {
 
     private static String validateFeedbackMessage(String message) {
         if (message == null || message.isBlank()) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Nội dung phản hồi không được để trống");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Nội dung phản hồi không được để trống",
+                    List.of(new ErrorResponse.FieldErrorItem("message", "Nội dung phản hồi không được để trống"))
+            );
         }
         String trimmed = message.strip();
         if (trimmed.length() < MIN_FEEDBACK_MESSAGE_LENGTH || trimmed.length() > MAX_FEEDBACK_MESSAGE_LENGTH) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Nội dung phản hồi phải từ 10 đến 2000 ký tự");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Nội dung phản hồi phải từ 10 đến 2000 ký tự",
+                    List.of(new ErrorResponse.FieldErrorItem("message", "Nội dung phản hồi phải từ 10 đến 2000 ký tự"))
+            );
         }
         return trimmed;
     }
@@ -790,7 +862,11 @@ public class AdminMonitoringService {
             return null;
         }
         if (rating < 1 || rating > 5) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Đánh giá sao phải nằm trong khoảng từ 1 đến 5");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Đánh giá sao phải nằm trong khoảng từ 1 đến 5",
+                    List.of(new ErrorResponse.FieldErrorItem("rating", "Đánh giá sao phải nằm trong khoảng từ 1 đến 5"))
+            );
         }
         return rating.byteValue();
     }
@@ -802,7 +878,11 @@ public class AdminMonitoringService {
         }
         String trimmed = rawPath.strip();
         if (!trimmed.startsWith("/") || trimmed.startsWith("//")) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Đường dẫn trang phản hồi phải là đường dẫn tương đối bắt đầu bằng '/'");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Đường dẫn trang phản hồi phải là đường dẫn tương đối bắt đầu bằng '/'",
+                    List.of(new ErrorResponse.FieldErrorItem("pagePath", "Đường dẫn trang phải bắt đầu bằng '/'"))
+            );
         }
         int cutIndex = trimmed.length();
         int queryIdx = trimmed.indexOf('?');
@@ -815,10 +895,18 @@ public class AdminMonitoringService {
         }
         String cleaned = trimmed.substring(0, cutIndex);
         if (cleaned.isEmpty() || cleaned.chars().anyMatch(ch -> ch <= 32 || ch == 127)) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Đường dẫn trang phản hồi không hợp lệ");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Đường dẫn trang phản hồi không hợp lệ",
+                    List.of(new ErrorResponse.FieldErrorItem("pagePath", "Đường dẫn trang phản hồi không hợp lệ"))
+            );
         }
         if (cleaned.length() > MAX_PAGE_PATH_LENGTH) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Đường dẫn trang phản hồi tối đa 200 ký tự");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Đường dẫn trang phản hồi tối đa 200 ký tự",
+                    List.of(new ErrorResponse.FieldErrorItem("pagePath", "Đường dẫn trang phản hồi tối đa 200 ký tự"))
+            );
         }
         return cleaned;
     }
@@ -829,7 +917,11 @@ public class AdminMonitoringService {
         }
         String trimmed = rawNote.strip();
         if (trimmed.length() > MAX_ADMIN_NOTE_LENGTH) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Ghi chú xử lý tối đa 500 ký tự");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Ghi chú xử lý tối đa 500 ký tự",
+                    List.of(new ErrorResponse.FieldErrorItem("adminNote", "Ghi chú xử lý tối đa 500 ký tự"))
+            );
         }
         return trimmed;
     }
@@ -844,26 +936,107 @@ public class AdminMonitoringService {
             return base;
         }
         String combined = base + " | Ghi chú: " + adminNote;
-        return combined.length() <= MAX_AUDIT_REASON_LENGTH
-                ? combined
-                : combined.substring(0, MAX_AUDIT_REASON_LENGTH);
+        if (combined.length() <= MAX_AUDIT_REASON_LENGTH) {
+            return combined;
+        }
+        // Không cắt đôi cặp surrogate UTF-16 (emoji) để tránh lỗi utf8mb4 khi lưu xuống MySQL.
+        int end = MAX_AUDIT_REASON_LENGTH;
+        if (Character.isHighSurrogate(combined.charAt(end - 1))) {
+            end--;
+        }
+        return combined.substring(0, end);
     }
 
     private static void validatePagination(int page, int size) {
         if (page < 0) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Số trang không hợp lệ");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Số trang không hợp lệ",
+                    List.of(new ErrorResponse.FieldErrorItem("page", "Số trang phải lớn hơn hoặc bằng 0"))
+            );
         }
         if (size < 1 || size > MAX_PAGE_SIZE) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Kích thước trang phải từ 1 đến 100");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Kích thước trang phải từ 1 đến 100",
+                    List.of(new ErrorResponse.FieldErrorItem("size", "Kích thước trang phải từ 1 đến 100"))
+            );
+        }
+        if ((long) page * size > Integer.MAX_VALUE) {
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Phân trang vượt quá giới hạn cho phép",
+                    List.of(new ErrorResponse.FieldErrorItem("page", "Vị trí trang vượt quá giới hạn cho phép"))
+            );
         }
     }
 
-    private static void validateDateRange(Instant fromUtc, Instant toInclusiveUtc, Instant toExclusiveUtc) {
+    // Phản hồi pilot chỉ phục vụ tra cứu lịch sử: giữ biên kỹ thuật DATETIME(3), chặn mốc tương lai vượt biên ngày hiện tại và khoảng > 5 năm.
+    private static void validateDateRange(
+            Instant fromUtc,
+            Instant toInclusiveUtc,
+            Instant toExclusiveUtc,
+            Instant now
+    ) {
+        Instant maxFromFallback = now.plus(14, ChronoUnit.HOURS);
+        Instant maxToIso = now.plus(24, ChronoUnit.HOURS);
+        Instant maxToDateOnly = now.plus(38, ChronoUnit.HOURS);
+        if (fromUtc != null) {
+            if (fromUtc.isBefore(MIN_MYSQL_DATETIME_UTC) || fromUtc.isAfter(MAX_MYSQL_DATETIME_UTC)) {
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Mốc thời gian bắt đầu nằm ngoài phạm vi hợp lệ",
+                        List.of(new ErrorResponse.FieldErrorItem("from", "Mốc thời gian bắt đầu nằm ngoài phạm vi hợp lệ"))
+                );
+            }
+            if (fromUtc.isAfter(maxFromFallback)) {
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Thời gian bắt đầu tra cứu lịch sử không được ở tương lai",
+                        List.of(new ErrorResponse.FieldErrorItem("from", "Không thể chọn thời gian bắt đầu ở tương lai"))
+                );
+            }
+        }
+        Instant effectiveEnd = toInclusiveUtc != null
+                ? toInclusiveUtc
+                : (toExclusiveUtc != null ? toExclusiveUtc.minusMillis(1) : null);
+        if (effectiveEnd != null) {
+            if (effectiveEnd.isBefore(MIN_MYSQL_DATETIME_UTC) || effectiveEnd.isAfter(MAX_MYSQL_DATETIME_UTC)) {
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Mốc thời gian kết thúc nằm ngoài phạm vi hợp lệ",
+                        List.of(new ErrorResponse.FieldErrorItem("to", "Mốc thời gian kết thúc nằm ngoài phạm vi hợp lệ"))
+                );
+            }
+            Instant upperLimit = toInclusiveUtc != null ? maxToIso : maxToDateOnly;
+            if (effectiveEnd.isAfter(upperLimit)) {
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Thời gian kết thúc tra cứu lịch sử không được ở tương lai",
+                        List.of(new ErrorResponse.FieldErrorItem("to", "Không thể chọn thời gian kết thúc ở tương lai"))
+                );
+            }
+        }
         if (fromUtc != null && toInclusiveUtc != null && fromUtc.isAfter(toInclusiveUtc)) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Thời gian bắt đầu không được sau thời gian kết thúc");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Thời gian bắt đầu không được sau thời gian kết thúc",
+                    List.of(new ErrorResponse.FieldErrorItem("from", "Thời gian bắt đầu không được sau thời gian kết thúc"))
+            );
         }
         if (fromUtc != null && toExclusiveUtc != null && !fromUtc.isBefore(toExclusiveUtc)) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Thời gian bắt đầu không được sau thời gian kết thúc");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Thời gian bắt đầu không được sau thời gian kết thúc",
+                    List.of(new ErrorResponse.FieldErrorItem("from", "Thời gian bắt đầu không được sau thời gian kết thúc"))
+            );
+        }
+        if (fromUtc != null && effectiveEnd != null && Duration.between(fromUtc, effectiveEnd).compareTo(MAX_QUERY_SPAN) > 0) {
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Khoảng thời gian tra cứu tối đa là 5 năm",
+                    List.of(new ErrorResponse.FieldErrorItem("to", "Khoảng thời gian tra cứu tối đa là 5 năm"))
+            );
         }
     }
 

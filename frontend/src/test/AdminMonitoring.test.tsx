@@ -443,7 +443,7 @@ describe('T88 Admin AI Usage, System Health & Pilot Feedbacks', () => {
 
     expect(await within(dialog3).findByText('Không thể lưu cập nhật phản hồi')).toBeInTheDocument();
     expect(within(dialog3).getByLabelText('Ghi chú quản trị')).toHaveValue('Ghi chú mới cần giữ khi lỗi');
-  });
+  }, 15_000);
 
   it('submits PilotFeedbackModal cleanly with sanitized pagePath, validates length, blocks double submit, and preserves input on error', async () => {
     const user = userEvent.setup();

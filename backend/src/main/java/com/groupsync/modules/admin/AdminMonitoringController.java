@@ -1,6 +1,8 @@
 package com.groupsync.modules.admin;
 
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.groupsync.common.response.ApiResponse;
+import com.groupsync.common.response.ErrorResponse;
 import com.groupsync.common.response.PageResponse;
 import com.groupsync.exception.AppException;
 import com.groupsync.exception.ErrorCode;
@@ -10,6 +12,7 @@ import com.groupsync.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -35,10 +38,14 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Admin", description = "Giám sát AI Usage, tình trạng hệ thống và quản lý phản hồi pilot")
 public class AdminMonitoringController {
 
-    private final AdminMonitoringService adminMonitoringService;
+    private static final ZoneOffset MAX_IANA_OFFSET = ZoneOffset.ofHours(14);
 
-    public AdminMonitoringController(AdminMonitoringService adminMonitoringService) {
+    private final AdminMonitoringService adminMonitoringService;
+    private final Clock clock;
+
+    public AdminMonitoringController(AdminMonitoringService adminMonitoringService, Clock clock) {
         this.adminMonitoringService = adminMonitoringService;
+        this.clock = clock;
     }
 
     @GetMapping("/ai-usage")
@@ -85,8 +92,9 @@ public class AdminMonitoringController {
     ) {
         PilotFeedbackEntity.Status parsedStatus = parseStatus(status);
         PilotFeedbackEntity.Category parsedCategory = parseCategory(category);
-        Instant fromUtc = parseFromUtc(from);
-        ToBoundary toBoundary = parseToBoundary(to);
+        Instant now = clock.instant();
+        Instant fromUtc = parseFromUtc(from, now);
+        ToBoundary toBoundary = parseToBoundary(to, now);
 
         PageResponse<AdminMonitoringService.PilotFeedbackItem> result = adminMonitoringService.listFeedbacks(
                 page,
@@ -134,7 +142,11 @@ public class AdminMonitoringController {
         try {
             return AiUsageLogEntity.Provider.valueOf(raw.strip().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Nhà cung cấp AI lọc không hợp lệ");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Nhà cung cấp AI lọc không hợp lệ",
+                    List.of(new ErrorResponse.FieldErrorItem("provider", "Nhà cung cấp AI lọc không hợp lệ"))
+            );
         }
     }
 
@@ -145,7 +157,11 @@ public class AdminMonitoringController {
         try {
             return AiUsageLogEntity.FeatureType.valueOf(raw.strip().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Loại chức năng AI lọc không hợp lệ");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Loại chức năng AI lọc không hợp lệ",
+                    List.of(new ErrorResponse.FieldErrorItem("featureType", "Loại chức năng AI lọc không hợp lệ"))
+            );
         }
     }
 
@@ -156,13 +172,21 @@ public class AdminMonitoringController {
         try {
             return PilotFeedbackEntity.Status.valueOf(raw.strip().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Trạng thái phản hồi không hợp lệ");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Trạng thái phản hồi không hợp lệ",
+                    List.of(new ErrorResponse.FieldErrorItem("status", "Trạng thái phản hồi không hợp lệ"))
+            );
         }
     }
 
     private static PilotFeedbackEntity.Status parseRequiredStatus(String raw) {
         if (raw == null || raw.isBlank()) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Trạng thái phản hồi không được để trống");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Trạng thái phản hồi không được để trống",
+                    List.of(new ErrorResponse.FieldErrorItem("status", "Trạng thái phản hồi không được để trống"))
+            );
         }
         return parseStatus(raw);
     }
@@ -174,29 +198,60 @@ public class AdminMonitoringController {
         try {
             return PilotFeedbackEntity.Category.valueOf(raw.strip().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Danh mục phản hồi không hợp lệ");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Danh mục phản hồi không hợp lệ",
+                    List.of(new ErrorResponse.FieldErrorItem("category", "Danh mục phản hồi không hợp lệ"))
+            );
         }
     }
 
     // Chấp nhận cả mốc ISO-8601 có múi giờ và ngày YYYY-MM-DD (quy đổi về đầu ngày UTC 00:00:00Z).
-    private static Instant parseFromUtc(String raw) {
+    private static Instant parseFromUtc(String raw, Instant now) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
         String trimmed = raw.strip();
         try {
-            return OffsetDateTime.parse(trimmed).toInstant();
+            Instant parsed = OffsetDateTime.parse(trimmed).toInstant();
+            if (parsed.isAfter(now)) {
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Thời gian bắt đầu tra cứu lịch sử không được ở tương lai",
+                        List.of(new ErrorResponse.FieldErrorItem("from", "Không thể chọn thời gian bắt đầu ở tương lai"))
+                );
+            }
+            return parsed;
         } catch (DateTimeParseException ignored) {
             try {
-                return LocalDate.parse(trimmed).atStartOfDay().toInstant(ZoneOffset.UTC);
+                LocalDate parsed = LocalDate.parse(trimmed);
+                if (parsed.getYear() < 1000 || parsed.getYear() > 9998) {
+                    throw new AppException(
+                            ErrorCode.VALIDATION_ERROR,
+                            "Mốc thời gian truy vấn nằm ngoài phạm vi hợp lệ",
+                            List.of(new ErrorResponse.FieldErrorItem("from", "Mốc thời gian nằm ngoài phạm vi hợp lệ"))
+                    );
+                }
+                if (parsed.isAfter(LocalDate.ofInstant(now, MAX_IANA_OFFSET))) {
+                    throw new AppException(
+                            ErrorCode.VALIDATION_ERROR,
+                            "Thời gian bắt đầu tra cứu lịch sử không được ở tương lai",
+                            List.of(new ErrorResponse.FieldErrorItem("from", "Không thể chọn ngày bắt đầu ở tương lai"))
+                    );
+                }
+                return parsed.atStartOfDay().toInstant(ZoneOffset.UTC);
             } catch (DateTimeParseException ex) {
-                throw new AppException(ErrorCode.VALIDATION_ERROR, "Mốc thời gian truy vấn không hợp lệ");
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Mốc thời gian truy vấn không hợp lệ",
+                        List.of(new ErrorResponse.FieldErrorItem("from", "Định dạng ngày/giờ không hợp lệ"))
+                );
             }
         }
     }
 
     // Với ngày YYYY-MM-DD dùng biên trên nửa mở (< đầu ngày kế tiếp UTC) để không sót bản ghi sát cuối ngày; ISO-8601 giữ nguyên <=.
-    private static ToBoundary parseToBoundary(String raw) {
+    private static ToBoundary parseToBoundary(String raw, Instant now) {
         if (raw == null || raw.isBlank()) {
             return new ToBoundary(null, null);
         }
@@ -205,10 +260,29 @@ public class AdminMonitoringController {
             return new ToBoundary(OffsetDateTime.parse(trimmed).toInstant(), null);
         } catch (DateTimeParseException ignored) {
             try {
-                Instant nextDayStartUtc = LocalDate.parse(trimmed).plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC);
+                LocalDate parsed = LocalDate.parse(trimmed);
+                if (parsed.getYear() < 1000 || parsed.getYear() > 9998) {
+                    throw new AppException(
+                            ErrorCode.VALIDATION_ERROR,
+                            "Mốc thời gian truy vấn nằm ngoài phạm vi hợp lệ",
+                            List.of(new ErrorResponse.FieldErrorItem("to", "Mốc thời gian nằm ngoài phạm vi hợp lệ"))
+                    );
+                }
+                if (parsed.isAfter(LocalDate.ofInstant(now, MAX_IANA_OFFSET))) {
+                    throw new AppException(
+                            ErrorCode.VALIDATION_ERROR,
+                            "Thời gian kết thúc tra cứu lịch sử không được ở tương lai",
+                            List.of(new ErrorResponse.FieldErrorItem("to", "Không thể chọn ngày kết thúc ở tương lai"))
+                    );
+                }
+                Instant nextDayStartUtc = parsed.plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC);
                 return new ToBoundary(null, nextDayStartUtc);
             } catch (DateTimeParseException ex) {
-                throw new AppException(ErrorCode.VALIDATION_ERROR, "Mốc thời gian truy vấn không hợp lệ");
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Mốc thời gian truy vấn không hợp lệ",
+                        List.of(new ErrorResponse.FieldErrorItem("to", "Định dạng ngày/giờ không hợp lệ"))
+                );
             }
         }
     }
@@ -216,7 +290,7 @@ public class AdminMonitoringController {
     private record ToBoundary(Instant inclusiveUtc, Instant exclusiveUtc) {}
 
     record UpdateFeedbackRequest(
-            String status,
-            String adminNote
+            @JsonDeserialize(using = FeedbackController.StrictStringDeserializer.class) String status,
+            @JsonDeserialize(using = FeedbackController.StrictStringDeserializer.class) String adminNote
     ) {}
 }
