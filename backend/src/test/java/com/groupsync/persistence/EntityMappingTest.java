@@ -16,8 +16,9 @@ class EntityMappingTest {
     private EntityManagerFactory entityManagerFactory;
 
     @Test
-    void registersAll24MvpJpaEntities() {
+    void registersAll25MvpJpaEntities() {
+        // 24 entity gốc (V1–V5) + EventIdempotencyKeyEntity (V6) phục vụ chống tạo sự kiện trùng nguyên tử.
         int entityCount = entityManagerFactory.getMetamodel().getEntities().size();
-        assertThat(entityCount).isEqualTo(24);
+        assertThat(entityCount).isEqualTo(25);
     }
 }

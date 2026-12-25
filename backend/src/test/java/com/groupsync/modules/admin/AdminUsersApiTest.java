@@ -89,14 +89,16 @@ class AdminUsersApiTest {
         MvcResult literalPercent = register("gamma-" + tag + "@example.test", "Lê 100%_Match " + tag);
         Long betaId = userId(beta);
 
-        // Tạo một sự kiện cá nhân cho user để chắc chắn API Admin không lộ lịch riêng tư
+        // Tạo một sự kiện cá nhân tương lai cho user để chắc chắn API Admin không lộ lịch riêng tư
+        java.time.Instant futureStart = java.time.Instant.now().plus(2, java.time.temporal.ChronoUnit.DAYS)
+                .truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
         mvc.perform(post("/api/v1/events")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken(alpha))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsBytes(Map.of(
                                 "title", "Lịch riêng tư không được lộ " + tag,
-                                "startTimeUtc", "2026-12-20T09:00:00Z",
-                                "endTimeUtc", "2026-12-20T10:00:00Z",
+                                "startTimeUtc", futureStart.toString(),
+                                "endTimeUtc", futureStart.plus(1, java.time.temporal.ChronoUnit.HOURS).toString(),
                                 "timezone", "Asia/Ho_Chi_Minh"
                         ))))
                 .andExpect(status().isCreated());

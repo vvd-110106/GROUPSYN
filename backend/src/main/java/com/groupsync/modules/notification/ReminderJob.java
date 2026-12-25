@@ -1,8 +1,10 @@
 package com.groupsync.modules.notification;
 
+import java.time.Clock;
 import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.actuate.health.Health;
 import org.springframework.boot.actuate.health.HealthIndicator;
 import org.springframework.context.annotation.Bean;
@@ -17,16 +19,23 @@ public class ReminderJob {
     private static final Logger log = LoggerFactory.getLogger(ReminderJob.class);
     private final EventReminderRepository reminders;
     private final ReminderService service;
+    private final Clock clock;
     private volatile Instant lastCompleted;
 
     ReminderJob(EventReminderRepository reminders, ReminderService service) {
+        this(reminders, service, Clock.systemUTC());
+    }
+
+    @Autowired
+    ReminderJob(EventReminderRepository reminders, ReminderService service, Clock clock) {
         this.reminders = reminders;
         this.service = service;
+        this.clock = clock;
     }
 
     @Scheduled(fixedDelay = 15000)
     public void run() {
-        runDue(Instant.now());
+        runDue(clock.instant());
     }
 
     boolean isHealthy(Instant now) {
@@ -54,8 +63,8 @@ public class ReminderJob {
     @org.springframework.context.annotation.Configuration(proxyBeanMethods = false)
     static class Scheduling {
         @Bean
-        HealthIndicator remindersHealthIndicator(ReminderJob job) {
-            return () -> job.isHealthy(Instant.now()) ? Health.up().build() : Health.down().build();
+        HealthIndicator remindersHealthIndicator(ReminderJob job, Clock clock) {
+            return () -> job.isHealthy(clock.instant()) ? Health.up().build() : Health.down().build();
         }
     }
 }

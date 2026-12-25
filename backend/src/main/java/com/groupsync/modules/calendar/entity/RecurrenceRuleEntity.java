@@ -48,6 +48,9 @@ public class RecurrenceRuleEntity {
     @Column(name = "until_date_utc")
     private Instant untilDateUtc;
 
+    @Column(name = "has_deleted_occurrences", nullable = false)
+    private boolean hasDeletedOccurrences = false;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -69,5 +72,7 @@ public class RecurrenceRuleEntity {
     public void setMaxOccurrences(Short maxOccurrences) { this.maxOccurrences = maxOccurrences; }
     public Instant getUntilDateUtc() { return untilDateUtc; }
     public void setUntilDateUtc(Instant untilDateUtc) { this.untilDateUtc = untilDateUtc; }
+    public boolean isHasDeletedOccurrences() { return hasDeletedOccurrences; }
+    public void setHasDeletedOccurrences(boolean hasDeletedOccurrences) { this.hasDeletedOccurrences = hasDeletedOccurrences; }
     public Instant getCreatedAt() { return createdAt; }
 }
