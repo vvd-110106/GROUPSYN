@@ -52,8 +52,8 @@ function timeOptions(date: string) {
     { startTimeUtc: `${date}T20:00:00+07:00`, endTimeUtc: `${date}T20:30:00+07:00` }];
 }
 
-function workspaceDate() {
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: timezoneId }).format(new Date());
+function workspaceTomorrowDate() {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: timezoneId }).format(new Date(Date.now() + 86_400_000));
 }
 
 async function createPoll(page: Page, groupId: number, title: string) {
@@ -88,7 +88,7 @@ test('A và B đổi phiếu, tải lại rồi chốt một sự kiện vào m�
     const inviteToken = (await invited.json()).data.inviteUrl.split('/').at(-1);
     expect((await request.post(`${api}/public/invites/${inviteToken}/accept`, { headers: b.headers })).status()).toBe(200);
 
-    const date = workspaceDate();
+    const date = workspaceTomorrowDate();
     for (const account of [a, b]) {
       expect((await request.put(`${api}/groups/${groupId}/availability`, {
         headers: account.headers, data: { date, slots: timeOptions(date) },
@@ -101,6 +101,16 @@ test('A và B đổi phiếu, tải lại rồi chốt một sự kiện vào m�
     await owner.getByRole('button', { name: 'Tạo bình chọn từ giờ rảnh chung' }).click();
     await expect(owner.getByLabel('Bắt đầu phương án 1')).toHaveValue(`${date}T19:00`);
     await expect(owner.getByLabel('Bắt đầu phương án 2')).toHaveValue(`${date}T20:00`);
+
+    // Kiểm tra VAL-021 trên UI: hạn nhận phiếu >= bắt đầu phương án 1 bị chặn trước khi tạo hợp lệ
+    const createDialog = owner.getByRole('dialog', { name: 'Tạo phiên bình chọn' });
+    const validDeadline = await createDialog.getByLabel('Hạn nhận phiếu').inputValue();
+    await createDialog.getByLabel('Tiêu đề bình chọn').fill('Deadline không hợp lệ');
+    await createDialog.getByLabel('Hạn nhận phiếu').fill(`${date}T19:00`);
+    await createDialog.getByRole('button', { name: 'Tạo bình chọn', exact: true }).click();
+    await expect(createDialog.getByText(/trước thời điểm bắt đầu sớm nhất/i).first()).toBeVisible();
+    await createDialog.getByLabel('Hạn nhận phiếu').fill(validDeadline);
+
     const title = `Chốt lịch ${randomUUID().slice(0, 8)}`;
     const poll = await createPoll(owner, groupId, title);
     const ownerPoll = owner.getByRole('region', { name: `Phiên bình chọn ${title}` });
@@ -154,8 +164,14 @@ test('A và B đổi phiếu, tải lại rồi chốt một sự kiện vào m�
 
     for (const page of [owner, member]) {
       await page.goto('/app/calendar');
-      const loaded = waitForApi(page, '/events');
       await page.reload();
+      await page.getByRole('button', { name: 'Ngày', exact: true }).click();
+      const loaded = page.waitForResponse((res) =>
+        res.request().method() === 'GET'
+        && res.url().startsWith(`${api}/events`)
+        && decodeURIComponent(res.url()).includes(date),
+      );
+      await page.getByRole('button', { name: 'Khoảng thời gian sau', exact: true }).click();
       const response = await loaded;
       assertBackend(response);
       const { data } = await response.json();
@@ -165,7 +181,6 @@ test('A và B đổi phiếu, tải lại rồi chốt một sự kiện vào m�
       if (page === member) {
         expect(data).toContainEqual(expect.objectContaining({ title: existingTitle, startTimeUtc: `${date}T13:00:00Z` }));
       }
-      await page.getByRole('button', { name: 'Ngày', exact: true }).click();
       await expect(page.getByText(title, { exact: true }).first()).toBeVisible();
     }
 
@@ -175,11 +190,33 @@ test('A và B đổi phiếu, tải lại rồi chốt một sự kiện vào m�
     expect(check.conflicts.map((event: { title: string }) => event.title)).toEqual(expect.arrayContaining([title, existingTitle]));
     expect(check.suggestedSlots[0].startTimeUtc).toBe(`${date}T13:30:00Z`);
 
+    // Kiểm tra VAL-011: B rời nhóm -> sự kiện nhóm tương lai ẩn khỏi GET /events và check-conflicts của B, GET/PUT/DELETE trả 403, lịch chủ nhóm vẫn còn
+    const memberEventsBefore = (await (await request.get(`${api}/events`, { headers: b.headers })).json()).data as Array<{ id: number; title: string }>;
+    const syncedForB = memberEventsBefore.find((ev) => ev.title === title)!;
+    expect(syncedForB).toBeTruthy();
+    expect((await request.post(`${api}/groups/${groupId}/leave`, { headers: b.headers })).status()).toBe(200);
+    const memberEventsAfter = (await (await request.get(`${api}/events`, { headers: b.headers })).json()).data as Array<{ title: string }>;
+    expect(memberEventsAfter.some((ev) => ev.title === title)).toBe(false);
+    expect((await request.get(`${api}/events/${syncedForB.id}`, { headers: b.headers })).status()).toBe(403);
+    expect((await request.put(`${api}/events/${syncedForB.id}`, { headers: b.headers, data: { title: 'Sửa trái phép' } })).status()).toBe(403);
+    expect((await request.delete(`${api}/events/${syncedForB.id}`, { headers: b.headers })).status()).toBe(403);
+    const conflictAfterLeave = await request.post(`${api}/events/check-conflicts`, { headers: b.headers, data: timeOptions(date)[1] });
+    expect(conflictAfterLeave.status()).toBe(200);
+    const { data: checkAfterLeave } = await conflictAfterLeave.json();
+    expect(checkAfterLeave.conflicts.map((event: { title: string }) => event.title)).toEqual([existingTitle]);
+    const ownerEventsAfter = (await (await request.get(`${api}/events`, { headers: a.headers })).json()).data as Array<{ title: string }>;
+    expect(ownerEventsAfter.some((ev) => ev.title === title)).toBe(true);
+
+    // Chuyển sang Dark Mode để kiểm chứng CreatePollDialog, GroupPollPanel và hộp thoại xác nhận hủy trên cả 3 viewport
+    await owner.evaluate(() => localStorage.setItem('groupsync-theme', 'dark'));
     await owner.goto(`${groupPath}?availabilityDate=${date}`);
+    await expect(owner.locator('html')).toHaveClass(/\bdark\b/);
+    expect(await owner.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await expect(owner.getByText('Tất cả thành viên cùng rảnh').first()).toBeVisible();
     await owner.getByRole('button', { name: 'Tạo bình chọn từ giờ rảnh chung' }).click();
     const cancelTitle = `Hủy thử ${randomUUID().slice(0, 8)}`;
     const other = await createPoll(owner, groupId, cancelTitle);
+    expect(await owner.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await owner.getByRole('region', { name: `Phiên bình chọn ${cancelTitle}` }).getByRole('button', { name: 'Hủy bình chọn' }).click();
     const canceled = waitForApi(owner, `/polls/${other.id}/cancel`, 'POST');
     await owner.getByRole('dialog').getByRole('button', { name: 'Hủy phiên' }).click();
@@ -206,7 +243,7 @@ test('link và QR mở cùng poll, hai khách trùng tên giữ hai phiếu riê
   const groupId = await createGroup(request, a.headers);
   const title = `Bình chọn khách ${randomUUID().slice(0, 8)}`;
   const created = await request.post(`${api}/groups/${groupId}/polls`, { headers: a.headers,
-    data: { title, closesAt: new Date(Date.now() + 3_600_000).toISOString(), options: timeOptions(workspaceDate()) } });
+    data: { title, closesAt: new Date(Date.now() + 3_600_000).toISOString(), options: timeOptions(workspaceTomorrowDate()) } });
   expect(created.status()).toBe(201);
   const pollId = (await created.json()).data.id as number;
   const contexts = await Promise.all([browser.newContext(browserOptions(owner, info, baseURL)),
@@ -214,7 +251,9 @@ test('link và QR mở cùng poll, hai khách trùng tên giữ hai phiếu riê
 
   try {
     await login(owner, a);
+    await owner.evaluate(() => localStorage.setItem('groupsync-theme', 'dark'));
     await owner.goto(`/app/groups/${groupId}?view=polls`);
+    await expect(owner.locator('html')).toHaveClass(/\bdark\b/);
     await owner.getByRole('region', { name: `Phiên bình chọn ${title}` })
       .getByRole('button', { name: 'Mời khách bỏ phiếu' }).click();
     const invitation = waitForApi(owner, `/polls/${pollId}/invites`, 'POST');
@@ -224,6 +263,7 @@ test('link và QR mở cùng poll, hai khách trùng tên giữ hai phiếu riê
     const { data: invite } = await response.json();
     const url = new URL(invite.inviteUrl, baseURL).href;
     await expect(owner.getByLabel('Liên kết bỏ phiếu')).toHaveValue(url);
+    expect(await owner.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
     let scanned: string | undefined;
     await expect.poll(async () => {
@@ -237,6 +277,14 @@ test('link và QR mở cùng poll, hai khách trùng tên giữ hai phiếu riê
 
     const [first, second] = await Promise.all(contexts.map((context) => context.newPage()));
     await first.goto(scanned!);
+    await first.evaluate(() => localStorage.setItem('groupsync-theme', 'dark'));
+    await first.reload();
+    await expect(first.locator('html')).toHaveClass(/\bdark\b/);
+    expect(await first.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    // VAL-023: kiểm tra validation tên khách toàn khoảng trắng ngay trên GuestPollPage Dark Mode
+    await first.getByLabel('Tên hiển thị').fill('   ');
+    await first.getByRole('button', { name: 'Bắt đầu bỏ phiếu' }).click();
+    await expect(first.getByText(/tối thiểu 2 ký tự/i).first()).toBeVisible();
     await second.goto(url);
     for (const guest of [first, second]) {
       await expect(guest.getByRole('heading', { name: title })).toBeVisible();
@@ -274,8 +322,10 @@ test('link và QR mở cùng poll, hai khách trùng tên giữ hai phiếu riê
     await expect(second.getByLabel('Chọn phương án 2')).toBeChecked();
     await expect(second.getByText('2 phiếu', { exact: true })).toBeVisible();
 
+    await owner.getByRole('dialog', { name: 'Mời khách bỏ phiếu' }).getByRole('button', { name: 'Thu hồi liên kết' }).click();
+    const revokeConfirm = owner.getByRole('dialog', { name: 'Thu hồi liên kết bình chọn?' });
     const revoked = waitForApi(owner, `/groups/${groupId}/invites/${invite.id}`, 'DELETE');
-    await owner.getByRole('dialog').getByRole('button', { name: 'Thu hồi liên kết' }).click();
+    await revokeConfirm.getByRole('button', { name: 'Thu hồi liên kết' }).click();
     assertBackend(await revoked);
     await first.reload();
     await expect(first.getByText('Liên kết bình chọn đã bị thu hồi.')).toBeVisible();

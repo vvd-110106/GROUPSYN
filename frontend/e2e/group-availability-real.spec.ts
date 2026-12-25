@@ -127,10 +127,27 @@ test('hai thành viên lưu giờ Việt Nam, xem giao nhau và tải lại sau 
       await expect(ranking.getByText('20:00–21:00', { exact: true })).toHaveCount(0);
       await expect(ranking.getByText('2/2 người rảnh')).toHaveCount(0);
       await expect(ranking.getByText('Chỉ một số thành viên rảnh')).toHaveCount(2);
-      await expect(page.getByText('Không có khung giờ tất cả thành viên cùng rảnh.')).toBeVisible();
+      await expect(page.getByText('Không có khung giờ tương lai tất cả thành viên cùng rảnh.')).toBeVisible();
     }
     await expect(owner.getByLabel('Bắt đầu 1')).toHaveValue('19:00');
     await expect(member.getByLabel('Bắt đầu 1')).toHaveValue('21:00');
+
+    // Kiểm tra Dark Mode + Responsive + validation lỗi + ngày quá khứ trên Desktop/Tablet/Mobile
+    await owner.evaluate(() => localStorage.setItem('groupsync-theme', 'dark'));
+    await reloadDay(owner, groupId);
+    await expect(owner.locator('html')).toHaveClass(/\bdark\b/);
+    expect(await owner.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await owner.getByLabel('Bắt đầu 1').fill('20:00');
+    await owner.getByLabel('Kết thúc 1').fill('19:00');
+    await owner.getByRole('button', { name: 'Lưu giờ rảnh' }).click();
+    await expect(owner.getByText(/Giờ kết thúc phải sau giờ bắt đầu/i).first()).toBeVisible();
+    expect(await owner.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    // VAL-019: chọn ngày quá khứ chỉ cho xem lịch sử, ẩn nút Lưu giờ rảnh
+    await owner.getByLabel('Ngày xem giờ rảnh').fill('2025-01-10');
+    await expect(owner.getByText(/chỉ có thể xem lại lịch sử giờ rảnh/i)).toBeVisible();
+    await expect(owner.getByRole('button', { name: 'Lưu giờ rảnh' })).toHaveCount(0);
+    expect(await owner.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   } finally {
     await memberContext.close();
     await request.delete(`${api}/groups/${groupId}`, { headers: a.headers });

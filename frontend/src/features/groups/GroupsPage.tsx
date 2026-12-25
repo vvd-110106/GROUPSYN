@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Plus, Users } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { SmartImage } from '@/components/media/SmartImage';
 import { resolveGroupCover } from '@/components/media/mediaCatalog';
@@ -30,6 +30,7 @@ export function GroupsPage() {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [error, setError] = useState('');
+  const createInFlightRef = useRef(false);
 
   const { data: groups = [], isLoading, error: loadError, refetch } = useQuery({
     queryKey: ['groups', search],
@@ -47,16 +48,28 @@ export function GroupsPage() {
       setError('');
       setCreateOpen(false);
     },
+    onSettled: () => {
+      createInFlightRef.current = false;
+    },
   });
 
   function handleCreate(e: React.FormEvent) {
     e.preventDefault();
-    if (name.trim().length < 2) {
+    if (createInFlightRef.current || createMutation.isPending) return;
+    const trimmed = name.trim();
+    if (trimmed.length < 2) {
       setError('Tên nhóm tối thiểu 2 ký tự.');
+      document.getElementById('create-group-name')?.focus();
+      return;
+    }
+    if (trimmed.length > 150) {
+      setError('Tên nhóm tối đa 150 ký tự.');
+      document.getElementById('create-group-name')?.focus();
       return;
     }
     setError('');
-    createMutation.mutate({ name: name.trim(), description: description.trim() || undefined });
+    createInFlightRef.current = true;
+    createMutation.mutate({ name: trimmed, description: description.trim() || undefined });
   }
 
   return (
@@ -175,14 +188,14 @@ export function GroupsPage() {
         formValues={[name, description]}
         preventClose={createMutation.isPending}
       >
-        <form onSubmit={handleCreate} className="space-y-4">
+        <form noValidate onSubmit={handleCreate} className="space-y-4">
           {createMutation.error && <p role="alert" className="text-sm text-[var(--color-danger)]">{createMutation.error.message}</p>}
           <FormField label="Tên nhóm" htmlFor="create-group-name" required error={error}>
             <Input
               id="create-group-name"
               value={name}
               maxLength={150}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => { setName(e.target.value); if (error) setError(''); }}
               placeholder="Ví dụ: Nhóm đồ án tốt nghiệp"
             />
           </FormField>

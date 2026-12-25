@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Alert, Badge, Button, Card, FormField, Input, Skeleton } from '@/components/ui';
 import { PollBallot } from '@/features/groups/PollBallot';
@@ -16,7 +16,9 @@ export function GuestPollPage() {
 function GuestPoll({ id, token }: { id: number; token: string }) {
   const client = useQueryClient();
   const [displayName, setDisplayName] = useState('');
+  const [nameError, setNameError] = useState('');
   const [confirmed, setConfirmed] = useState(false);
+  const sessionInFlightRef = useRef(false);
   const key = ['guest-poll', id, token];
   const query = useQuery<GuestPollDto, NormalizedApiError>({
     queryKey: key,
@@ -28,8 +30,12 @@ function GuestPoll({ id, token }: { id: number; token: string }) {
   });
   const session = useMutation<GuestPollDto, NormalizedApiError, string>({
     mutationFn: (name) => groupsApi.startGuestPoll(id, token, name),
-    onSuccess: (data) => client.setQueryData(key, data),
+    onSuccess: (data) => {
+      setNameError('');
+      client.setQueryData(key, data);
+    },
     onError: () => { void query.refetch(); },
+    onSettled: () => { sessionInFlightRef.current = false; },
   });
   const vote = useMutation<PollDto, NormalizedApiError, number[]>({
     mutationFn: (ids) => groupsApi.vote(id, ids, token),
@@ -56,13 +62,27 @@ function GuestPoll({ id, token }: { id: number; token: string }) {
       {poll.closesAt && <p className="text-sm text-[var(--color-text-secondary)]">Hạn nhận phiếu {formatDateTime(poll.closesAt)}</p>}
       {session.error && <Alert tone="danger">{session.error.message}</Alert>}
       {vote.error && <Alert tone="danger">{vote.error.message}</Alert>}
-      {poll.votingOpen && !guestName && <form className="space-y-3" onSubmit={(event) => {
+      {poll.votingOpen && !guestName && <form noValidate className="space-y-3" onSubmit={(event) => {
         event.preventDefault();
+        if (sessionInFlightRef.current || session.isPending) return;
         const name = displayName.trim();
-        if (name) session.mutate(name);
+        if (name.length < 2) {
+          setNameError('Vui lòng nhập tên hiển thị tối thiểu 2 ký tự.');
+          document.getElementById('poll-guest-name')?.focus();
+          return;
+        }
+        if (name.length > 100) {
+          setNameError('Tên hiển thị tối đa 100 ký tự.');
+          document.getElementById('poll-guest-name')?.focus();
+          return;
+        }
+        setNameError('');
+        sessionInFlightRef.current = true;
+        session.mutate(name);
       }}>
-        <FormField label="Tên hiển thị" htmlFor="poll-guest-name" required>
-          <Input id="poll-guest-name" required maxLength={100} value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+        <FormField label="Tên hiển thị" htmlFor="poll-guest-name" required error={nameError}>
+          <Input id="poll-guest-name" maxLength={100} value={displayName}
+            onChange={(event) => { setDisplayName(event.target.value); if (nameError) setNameError(''); }} />
         </FormField>
         <Button type="submit" loading={session.isPending}>Bắt đầu bỏ phiếu</Button>
       </form>}

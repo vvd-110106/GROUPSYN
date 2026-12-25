@@ -95,15 +95,30 @@ function readMockAvailability(group: GroupDto, userId: number, date: string): Gr
       score: members.length ? Math.round(100 * availableCount / members.length) : 0,
     };
   });
+  const nowMs = Date.now();
+  const stepMs = 15 * 60_000;
+  const nextFutureMs = (Math.floor(nowMs / stepMs) + 1) * stepMs;
+  const rankedSlots = heatmap
+    .filter((slot) => slot.availableCount > 0 && Date.parse(slot.endTimeUtc) > nowMs)
+    .flatMap((slot) => {
+      const startMs = Date.parse(slot.startTimeUtc);
+      const endMs = Date.parse(slot.endTimeUtc);
+      if (startMs > nowMs) return [slot];
+      if (nextFutureMs < endMs) {
+        return [{ ...slot, startTimeUtc: new Date(nextFutureMs).toISOString() }];
+      }
+      return [];
+    })
+    .sort((a, b) =>
+      b.availableCount - a.availableCount ||
+      (Date.parse(b.endTimeUtc) - Date.parse(b.startTimeUtc)) - (Date.parse(a.endTimeUtc) - Date.parse(a.startTimeUtc)) ||
+      a.startTimeUtc.localeCompare(b.startTimeUtc));
   return {
     date, timezone: 'Asia/Ho_Chi_Minh', totalParticipants: members.length, heatmap,
     missingMembers: members.filter((_, index) => slotsByMember[index].length === 0)
       .map(({ userId, fullName }) => ({ userId, fullName })),
     mySlots: slotsByMember[members.findIndex((member) => member.userId === userId)] ?? [],
-    rankedSlots: heatmap.filter((slot) => slot.availableCount > 0).sort((a, b) =>
-      b.availableCount - a.availableCount ||
-      (Date.parse(b.endTimeUtc) - Date.parse(b.startTimeUtc)) - (Date.parse(a.endTimeUtc) - Date.parse(a.startTimeUtc)) ||
-      a.startTimeUtc.localeCompare(b.startTimeUtc)),
+    rankedSlots,
   };
 }
 
@@ -1069,12 +1084,28 @@ export const handlers = [
   }),
   http.delete(`${API}/groups/:groupId`, ({ params }) => {
     const groupId = Number(params.groupId);
+    const nowMs = Date.now();
     mockDb.groups = mockDb.groups.filter((item) => item.id !== groupId);
     mockDb.invites.filter((invite) => invite.groupId === groupId).forEach((invite) => { invite.revoked = true; });
+    mockDb.events = mockDb.events.filter((ev) => ev.groupId !== groupId || Date.parse(ev.startTimeUtc) <= nowMs);
     return ok(null);
   }),
   http.post(`${API}/groups/:groupId/leave`, ({ params }) => {
-    mockDb.groups = mockDb.groups.filter((item) => item.id !== Number(params.groupId) || item.myRole === 'OWNER');
+    const groupId = Number(params.groupId);
+    const group = mockDb.groups.find((item) => item.id === groupId);
+    if (group && group.myRole !== 'OWNER') {
+      const nowMs = Date.now();
+      mockDb.groups = mockDb.groups.filter((item) => item.id !== groupId);
+      // Ẩn vĩnh viễn sự kiện nhóm tương lai và vô hiệu phiếu của người rời trên poll OPEN, giữ nguyên poll FINALIZED (DEC-07).
+      mockDb.events = mockDb.events.filter((ev) => ev.groupId !== groupId || Date.parse(ev.startTimeUtc) <= nowMs);
+      for (const poll of mockDb.polls) {
+        if (poll.groupId === groupId && poll.status === 'OPEN') {
+          poll.options = poll.options.map((opt) =>
+            opt.votedByMe ? { ...opt, voteCount: Math.max(0, opt.voteCount - 1), votedByMe: false } : opt,
+          );
+        }
+      }
+    }
     return ok(null);
   }),
   http.delete(`${API}/groups/:groupId/members/:userId`, ({ params }) => {
@@ -1109,11 +1140,31 @@ export const handlers = [
     if (Number.isNaN(Date.parse(date + 'T00:00:00+07:00'))) {
       return fail('VALIDATION_ERROR', 'Ngày nhập giờ rảnh không hợp lệ.', 400);
     }
-    const [start, end] = mockAvailabilityDay(date);
-    if (slots.some((slot) => slot.startTimeUtc < start || slot.endTimeUtc > end || slot.startTimeUtc >= slot.endTimeUtc)) {
-      return fail('VALIDATION_ERROR', 'Giờ kết thúc phải sau giờ bắt đầu và nằm trong ngày đã chọn.', 400);
+    const nowMs = Date.now();
+    const todayInVn = formatDatePartInTimeZone(new Date(nowMs).toISOString(), 'Asia/Ho_Chi_Minh');
+    if (date < todayInVn) {
+      return fail('VALIDATION_ERROR', 'Không thể đăng ký hoặc thay đổi giờ rảnh cho ngày trong quá khứ.', 400);
     }
-    mockAvailability.set(availabilityKey(group.id, user.id, date), slots);
+    const [start, end] = mockAvailabilityDay(date);
+    const key = availabilityKey(group.id, user.id, date);
+    const existingHistorical = (mockAvailability.get(key) ?? []).filter((slot) => Date.parse(slot.startTimeUtc) <= nowMs);
+    const historicalKeys = new Set(existingHistorical.map((s) => `${Date.parse(s.startTimeUtc)}|${Date.parse(s.endTimeUtc)}`));
+    const futureSlots: AvailabilitySlotDto[] = [];
+    for (const slot of slots) {
+      const sMs = Date.parse(slot.startTimeUtc);
+      const eMs = Date.parse(slot.endTimeUtc);
+      if (Number.isNaN(sMs) || Number.isNaN(eMs) || sMs < Date.parse(start) || eMs > Date.parse(end) || sMs >= eMs) {
+        return fail('VALIDATION_ERROR', 'Giờ kết thúc phải sau giờ bắt đầu và nằm trong ngày đã chọn.', 400);
+      }
+      if (sMs <= nowMs) {
+        if (!historicalKeys.has(`${sMs}|${eMs}`)) {
+          return fail('VALIDATION_ERROR', 'Không thể thêm hoặc chỉnh sửa khung giờ rảnh đã bắt đầu hoặc ở quá khứ.', 400);
+        }
+      } else {
+        futureSlots.push(slot);
+      }
+    }
+    mockAvailability.set(key, [...existingHistorical, ...futureSlots]);
     return ok(readMockAvailability(group, user.id, date));
   }),
   http.get(`${API}/groups/:groupId/invites`, ({ params }) =>
@@ -1189,14 +1240,51 @@ export const handlers = [
       closesAt: string;
       options: Array<{ startTimeUtc: string; endTimeUtc: string; locationHint?: string }>;
     };
+    const nowMs = Date.now();
+    const trimmedTitle = (body.title ?? '').trim();
+    if (trimmedTitle.length < 2 || trimmedTitle.length > 200) {
+      return fail('VALIDATION_ERROR', 'Tiêu đề bình chọn phải có từ 2 đến 200 ký tự.', 400);
+    }
+    if (!Array.isArray(body.options) || body.options.length < 2 || body.options.length > 50) {
+      return fail('VALIDATION_ERROR', 'Phiên bình chọn cần từ 2 đến 50 phương án.', 400);
+    }
+    const closesMs = Date.parse(body.closesAt ?? '');
+    if (Number.isNaN(closesMs) || closesMs <= nowMs) {
+      return fail('VALIDATION_ERROR', 'Thời hạn phải ở tương lai.', 400);
+    }
+    const seen = new Set<string>();
+    let earliestStartMs = Number.POSITIVE_INFINITY;
+    for (const opt of body.options) {
+      const sMs = Date.parse(opt.startTimeUtc);
+      const eMs = Date.parse(opt.endTimeUtc);
+      if (Number.isNaN(sMs) || Number.isNaN(eMs) || eMs <= sMs) {
+        return fail('VALIDATION_ERROR', 'Giờ kết thúc phải sau giờ bắt đầu.', 400);
+      }
+      if (eMs - sMs > MAX_EVENT_DURATION_MS) {
+        return fail('VALIDATION_ERROR', 'Thời lượng mỗi phương án không được vượt quá 30 ngày (720 giờ).', 400);
+      }
+      if (sMs <= nowMs) {
+        return fail('VALIDATION_ERROR', 'Không thể tạo phương án bình chọn có thời gian bắt đầu ở quá khứ hoặc hiện tại.', 400);
+      }
+      const key = `${sMs}|${eMs}`;
+      if (seen.has(key)) {
+        return fail('VALIDATION_ERROR', 'Các phương án bình chọn không được trùng lặp khoảng thời gian.', 400);
+      }
+      seen.add(key);
+      if (sMs < earliestStartMs) earliestStartMs = sMs;
+    }
+    if (closesMs >= earliestStartMs) {
+      return fail('VALIDATION_ERROR', 'Hạn nhận phiếu phải kết thúc trước thời điểm bắt đầu sớm nhất trong các phương án.', 400);
+    }
     const nextPollId = Math.max(0, ...mockDb.polls.map((p) => p.id)) + 1;
     const created: PollDto = {
       id: nextPollId,
       groupId,
-      title: body.title,
-      description: body.description,
+      title: trimmedTitle,
+      description: body.description?.trim() || undefined,
       status: 'OPEN',
       closesAt: body.closesAt,
+      votingOpen: true,
       options: body.options.map((o, idx) => ({
         id: Date.now() + idx,
         startTimeUtc: o.startTimeUtc,
@@ -1215,8 +1303,16 @@ export const handlers = [
     const { optionIds } = (await request.json()) as { optionIds: number[] };
     const poll = mockDb.polls.find((p) => p.id === pollId);
     if (!poll) return fail('NOT_FOUND', 'Không tìm thấy phiên bình chọn', 404);
-    if (poll.status !== 'OPEN' || (poll.closesAt && Date.parse(poll.closesAt) <= Date.now())) {
+    const nowMs = Date.now();
+    if (poll.status !== 'OPEN' || (poll.closesAt && Date.parse(poll.closesAt) <= nowMs)) {
       return fail('POLL_CLOSED', 'Phiên bình chọn đã ngừng nhận phiếu.', 409);
+    }
+    for (const id of optionIds) {
+      const opt = poll.options.find((o) => o.id === id);
+      if (!opt) return fail('VALIDATION_ERROR', 'Có khung giờ không thuộc phiên bình chọn này.', 400);
+      if (Date.parse(opt.startTimeUtc) <= nowMs) {
+        return fail('VALIDATION_ERROR', 'Không thể bình chọn cho khung giờ đã bắt đầu hoặc đã trôi qua.', 400);
+      }
     }
 
     poll.options = poll.options.map((opt) => {
@@ -1235,28 +1331,29 @@ export const handlers = [
     if (poll.status === 'FINALIZED' && poll.winningOptionId === winningOptionId) return ok(poll);
     if (poll.status !== 'OPEN') return fail('POLL_CLOSED', 'Phiên bình chọn đã đóng.', 409);
     const highest = Math.max(0, ...poll.options.map((option) => option.voteCount));
-    if (highest === 0 || poll.options.find((option) => option.id === winningOptionId)?.voteCount !== highest) {
+    const chosen = poll.options.find((o) => o.id === winningOptionId);
+    if (highest === 0 || !chosen || chosen.voteCount !== highest) {
       return fail('CONFLICT', 'Chỉ có thể chốt khung giờ dẫn đầu có ít nhất một phiếu.', 409);
+    }
+    if (Date.parse(chosen.startTimeUtc) <= Date.now()) {
+      return fail('CONFLICT', 'Không thể chốt khung giờ đã bắt đầu hoặc đã trôi qua. Vui lòng hủy bình chọn hoặc tạo phiên mới.', 409);
     }
     poll.status = 'FINALIZED';
     poll.winningOptionId = winningOptionId;
-    const chosen = poll.options.find((o) => o.id === winningOptionId);
-    if (chosen) {
-      mockDb.events.push({
-        id: Date.now(),
-        title: `[Chốt nhóm] ${poll.title}`,
-        format: chosen.locationHint?.toLowerCase().includes('online') ? 'ONLINE' : 'IN_PERSON',
-        location: chosen.locationHint || 'Online',
-        category: 'GROUP',
-        startTimeUtc: chosen.startTimeUtc,
-        endTimeUtc: chosen.endTimeUtc,
-        timezone: 'Asia/Ho_Chi_Minh',
-        allDay: false,
-        status: 'SCHEDULED',
-        reminderMinutes: 30,
-        groupId: poll.groupId,
-      });
-    }
+    mockDb.events.push({
+      id: Date.now(),
+      title: `[Chốt nhóm] ${poll.title}`,
+      format: chosen.locationHint?.toLowerCase().includes('online') ? 'ONLINE' : 'IN_PERSON',
+      location: chosen.locationHint || 'Online',
+      category: 'GROUP',
+      startTimeUtc: chosen.startTimeUtc,
+      endTimeUtc: chosen.endTimeUtc,
+      timezone: 'Asia/Ho_Chi_Minh',
+      allDay: false,
+      status: 'SCHEDULED',
+      reminderMinutes: 30,
+      groupId: poll.groupId,
+    });
     return ok(poll, 'Đã chốt lịch và đồng bộ vào lịch cá nhân');
   }),
   http.post(`${API}/polls/:pollId/cancel`, ({ params }) => {

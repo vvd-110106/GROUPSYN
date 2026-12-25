@@ -62,8 +62,11 @@ export function GroupDetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [editError, setEditError] = useState('');
   const [confirmAction, setConfirmAction] = useState<'delete' | 'leave' | null>(null);
+  const [actionError, setActionError] = useState('');
   const [removeTarget, setRemoveTarget] = useState<GroupMemberDto | null>(null);
+  const [removeError, setRemoveError] = useState('');
 
   const [pollOpen, setPollOpen] = useState(false);
 
@@ -117,11 +120,22 @@ export function GroupDetailPage() {
   });
 
   async function exitGroup(action: 'delete' | 'leave') {
-    if (action === 'delete') await groupsApi.remove(id);
-    else await groupsApi.leave(id);
-    toast.success(action === 'delete' ? 'Đã giải tán nhóm.' : 'Đã rời nhóm.');
-    navigate(ROUTES.GROUPS, { replace: true });
-    await queryClient.invalidateQueries({ queryKey: ['groups'] });
+    setActionError('');
+    try {
+      if (action === 'delete') await groupsApi.remove(id);
+      else await groupsApi.leave(id);
+      toast.success(action === 'delete' ? 'Đã giải tán nhóm.' : 'Đã rời nhóm.');
+      setConfirmAction(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['groups'] }),
+        queryClient.invalidateQueries({ queryKey: ['events'] }),
+      ]);
+      navigate(ROUTES.GROUPS, { replace: true });
+    } catch (error) {
+      const msg = (error as NormalizedApiError)?.message || 'Không thể thực hiện thao tác này. Vui lòng thử lại.';
+      setActionError(msg);
+      toast.error(msg);
+    }
   }
 
   const createInviteMutation = useMutation({
@@ -540,50 +554,73 @@ export function GroupDetailPage() {
       />
       <Modal
         open={editOpen}
-        onClose={() => setEditOpen(false)}
+        onClose={() => { setEditOpen(false); setEditError(''); }}
         title="Sửa nhóm"
         size="sm"
         formValues={[name, description]}
         preventClose={editMutation.isPending}
       >
-        <form className="space-y-4" onSubmit={(event) => {
+        <form noValidate className="space-y-4" onSubmit={(event) => {
           event.preventDefault();
-          if (name.trim().length >= 2) editMutation.mutate();
+          if (editMutation.isPending) return;
+          const trimmed = name.trim();
+          if (trimmed.length < 2) {
+            setEditError('Tên nhóm tối thiểu 2 ký tự.');
+            document.getElementById('edit-group-name')?.focus();
+            return;
+          }
+          if (trimmed.length > 150) {
+            setEditError('Tên nhóm tối đa 150 ký tự.');
+            document.getElementById('edit-group-name')?.focus();
+            return;
+          }
+          setEditError('');
+          editMutation.mutate();
         }}>
           {editMutation.error && <Alert tone="danger">{editMutation.error.message}</Alert>}
-          <FormField label="Tên nhóm" htmlFor="edit-group-name" required>
-            <Input id="edit-group-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={150} required />
+          <FormField label="Tên nhóm" htmlFor="edit-group-name" required error={editError}>
+            <Input id="edit-group-name" value={name} onChange={(e) => { setName(e.target.value); if (editError) setEditError(''); }} maxLength={150} />
           </FormField>
           <FormField label="Mô tả ngắn" htmlFor="edit-group-description">
             <Textarea id="edit-group-description" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} rows={3} />
           </FormField>
           <div className="flex justify-end gap-2">
             <ModalCancelButton />
-            <Button type="submit" disabled={name.trim().length < 2} loading={editMutation.isPending}>Lưu thay đổi</Button>
+            <Button type="submit" loading={editMutation.isPending}>Lưu thay đổi</Button>
           </div>
         </form>
       </Modal>
       <ConfirmDialog
         open={Boolean(confirmAction)}
         title={confirmAction === 'delete' ? 'Giải tán nhóm?' : 'Rời nhóm?'}
-        description={confirmAction === 'delete'
+        description={actionError || (confirmAction === 'delete'
           ? `Nhóm “${group.name}” và các liên kết mời sẽ ngừng hoạt động.`
-          : `Bạn sẽ mất quyền truy cập nhóm “${group.name}”.`}
+          : `Bạn sẽ mất quyền truy cập nhóm “${group.name}” và các sự kiện nhóm tương lai.`)}
         confirmLabel={confirmAction === 'delete' ? 'Giải tán nhóm' : 'Rời nhóm'}
-        onClose={() => setConfirmAction(null)}
+        danger
+        onClose={() => { setActionError(''); setConfirmAction(null); }}
         onConfirm={async () => { if (confirmAction) await exitGroup(confirmAction); }}
       />
       <ConfirmDialog
         open={Boolean(removeTarget)}
         title="Xóa thành viên?"
-        description={`${removeTarget?.fullName ?? ''} sẽ mất quyền truy cập nhóm này.`}
+        description={removeError || `${removeTarget?.fullName ?? ''} sẽ mất quyền truy cập nhóm này và các sự kiện nhóm tương lai.`}
         confirmLabel="Xóa thành viên"
-        onClose={() => setRemoveTarget(null)}
+        danger
+        onClose={() => { setRemoveError(''); setRemoveTarget(null); }}
         onConfirm={async () => {
           if (!removeTarget) return;
-          await groupsApi.removeMember(id, removeTarget.userId);
-          await refreshGroup();
-          toast.success('Đã xóa thành viên khỏi nhóm.');
+          setRemoveError('');
+          try {
+            await groupsApi.removeMember(id, removeTarget.userId);
+            await refreshGroup();
+            setRemoveTarget(null);
+            toast.success('Đã xóa thành viên khỏi nhóm.');
+          } catch (error) {
+            const msg = (error as NormalizedApiError)?.message || 'Không thể xóa thành viên. Vui lòng thử lại.';
+            setRemoveError(msg);
+            toast.error(msg);
+          }
         }}
       />
     </div>
