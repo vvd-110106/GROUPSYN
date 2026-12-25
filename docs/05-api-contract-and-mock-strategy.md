@@ -73,12 +73,12 @@
 ### 2.2. Personal Timeline, Recurring & Conflict Detection (`F03`, `F07`, `F15`)
 | Method | Endpoint | Quyền | Mô tả |
 |---|---|---|---|
-| `GET` | `/events?from=...&to=...` | User | Lấy danh sách sự kiện cá nhân (gồm sự kiện đơn và các buổi lịch lặp kèm `recurrenceRuleId`, `recurrenceRule`, `seriesCount`) trong khoảng ngày UTC (`from < to`, tối đa 5 năm; không chặn truy vấn lịch sử) |
+| `GET` | `/events?from=...&to=...` | User | Lấy danh sách sự kiện cá nhân (gồm sự kiện đơn và các buổi lịch lặp kèm `recurrenceRuleId`, `recurrenceRule`, `seriesCount`) trong khoảng ngày UTC (`from < to`, tối đa 5 năm; không chặn truy vấn lịch sử). Áp dụng `DEC-07`: ẩn sự kiện nhóm tương lai (`startTimeUtc > now`) của nhóm đã rời/bị xóa/giải tán, vẫn giữ sự kiện nhóm lịch sử (`startTimeUtc <= now`) ở chế độ chỉ đọc |
 | `POST` | `/events` | User | Tạo sự kiện đơn tương lai (`startTimeUtc > now`, thời lượng `<= 720 giờ`, `status=SCHEDULED`, `reminderMinutes` nguyên `0–10080` với `0` là nhắc đúng giờ và không quá hạn) hoặc chuỗi lịch lặp `DAILY`/`WEEKLY` (`intervalValue` 1–30, `daysOfWeek` cho tuần, bắt buộc giới hạn `maxOccurrences` 2–52 tối đa 366 ngày địa phương hoặc `untilDateUtc` tối đa 90 ngày địa phương, tối thiểu 2 buổi, cấm tự chồng lấn). Hỗ trợ header `Idempotency-Key` (tối đa 128 ký tự, TTL 24 giờ, trả `409 IDEMPOTENCY_CONFLICT` nếu khác payload). Định tuyến di chuyển, `ONLINE` và nhắc xuất phát chưa được hỗ trợ ở chế độ dữ liệu thật |
-| `GET` | `/events/:id` | Owner | Chi tiết sự kiện (kèm quy tắc lặp và số buổi trong chuỗi nếu có) |
-| `PUT` | `/events/:id?scope=SINGLE\|SERIES&confirmRegenerate=false` | Owner | Cập nhật sự kiện (mặc định `scope=SINGLE` chỉ sửa 1 buổi, chặn đổi giờ sự kiện đã bắt đầu, chặn dời tương lai về quá khứ, chặn chồng buổi khác cùng chuỗi; `scope=SERIES` chỉ cập nhật/tái sinh các buổi tương lai `SCHEDULED`, bảo toàn nguyên vẹn buổi quá khứ/đang diễn ra/`COMPLETED`/`CANCELLED` và reminder `SENT`, bảo toàn giờ địa phương qua DST, trả `409 NO_FUTURE_OCCURRENCES` nếu hết buổi tương lai, trả `409 RECURRENCE_REGENERATE_CONFIRMATION_REQUIRED` khi đổi quy tắc trên chuỗi có buổi đã xóa riêng mà chưa gửi `confirmRegenerate=true`) |
-| `DELETE` | `/events/:id?scope=SINGLE\|SERIES` | Owner | Xóa một sự kiện (`SINGLE`, mặc định; đánh dấu ngoại lệ chuỗi nếu còn buổi khác) hoặc xóa các buổi tương lai `SCHEDULED` của chuỗi lặp (`SERIES`), bảo toàn buổi lịch sử/đã đóng & reminder `SENT`, tự dọn `event_reminders` và bản ghi `recurrence_rules` mồ côi (`409 NO_FUTURE_OCCURRENCES` nếu không còn buổi tương lai) |
-| `POST` | `/events/check-conflicts` | User | Kiểm tra lịch của người đăng nhập cho sự kiện đơn hoặc từng buổi của `recurrenceRule` (`@Valid` kiểm tra `startTimeUtc`, `endTimeUtc`, `end > start`, thời lượng `<= 720 giờ`), bỏ qua sự kiện đã hủy, `excludeEventId` (sửa đơn) và `excludeRecurrenceRuleId` (sửa chuỗi). Nếu giao nhau, trả `conflicts`, `conflictingOccurrenceCount` và tối đa 2 khung trống sớm nhất (`> now`) cùng thời lượng trong 24 giờ cho buổi trùng đầu tiên. Hai khoảng chỉ chạm đầu mút không xung đột. |
+| `GET` | `/events/:id` | Owner | Chi tiết sự kiện (kèm quy tắc lặp và số buổi trong chuỗi nếu có). Theo `DEC-07`, trả `403 FORBIDDEN` cho sự kiện nhóm tương lai của nhóm đã rời/bị xóa/giải tán, vẫn cho đọc (`200`) sự kiện nhóm lịch sử |
+| `PUT` | `/events/:id?scope=SINGLE\|SERIES&confirmRegenerate=false` | Owner | Cập nhật sự kiện (mặc định `scope=SINGLE` chỉ sửa 1 buổi, chặn đổi giờ sự kiện đã bắt đầu, chặn dời tương lai về quá khứ, chặn chồng buổi khác cùng chuỗi; `scope=SERIES` chỉ cập nhật/tái sinh các buổi tương lai `SCHEDULED`, bảo toàn nguyên vẹn buổi quá khứ/đang diễn ra/`COMPLETED`/`CANCELLED` và reminder `SENT`, bảo toàn giờ địa phương qua DST, trả `409 NO_FUTURE_OCCURRENCES` nếu hết buổi tương lai, trả `409 RECURRENCE_REGENERATE_CONFIRMATION_REQUIRED` khi đổi quy tắc trên chuỗi có buổi đã xóa riêng mà chưa gửi `confirmRegenerate=true`). Sự kiện thuộc nhóm đã rời/bị xóa/giải tán trả `403 FORBIDDEN` |
+| `DELETE` | `/events/:id?scope=SINGLE\|SERIES` | Owner | Xóa một sự kiện (`SINGLE`, mặc định; đánh dấu ngoại lệ chuỗi nếu còn buổi khác) hoặc xóa các buổi tương lai `SCHEDULED` của chuỗi lặp (`SERIES`), bảo toàn buổi lịch sử/đã đóng & reminder `SENT`, tự dọn `event_reminders` và bản ghi `recurrence_rules` mồ côi (`409 NO_FUTURE_OCCURRENCES` nếu không còn buổi tương lai). Sự kiện thuộc nhóm đã rời/bị xóa/giải tán trả `403 FORBIDDEN` |
+| `POST` | `/events/check-conflicts` | User | Kiểm tra lịch của người đăng nhập cho sự kiện đơn hoặc từng buổi của `recurrenceRule` (`@Valid` kiểm tra `startTimeUtc`, `endTimeUtc`, `end > start`, thời lượng `<= 720 giờ`), bỏ qua sự kiện đã hủy, sự kiện nhóm tương lai của nhóm đã rời/bị xóa/giải tán (`DEC-07`), `excludeEventId` (sửa đơn) và `excludeRecurrenceRuleId` (sửa chuỗi). Nếu giao nhau, trả `conflicts`, `conflictingOccurrenceCount` và tối đa 2 khung trống sớm nhất (`> now`) cùng thời lượng trong 24 giờ cho buổi trùng đầu tiên. Hai khoảng chỉ chạm đầu mút không xung đột. |
 
 ### 2.3. Calendar Sharing (`F08`)
 | Method | Endpoint | Quyền | Mô tả |
@@ -96,23 +96,23 @@
 | `POST` | `/groups` | User | Tạo nhóm mới (người tạo là `OWNER`) |
 | `GET` | `/groups/:groupId` | Member | Chi tiết nhóm & danh sách thành viên |
 | `GET` | `/groups/:groupId/members` | Member | Danh sách thành viên, vai trò và `joinedAt` |
-| `PUT` / `DELETE` | `/groups/:groupId` | Group Owner | Cập nhật / Giải tán nhóm |
-| `POST` | `/groups/:groupId/leave` | Member | Rời nhóm |
-| `DELETE` | `/groups/:groupId/members/:userId` | Group Owner | Xóa thành viên khỏi nhóm |
-| `POST` | `/groups/:groupId/invites` | Group Owner | Tạo token mời (`MEMBER_JOIN` hoặc `GUEST_ACCESS`, bắt buộc `expiresAt`) |
+| `PUT` / `DELETE` | `/groups/:groupId` | Group Owner | Cập nhật / Giải tán nhóm (`DELETE` tự động hủy các reminder `PENDING` tương lai của sự kiện nhóm và bảo toàn lịch sử đã diễn ra theo `DEC-07`) |
+| `POST` | `/groups/:groupId/leave` | Member | Rời nhóm (thu hồi quyền truy cập lịch nhóm tương lai, hủy ngay reminder `PENDING` tương lai của người rời, giữ nguyên lịch của các thành viên còn lại và lịch sử cá nhân đã diễn ra theo `DEC-07`) |
+| `DELETE` | `/groups/:groupId/members/:userId` | Group Owner | Xóa thành viên khỏi nhóm (áp dụng cùng quy tắc thu hồi quyền và hủy reminder tương lai `DEC-07`) |
+| `POST` | `/groups/:groupId/invites` | Group Owner | Tạo token mời (`MEMBER_JOIN` hoặc `GUEST_ACCESS`, bắt buộc `expiresAt > now`) |
 | `GET` | `/groups/:groupId/invites` | Group Owner | Danh sách lời mời đang hoạt động |
 | `DELETE` | `/groups/:groupId/invites/:inviteId` | Group Owner | Thu hồi lời mời |
 | `GET` | `/public/invites/:token` | Public/Guest | Xác thực token mời, trả thông tin nhóm tối thiểu cho màn hình khách |
-| `POST` | `/public/invites/:token/accept` | User | Thành viên đã đăng nhập tham gia nhóm |
-| `PUT` | `/groups/:groupId/availability` | Member / Guest | Lưu khung giờ rảnh của tôi (hoặc khách) |
-| `GET` | `/groups/:groupId/common-slots` | Member / Guest | Tính & trả Heatmap + Top khung giờ rảnh chung đã xếp hạng |
-| `GET` / `POST` | `/groups/:groupId/polls` | Member / Owner | Danh sách / Tạo phiên bình chọn |
-| `PUT` | `/polls/:pollId/votes` | Member / Guest | Thay tập `optionIds` của người bỏ phiếu trong một giao dịch. Khách dùng `X-Guest-Token` và cookie phiên HttpOnly. |
-| `POST` | `/polls/:pollId/finalize` | Group Owner | Chốt khung giờ thắng (hỗ trợ truyền `winningOptionId` khi đồng phiếu) & đồng bộ lịch cá nhân |
+| `POST` | `/public/invites/:token/accept` | User | Thành viên đã đăng nhập tham gia nhóm (khôi phục lại reminder tương lai nếu tham gia lại nhóm đã rời) |
+| `PUT` | `/groups/:groupId/availability` | Member | Lưu khung giờ rảnh theo ngày `Asia/Ho_Chi_Minh` (yêu cầu JWT thành viên). Chặn ngày quá khứ (`400`); trong ngày hôm nay bảo toàn nguyên bản các dòng lịch sử/đang diễn ra (`startTimeUtc <= now`) không gộp vào khoảng tương lai mới, chỉ cho thêm/sửa khoảng mới với `startTimeUtc > now` |
+| `GET` | `/groups/:groupId/common-slots` | Member | Tính & trả Heatmap toàn ngày + `rankedSlots` chỉ gồm các khung tương lai (`start > now`, tự cắt phần đã trôi qua của khoảng đang diễn ra sang mốc 15 phút kế tiếp; yêu cầu JWT thành viên) |
+| `GET` / `POST` | `/groups/:groupId/polls` | Member / Owner | Danh sách / Tạo phiên bình chọn (`title` 2–200 ký tự sau trim; 2–50 phương án tương lai `startTimeUtc > now`, thời lượng `<= 720 giờ`, không trùng `(startTimeUtc, endTimeUtc)` trong cùng poll; hạn nhận phiếu bắt buộc `now < closesAt < earliestOptionStart`) |
+| `PUT` | `/polls/:pollId/votes` | Member / Guest | Thay tập `optionIds` của người bỏ phiếu trong một giao dịch. Chặn khi poll đã qua hạn/đóng/hủy hoặc phương án đã qua giờ (`startTimeUtc <= now`). Khách dùng `X-Guest-Token` và cookie phiên HttpOnly. |
+| `POST` | `/polls/:pollId/finalize` | Group Owner | Chốt khung giờ thắng (hỗ trợ truyền `winningOptionId` khi đồng phiếu; chặn chốt phương án đã qua `startTimeUtc <= now` bằng `409 CONFLICT`; retry idempotent trả `200`; không tạo reminder quá hạn nếu còn `<= 15 phút`) & đồng bộ lịch cá nhân nguyên tử |
 | `POST` | `/polls/:pollId/cancel` | Group Owner | Hủy phiên bình chọn |
-| `GET` / `POST` | `/polls/:pollId/invites` | Group Owner | Xem / tạo link dành riêng cho poll (`expiresAt`). Thu hồi qua API lời mời của nhóm. |
+| `GET` / `POST` | `/polls/:pollId/invites` | Group Owner | Xem / tạo link dành riêng cho poll (`expiresAt > now`). Thu hồi qua API lời mời của nhóm. |
 | `GET` | `/public/polls/:pollId` | Guest | Đọc poll đúng phạm vi `X-Guest-Token` và phục hồi lựa chọn nếu có cookie phiên. |
-| `POST` | `/public/polls/:pollId/session` | Guest | Dùng `X-Guest-Token` và `displayName` để cấp hoặc dùng lại cookie phiên riêng trong trình duyệt. |
+| `POST` | `/public/polls/:pollId/session` | Guest | Dùng `X-Guest-Token` và `displayName` (`2–100` ký tự sau trim) để cấp hoặc dùng lại cookie phiên riêng trong trình duyệt. |
 
 ### 2.5. Smart Recommendation, Itinerary, Weather, Budget & Activity (`F09`–`F13`, `F16`, `F18`)
 | Method | Endpoint | Quyền | Mô tả |
