@@ -13,6 +13,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.groupsync.modules.auth.AuthRateLimits;
 import com.groupsync.modules.notification.ReminderJob;
 import jakarta.servlet.http.Cookie;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -227,11 +232,73 @@ class GroupMySqlTest {
                 Long.class, member.id(), pollId);
         mvc.perform(post(GROUPS + "/" + groupId + "/leave").header(HttpHeaders.AUTHORIZATION, member.authorization()))
                 .andExpect(status().isOk());
+        // VAL-011 / DEC-07: ngay sau khi rời nhóm, reminder tương lai bị hủy, GET /events ẩn sự kiện nhóm, GET/PUT/DELETE trả 403.
+        assertThat(jdbc.queryForObject("select status from event_reminders where event_id=?", String.class, eventId)).isEqualTo("CANCELLED");
         job.runDue(Instant.parse("2027-01-15T12:45:42Z"));
+        mvc.perform(get("/api/v1/events").header(HttpHeaders.AUTHORIZATION, member.authorization()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(0));
         mvc.perform(get("/api/v1/events/" + eventId).header(HttpHeaders.AUTHORIZATION, member.authorization()))
                 .andExpect(status().isForbidden());
+        mvc.perform(put("/api/v1/events/" + eventId).header(HttpHeaders.AUTHORIZATION, member.authorization())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"Không được sửa\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(delete("/api/v1/events/" + eventId).header(HttpHeaders.AUTHORIZATION, member.authorization()))
+                .andExpect(status().isForbidden());
         assertThat(jdbc.queryForObject("select count(*) from notifications where reference_id=?", Integer.class, eventId)).isZero();
-        assertThat(jdbc.queryForObject("select status from event_reminders where event_id=?", String.class, eventId)).isEqualTo("CANCELLED");
+
+        // Concurrency MySQL 8.4: rời nhóm đồng thời với chốt lịch & chốt lịch đồng thời với hủy poll
+        Account leaver = register("Thành viên rời đồng thời");
+        accept(leaver, createInvite(owner, groupId, "MEMBER_JOIN", 2)).andExpect(status().isOk());
+        JsonNode racePoll = openPoll(owner, groupId);
+        long racePollId = racePoll.path("id").asLong();
+        long raceOpt = racePoll.at("/options/0/id").asLong();
+        vote(owner, "/api/v1/polls/" + racePollId, raceOpt).andExpect(status().isOk());
+        CountDownLatch raceLatch = new CountDownLatch(1);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var leaveReq = pool.submit(() -> {
+                raceLatch.await();
+                return mvc.perform(post(GROUPS + "/" + groupId + "/leave").header(HttpHeaders.AUTHORIZATION, leaver.authorization()))
+                        .andReturn().getResponse().getStatus();
+            });
+            var finalizeReq = pool.submit(() -> {
+                raceLatch.await();
+                return finishPoll(owner, "/api/v1/polls/" + racePollId, raceOpt).andReturn().getResponse().getStatus();
+            });
+            raceLatch.countDown();
+            assertThat(leaveReq.get(10, TimeUnit.SECONDS)).isEqualTo(200);
+            assertThat(finalizeReq.get(10, TimeUnit.SECONDS)).isEqualTo(200);
+        }
+        mvc.perform(get("/api/v1/events").header(HttpHeaders.AUTHORIZATION, leaver.authorization()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(0));
+
+        JsonNode cancelRacePoll = openPoll(owner, groupId);
+        long cancelRaceId = cancelRacePoll.path("id").asLong();
+        long cancelRaceOpt = cancelRacePoll.at("/options/0/id").asLong();
+        vote(owner, "/api/v1/polls/" + cancelRaceId, cancelRaceOpt).andExpect(status().isOk());
+        CountDownLatch cancelLatch = new CountDownLatch(1);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var finReq = pool.submit(() -> {
+                cancelLatch.await();
+                return finishPoll(owner, "/api/v1/polls/" + cancelRaceId, cancelRaceOpt).andReturn().getResponse().getStatus();
+            });
+            var canReq = pool.submit(() -> {
+                cancelLatch.await();
+                return mvc.perform(post("/api/v1/polls/" + cancelRaceId + "/cancel")
+                                .header(HttpHeaders.AUTHORIZATION, owner.authorization()))
+                        .andReturn().getResponse().getStatus();
+            });
+            cancelLatch.countDown();
+            assertThat(List.of(finReq.get(10, TimeUnit.SECONDS), canReq.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(200, 409);
+        }
+        String finalStatus = jdbc.queryForObject("select status from polls where id=?", String.class, cancelRaceId);
+        int createdEvents = jdbc.queryForObject("select count(*) from events where source_poll_id=?", Integer.class, cancelRaceId);
+        if ("FINALIZED".equals(finalStatus)) {
+            assertThat(createdEvents).isEqualTo(1);
+        } else {
+            assertThat(finalStatus).isEqualTo("CANCELLED");
+            assertThat(createdEvents).isZero();
+        }
 
         long cancelledId = openPoll(owner, groupId).path("id").asLong();
         String cancel = "/api/v1/polls/" + cancelledId + "/cancel";
@@ -439,6 +506,240 @@ class GroupMySqlTest {
                 .isEqualTo(1);
         String hash = jdbc.queryForObject("SELECT token_hash FROM group_invites WHERE id = ?", String.class, invite.id());
         assertThat(hash).matches("[0-9a-f]{64}");
+    }
+
+    @Test
+    void concurrentGroupPollAndReminderOperationsMaintainMySqlIntegrity() throws Exception {
+        Account owner = register("Chủ nhóm Concurrency");
+        Account memberA = register("Thành viên A Concurrency");
+        Account memberB = register("Thành viên B Concurrency");
+        long groupId = createGroup(owner);
+        accept(memberA, createInvite(owner, groupId, "MEMBER_JOIN", 2)).andExpect(status().isOk());
+        accept(memberB, createInvite(owner, groupId, "MEMBER_JOIN", 2)).andExpect(status().isOk());
+
+        // 1. Vote và leave đồng thời trên poll OPEN: luôn tuần tự theo khóa nhóm, cuối cùng memberA có 0 phiếu hợp lệ (revoked_at != null hoặc chưa ghi)
+        JsonNode voteLeavePoll = openPoll(owner, groupId);
+        long voteLeaveId = voteLeavePoll.path("id").asLong();
+        long vlOpt0 = voteLeavePoll.at("/options/0/id").asLong();
+        CountDownLatch vlLatch = new CountDownLatch(1);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var voteReq = pool.submit(() -> {
+                vlLatch.await();
+                return vote(memberA, "/api/v1/polls/" + voteLeaveId, vlOpt0).andReturn().getResponse().getStatus();
+            });
+            var leaveReq = pool.submit(() -> {
+                vlLatch.await();
+                return mvc.perform(post(GROUPS + "/" + groupId + "/leave").header(HttpHeaders.AUTHORIZATION, memberA.authorization()))
+                        .andReturn().getResponse().getStatus();
+            });
+            vlLatch.countDown();
+            assertThat(leaveReq.get(15, TimeUnit.SECONDS)).isEqualTo(200);
+            assertThat(voteReq.get(15, TimeUnit.SECONDS)).isIn(200, 403);
+        }
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM poll_votes WHERE poll_id = ? AND user_id = ? AND revoked_at IS NULL",
+                Integer.class, voteLeaveId, memberA.id())).isZero();
+
+        // 2. Hai request finalize đồng thời & retry khác winningOptionId trả 409, đúng winningOptionId trả 200 idempotent
+        vote(owner, "/api/v1/polls/" + voteLeaveId, vlOpt0).andExpect(status().isOk());
+        long vlOpt1 = voteLeavePoll.at("/options/1/id").asLong();
+        CountDownLatch finLatch = new CountDownLatch(1);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var f1 = pool.submit(() -> {
+                finLatch.await();
+                return finishPoll(owner, "/api/v1/polls/" + voteLeaveId, vlOpt0).andReturn().getResponse().getStatus();
+            });
+            var f2 = pool.submit(() -> {
+                finLatch.await();
+                return finishPoll(owner, "/api/v1/polls/" + voteLeaveId, vlOpt0).andReturn().getResponse().getStatus();
+            });
+            finLatch.countDown();
+            assertThat(f1.get(15, TimeUnit.SECONDS)).isEqualTo(200);
+            assertThat(f2.get(15, TimeUnit.SECONDS)).isEqualTo(200);
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM events WHERE source_poll_id = ?", Integer.class, voteLeaveId))
+                .isEqualTo(2); // owner + memberB
+        finishPoll(owner, "/api/v1/polls/" + voteLeaveId, vlOpt1).andExpect(status().isConflict());
+
+        // 3. RemoveMember và finalizePoll đồng thời trên một poll mới -> không deadlock, trạng thái nhất quán
+        JsonNode remFinPoll = openPoll(owner, groupId);
+        long remFinId = remFinPoll.path("id").asLong();
+        long remOpt0 = remFinPoll.at("/options/0/id").asLong();
+        vote(owner, "/api/v1/polls/" + remFinId, remOpt0).andExpect(status().isOk());
+        CountDownLatch rfLatch = new CountDownLatch(1);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var remReq = pool.submit(() -> {
+                rfLatch.await();
+                return mvc.perform(delete(GROUPS + "/" + groupId + "/members/" + memberB.id())
+                                .header(HttpHeaders.AUTHORIZATION, owner.authorization()))
+                        .andReturn().getResponse().getStatus();
+            });
+            var finReq = pool.submit(() -> {
+                rfLatch.await();
+                return finishPoll(owner, "/api/v1/polls/" + remFinId, remOpt0).andReturn().getResponse().getStatus();
+            });
+            rfLatch.countDown();
+            assertThat(remReq.get(15, TimeUnit.SECONDS)).isEqualTo(200);
+            assertThat(finReq.get(15, TimeUnit.SECONDS)).isEqualTo(200);
+        }
+        mvc.perform(get("/api/v1/events").header(HttpHeaders.AUTHORIZATION, memberB.authorization()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(0));
+
+        // 4. Revoke invite và guest vote đồng thời + leave đồng thời với ReminderJob.runDue
+        JsonNode guestPoll = openPoll(owner, groupId);
+        long guestPollId = guestPoll.path("id").asLong();
+        long gpOpt0 = guestPoll.at("/options/0/id").asLong();
+        JsonNode pInvite = data(mvc.perform(post("/api/v1/polls/" + guestPollId + "/invites")
+                        .header(HttpHeaders.AUTHORIZATION, owner.authorization())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("expiresAt", Instant.now().plusSeconds(3600)))))
+                .andExpect(status().isCreated()).andReturn());
+        long inviteId = pInvite.path("id").asLong();
+        String gToken = pInvite.path("inviteUrl").asText().substring(pInvite.path("inviteUrl").asText().lastIndexOf('/') + 1);
+        Cookie gCookie = mvc.perform(post("/api/v1/public/polls/" + guestPollId + "/session")
+                        .header("X-Guest-Token", gToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"displayName\":\"Khách đồng thời\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getCookies()[0];
+        CountDownLatch gvLatch = new CountDownLatch(1);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var revReq = pool.submit(() -> {
+                gvLatch.await();
+                return mvc.perform(delete(GROUPS + "/" + groupId + "/invites/" + inviteId)
+                                .header(HttpHeaders.AUTHORIZATION, owner.authorization()))
+                        .andReturn().getResponse().getStatus();
+            });
+            var gVoteReq = pool.submit(() -> {
+                gvLatch.await();
+                return mvc.perform(put("/api/v1/polls/" + guestPollId + "/votes")
+                                .header("X-Guest-Token", gToken).cookie(gCookie)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(json.writeValueAsString(Map.of("optionIds", List.of(gpOpt0)))))
+                        .andReturn().getResponse().getStatus();
+            });
+            gvLatch.countDown();
+            assertThat(revReq.get(15, TimeUnit.SECONDS)).isEqualTo(200);
+            assertThat(gVoteReq.get(15, TimeUnit.SECONDS)).isIn(200, 403);
+        }
+
+        // Leave đồng thời với ReminderJob.runDue trên sự kiện nhóm sắp đến giờ nhắc -> không deadlock, tối đa 1 thông báo và không trùng
+        Account memberC = register("Thành viên C Reminder");
+        accept(memberC, createInvite(owner, groupId, "MEMBER_JOIN", 2)).andExpect(status().isOk());
+        JsonNode remPoll = openPoll(owner, groupId);
+        long remPollId = remPoll.path("id").asLong();
+        long remPollOpt = remPoll.at("/options/0/id").asLong();
+        vote(owner, "/api/v1/polls/" + remPollId, remPollOpt).andExpect(status().isOk());
+        finishPoll(owner, "/api/v1/polls/" + remPollId, remPollOpt).andExpect(status().isOk());
+        long memberCEventId = jdbc.queryForObject(
+                "SELECT id FROM events WHERE user_id = ? AND source_poll_id = ?", Long.class, memberC.id(), remPollId);
+        CountDownLatch jobLatch = new CountDownLatch(1);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var leaveReq = pool.submit(() -> {
+                jobLatch.await();
+                return mvc.perform(post(GROUPS + "/" + groupId + "/leave").header(HttpHeaders.AUTHORIZATION, memberC.authorization()))
+                        .andReturn().getResponse().getStatus();
+            });
+            var jobReq = pool.submit(() -> {
+                jobLatch.await();
+                job.runDue(Instant.parse("2027-01-15T12:45:30Z"));
+                return "OK";
+            });
+            jobLatch.countDown();
+            assertThat(leaveReq.get(15, TimeUnit.SECONDS)).isEqualTo(200);
+            assertThat(jobReq.get(15, TimeUnit.SECONDS)).isEqualTo("OK");
+        }
+        String finalReminderStatus = jdbc.queryForObject(
+                "SELECT status FROM event_reminders WHERE event_id = ?", String.class, memberCEventId);
+        assertThat(finalReminderStatus).isIn("CANCELLED", "SENT");
+        int notifCount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND reference_id = ?",
+                Integer.class, memberC.id(), memberCEventId);
+        assertThat(notifCount).isEqualTo("SENT".equals(finalReminderStatus) ? 1 : 0);
+    }
+
+    @Test
+    void upgradesPopulatedV6SchemaToV7PreservingExistingEventsAndPollVotes() throws Exception {
+        String schema = "groupsync_v6_to_v7_test";
+        String rootUrl = MYSQL.getJdbcUrl().replace("/" + MYSQL.getDatabaseName(), "/");
+        String upgradeUrl = MYSQL.getJdbcUrl().replace("/" + MYSQL.getDatabaseName(), "/" + schema);
+        try (Connection root = DriverManager.getConnection(rootUrl, "root", MYSQL.getPassword());
+             Statement st = root.createStatement()) {
+            st.execute("DROP SCHEMA IF EXISTS " + schema);
+            st.execute("CREATE SCHEMA " + schema + " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+            st.execute("GRANT ALL PRIVILEGES ON " + schema + ".* TO '" + MYSQL.getUsername() + "'@'%'");
+            st.execute("FLUSH PRIVILEGES");
+        }
+        try {
+            Flyway v6 = Flyway.configure()
+                    .dataSource(upgradeUrl, MYSQL.getUsername(), MYSQL.getPassword())
+                    .locations("classpath:db/migration")
+                    .target("6")
+                    .load();
+            assertThat(v6.migrate().migrationsExecuted).isEqualTo(6);
+
+            try (Connection conn = DriverManager.getConnection(upgradeUrl, MYSQL.getUsername(), MYSQL.getPassword());
+                 Statement st = conn.createStatement()) {
+                st.execute("INSERT INTO users (email, password_hash, full_name) VALUES ('pre-v7@example.test', 'hash', 'Người dùng V6')");
+                long uid;
+                try (ResultSet rs = st.executeQuery("SELECT id FROM users WHERE email = 'pre-v7@example.test'")) {
+                    rs.next();
+                    uid = rs.getLong(1);
+                }
+                st.execute("INSERT INTO `groups` (name, owner_id) VALUES ('Nhóm V6', " + uid + ")");
+                long gid;
+                try (ResultSet rs = st.executeQuery("SELECT id FROM `groups` WHERE owner_id = " + uid)) {
+                    rs.next();
+                    gid = rs.getLong(1);
+                }
+                st.execute("INSERT INTO events (user_id, group_id, title, start_time_utc, end_time_utc) VALUES ("
+                        + uid + ", " + gid + ", 'Sự kiện trước V7', '2027-02-01 02:00:00.000', '2027-02-01 03:00:00.000')");
+                st.execute("INSERT INTO polls (group_id, created_by, title) VALUES (" + gid + ", " + uid + ", 'Poll trước V7')");
+                long pid;
+                try (ResultSet rs = st.executeQuery("SELECT id FROM polls WHERE group_id = " + gid)) {
+                    rs.next();
+                    pid = rs.getLong(1);
+                }
+                st.execute("INSERT INTO poll_options (poll_id, start_time_utc, end_time_utc) VALUES ("
+                        + pid + ", '2027-02-02 02:00:00.000', '2027-02-02 03:00:00.000')");
+                long oid;
+                try (ResultSet rs = st.executeQuery("SELECT id FROM poll_options WHERE poll_id = " + pid)) {
+                    rs.next();
+                    oid = rs.getLong(1);
+                }
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO poll_votes (poll_id, option_id, voter_key, user_id) VALUES (?, ?, ?, ?)")) {
+                    ps.setLong(1, pid);
+                    ps.setLong(2, oid);
+                    ps.setString(3, "u:" + uid);
+                    ps.setLong(4, uid);
+                    ps.executeUpdate();
+                }
+            }
+
+            Flyway v7 = Flyway.configure()
+                    .dataSource(upgradeUrl, MYSQL.getUsername(), MYSQL.getPassword())
+                    .locations("classpath:db/migration")
+                    .target("7")
+                    .load();
+            assertThat(v7.migrate().migrationsExecuted).isEqualTo(1);
+            v7.validate();
+
+            try (Connection conn = DriverManager.getConnection(upgradeUrl, MYSQL.getUsername(), MYSQL.getPassword());
+                 Statement st = conn.createStatement()) {
+                try (ResultSet rs = st.executeQuery("SELECT membership_revoked FROM events WHERE title = 'Sự kiện trước V7'")) {
+                    assertThat(rs.next()).isTrue();
+                    assertThat(rs.getBoolean(1)).isFalse();
+                }
+                try (ResultSet rs = st.executeQuery("SELECT revoked_at FROM poll_votes")) {
+                    assertThat(rs.next()).isTrue();
+                    assertThat(rs.getTimestamp(1)).isNull();
+                }
+            }
+        } finally {
+            try (Connection root = DriverManager.getConnection(rootUrl, "root", MYSQL.getPassword());
+                 Statement st = root.createStatement()) {
+                st.execute("DROP SCHEMA IF EXISTS " + schema);
+            }
+        }
     }
 
     private long createGroup(Account owner) throws Exception {

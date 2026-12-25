@@ -61,12 +61,36 @@ final class AvailabilityIntervals {
         return heatmap;
     }
 
+    private static final long FUTURE_STEP_MILLIS = Duration.ofMinutes(15).toMillis();
+
     static List<CommonSlot> rank(List<CommonSlot> heatmap) {
         return heatmap.stream().filter(slot -> slot.availableCount() > 0)
                 .sorted(Comparator.comparingInt(CommonSlot::availableCount).reversed()
                         .thenComparing(Comparator.comparing(CommonSlot::duration).reversed())
                         .thenComparing(CommonSlot::startTimeUtc))
                 .toList();
+    }
+
+    static List<CommonSlot> rankFuture(List<CommonSlot> heatmap, Instant now) {
+        // Không gợi ý mốc <= hiện tại; phần còn lại của khung giờ đang diễn ra được làm tròn lên bước 15 phút kế tiếp.
+        Instant nextFutureStart = nextStepAfter(now);
+        List<CommonSlot> futureSlots = new ArrayList<>();
+        for (CommonSlot slot : heatmap) {
+            if (slot.availableCount() <= 0 || !slot.endTimeUtc().isAfter(now)) continue;
+            if (slot.startTimeUtc().isAfter(now)) {
+                futureSlots.add(slot);
+            } else if (nextFutureStart.isBefore(slot.endTimeUtc())) {
+                futureSlots.add(new CommonSlot(nextFutureStart, slot.endTimeUtc(),
+                        slot.availableCount(), slot.totalParticipants(), slot.score()));
+            }
+        }
+        return rank(futureSlots);
+    }
+
+    static Instant nextStepAfter(Instant now) {
+        long millis = now.toEpochMilli();
+        long nextStep = Math.floorDiv(millis, FUTURE_STEP_MILLIS) + 1L;
+        return Instant.ofEpochMilli(Math.multiplyExact(nextStep, FUTURE_STEP_MILLIS));
     }
 
     public record Slot(@NotNull Instant startTimeUtc, @NotNull Instant endTimeUtc) {}

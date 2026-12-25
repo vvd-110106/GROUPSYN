@@ -18,9 +18,9 @@ public interface AvailabilitySlotRepository extends JpaRepository<AvailabilitySl
     @Modifying
     @Query("""
             delete from AvailabilitySlotEntity slot where slot.group.id = :groupId and slot.user.id = :userId
-            and slot.startTimeUtc >= :start and slot.startTimeUtc < :end
+            and slot.startTimeUtc >= :start and slot.startTimeUtc < :end and slot.startTimeUtc > :now
             """)
-    void deleteMemberDay(Long groupId, Long userId, Instant start, Instant end);
+    void deleteMemberFutureDay(Long groupId, Long userId, Instant start, Instant end, Instant now);
 
     @Modifying
     @Query("delete from AvailabilitySlotEntity slot where slot.group.id = :groupId and slot.user.id = :userId")

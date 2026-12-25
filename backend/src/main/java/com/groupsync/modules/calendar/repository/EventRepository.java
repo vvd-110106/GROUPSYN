@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 public interface EventRepository extends JpaRepository<EventEntity, Long> {
@@ -51,6 +52,25 @@ public interface EventRepository extends JpaRepository<EventEntity, Long> {
     Optional<EventEntity> findByIdAndUserId(Long id, Long userId);
 
     List<EventEntity> findByUserIdAndStatusNotOrderByStartTimeUtcAscIdAsc(Long userId, EventEntity.Status status);
+
+    List<EventEntity> findByUserIdAndGroupIdAndStartTimeUtcAfter(Long userId, Long groupId, Instant now);
+
+    List<EventEntity> findByUserIdAndGroupIdAndMembershipRevokedTrueAndStartTimeUtcAfter(
+            Long userId, Long groupId, Instant now);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update EventEntity e set e.membershipRevoked = true
+            where e.user.id = :userId and e.groupId = :groupId and e.startTimeUtc > :now
+            """)
+    int revokeFutureGroupEventsForMember(Long userId, Long groupId, Instant now);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update EventEntity e set e.membershipRevoked = true
+            where e.groupId = :groupId and e.startTimeUtc > :now
+            """)
+    int revokeFutureGroupEventsForGroup(Long groupId, Instant now);
 
     long countByRecurrenceRuleId(Long recurrenceRuleId);
 

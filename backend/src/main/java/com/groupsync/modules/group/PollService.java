@@ -26,6 +26,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -48,6 +49,7 @@ public class PollService {
 
     private static final Instant MIN_TIME = Instant.parse("1000-01-01T00:00:00Z");
     private static final Instant MAX_TIME = Instant.parse("9999-12-31T23:59:59.999Z");
+    private static final Duration MAX_OPTION_DURATION = Duration.ofDays(30);
 
     private final GroupService groups;
     private final GroupMemberRepository members;
@@ -59,10 +61,11 @@ public class PollService {
     private final GroupInviteRepository invites;
     private final PollGuestTokens tokens;
     private final ReminderService reminders;
+    private final Clock clock;
 
     public PollService(GroupService groups, GroupMemberRepository members, UserRepository users, PollRepository polls,
                        PollOptionRepository options, PollVoteRepository votes, EventRepository events,
-                       GroupInviteRepository invites, PollGuestTokens tokens, ReminderService reminders) {
+                       GroupInviteRepository invites, PollGuestTokens tokens, ReminderService reminders, Clock clock) {
         this.reminders = reminders;
         this.groups = groups;
         this.members = members;
@@ -73,10 +76,12 @@ public class PollService {
         this.events = events;
         this.invites = invites;
         this.tokens = tokens;
+        this.clock = clock;
     }
 
     public List<PollResponse> list(Long userId, Long groupId) {
         GroupService.requireActive(groups.requireMember(userId, groupId).getGroup());
+        Instant now = clock.instant();
         List<PollEntity> groupPolls = polls.findByGroupIdOrderByIdDesc(groupId);
         if (groupPolls.isEmpty()) return List.of();
         List<Long> ids = groupPolls.stream().map(PollEntity::getId).toList();
@@ -84,47 +89,80 @@ public class PollService {
                 .collect(Collectors.groupingBy(option -> option.getPoll().getId()));
         var groupVotes = votes.findByPollIdIn(ids).stream().collect(Collectors.groupingBy(vote -> vote.getPoll().getId()));
         return groupPolls.stream().map(poll -> response(poll, groupOptions.getOrDefault(poll.getId(), List.of()),
-                groupVotes.getOrDefault(poll.getId(), List.of()), memberKey(userId))).toList();
+                groupVotes.getOrDefault(poll.getId(), List.of()), memberKey(userId), now)).toList();
     }
 
     @Transactional
     public PollResponse create(Long ownerId, Long groupId, CreatePoll request) {
         GroupEntity group = groups.lockGroup(groupId);
         groups.requireOwner(ownerId, groupId);
-        PollEntity poll = new PollEntity();
-        poll.setGroup(group);
-        poll.setCreatedBy(users.getReferenceById(ownerId));
-        poll.setTitle(request.title().strip());
-        poll.setDescription(optionalText(request.description()));
-        poll.setClosesAt(future(request.closesAt()));
-        polls.save(poll);
+        Instant now = clock.instant();
+        String title = request.title().strip();
+        if (title.length() < 2) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Tiêu đề bình chọn phải có ít nhất 2 ký tự.");
+        }
 
+        Instant closesAt = future(request.closesAt(), now);
         List<PollOptionEntity> choices = new ArrayList<>();
+        Set<String> uniqueRanges = new HashSet<>();
+        Instant earliestStart = null;
         for (OptionInput input : request.options()) {
             Instant start = timestamp(input.startTimeUtc());
             Instant end = timestamp(input.endTimeUtc());
             if (!start.isBefore(end)) {
                 throw new AppException(ErrorCode.VALIDATION_ERROR, "Giờ kết thúc phải sau giờ bắt đầu.");
             }
+            if (Duration.between(start, end).compareTo(MAX_OPTION_DURATION) > 0) {
+                throw new AppException(ErrorCode.VALIDATION_ERROR,
+                        "Thời lượng mỗi phương án không được vượt quá 30 ngày (720 giờ).");
+            }
+            if (!start.isAfter(now)) {
+                throw new AppException(ErrorCode.VALIDATION_ERROR,
+                        "Không thể tạo phương án bình chọn có thời gian bắt đầu ở quá khứ hoặc hiện tại.");
+            }
+            String rangeKey = start + "|" + end;
+            if (!uniqueRanges.add(rangeKey)) {
+                throw new AppException(ErrorCode.VALIDATION_ERROR,
+                        "Các phương án bình chọn không được trùng lặp khoảng thời gian.");
+            }
+            if (earliestStart == null || start.isBefore(earliestStart)) {
+                earliestStart = start;
+            }
             PollOptionEntity option = new PollOptionEntity();
-            option.setPoll(poll);
             option.setStartTimeUtc(start);
             option.setEndTimeUtc(end);
             option.setLocationHint(optionalText(input.locationHint()));
             choices.add(option);
         }
-        return response(poll, options.saveAll(choices), List.of(), memberKey(ownerId));
+
+        if (earliestStart != null && !closesAt.isBefore(earliestStart)) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR,
+                    "Hạn nhận phiếu phải kết thúc trước thời điểm bắt đầu sớm nhất trong các phương án.");
+        }
+
+        PollEntity poll = new PollEntity();
+        poll.setGroup(group);
+        poll.setCreatedBy(users.getReferenceById(ownerId));
+        poll.setTitle(title);
+        poll.setDescription(optionalText(request.description()));
+        poll.setClosesAt(closesAt);
+        polls.save(poll);
+        for (PollOptionEntity option : choices) {
+            option.setPoll(poll);
+        }
+        return response(poll, options.saveAll(choices), List.of(), memberKey(ownerId), now);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public PollResponse vote(Long pollId, Long userId, String inviteToken, String cookie, Selection request) {
         if (userId == null && inviteToken == null) throw new AppException(ErrorCode.UNAUTHORIZED);
         PollEntity poll = lockPollGroup(pollId);
+        Instant now = clock.instant();
         String voterKey;
         UserEntity voter = null;
         String guestName = null;
         if (inviteToken != null) {
-            GroupInviteEntity invite = requireInvite(poll, inviteToken);
+            GroupInviteEntity invite = requireInvite(poll, inviteToken, now);
             Guest guest = tokens.readCookie(pollId, invite.getId(), cookie);
             if (guest == null) throw new AppException(ErrorCode.UNAUTHORIZED, "Vui lòng mở phiên khách để bỏ phiếu.");
             voterKey = guest.voterKey();
@@ -133,11 +171,20 @@ public class PollService {
             voter = groups.requireMember(userId, poll.getGroup().getId()).getUser();
             voterKey = memberKey(userId);
         }
-        requireReceiving(poll);
+        requireReceiving(poll, now);
         List<PollOptionEntity> choices = options.findByPollIdInOrderById(List.of(pollId));
+        Map<Long, PollOptionEntity> byId = choices.stream()
+                .collect(Collectors.toMap(PollOptionEntity::getId, option -> option));
         Set<Long> selection = new HashSet<>(request.optionIds());
-        if (!choices.stream().map(PollOptionEntity::getId).collect(Collectors.toSet()).containsAll(selection)) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Có khung giờ không thuộc phiên bình chọn này.");
+        for (Long optionId : selection) {
+            PollOptionEntity chosen = byId.get(optionId);
+            if (chosen == null) {
+                throw new AppException(ErrorCode.VALIDATION_ERROR, "Có khung giờ không thuộc phiên bình chọn này.");
+            }
+            if (!chosen.getStartTimeUtc().isAfter(now)) {
+                throw new AppException(ErrorCode.VALIDATION_ERROR,
+                        "Không thể bình chọn cho khung giờ đã bắt đầu hoặc đã trôi qua.");
+            }
         }
 
         // Tập lựa chọn của một người được thay trọn vẹn dưới khóa nhóm, kể cả khi hai request đến đồng thời.
@@ -153,30 +200,42 @@ public class PollService {
                 votes.save(vote);
             }
         }
-        return response(poll, choices, votes.findByPollIdIn(List.of(pollId)), voterKey);
+        return response(poll, choices, votes.findByPollIdIn(List.of(pollId)), voterKey, now);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public PollResponse finalizePoll(Long ownerId, Long pollId, Long winningOptionId) {
         PollEntity poll = lockPollGroup(pollId);
         groups.requireOwner(ownerId, poll.getGroup().getId());
+        Instant now = clock.instant();
+        // Giữ tính idempotent: nếu poll đã chốt đúng phương án đó từ trước, trả lại kết quả ngay kể cả sau giờ diễn ra.
         if (poll.getStatus() == Status.FINALIZED && Objects.equals(poll.getWinningOptionId(), winningOptionId)) {
-            return response(poll, memberKey(ownerId));
+            return response(poll, memberKey(ownerId), now);
         }
         requireOpen(poll);
         List<PollOptionEntity> choices = options.findByPollIdInOrderById(List.of(pollId));
-        List<PollVoteEntity> pollVotes = votes.findByPollIdIn(List.of(pollId));
+        List<PollVoteEntity> pollVotes = activeVotes(votes.findByPollIdIn(List.of(pollId)));
         Map<Long, Integer> counts = countVotes(pollVotes);
         int highest = counts.values().stream().mapToInt(Integer::intValue).max().orElse(0);
-        if (highest == 0 || counts.getOrDefault(winningOptionId, 0) != highest) {
+        if (highest == 0) {
             throw new AppException(ErrorCode.CONFLICT, "Chỉ có thể chốt khung giờ dẫn đầu có ít nhất một phiếu.");
         }
         PollOptionEntity winner = choices.stream().filter(option -> option.getId().equals(winningOptionId))
-                .findFirst().orElseThrow(PollService::notFound);
+                .findFirst().orElseThrow(() -> new AppException(ErrorCode.VALIDATION_ERROR,
+                        "Phương án không thuộc phiên bình chọn này."));
+        if (counts.getOrDefault(winningOptionId, 0) != highest) {
+            throw new AppException(ErrorCode.CONFLICT, "Chỉ có thể chốt khung giờ dẫn đầu có ít nhất một phiếu.");
+        }
+        if (!winner.getStartTimeUtc().isAfter(now)) {
+            throw new AppException(ErrorCode.CONFLICT,
+                    "Không thể chốt khung giờ đã bắt đầu hoặc đã trôi qua. Vui lòng hủy bình chọn hoặc tạo phiên mới.");
+        }
+
         poll.setStatus(Status.FINALIZED);
         poll.setWinningOptionId(winningOptionId);
 
-        // Chốt và ghi lịch trong cùng giao dịch; request chốt lại trả kết quả trước khi tạo sự kiện.
+        // Chốt và ghi lịch trong cùng giao dịch; nếu mốc nhắc mặc định 15 phút đã qua thì không đặt nhắc quá hạn.
+        Short defaultReminder = winner.getStartTimeUtc().minus(15, ChronoUnit.MINUTES).isAfter(now) ? (short) 15 : null;
         for (GroupMemberEntity member : members.findMembers(List.of(poll.getGroup().getId()))) {
             EventEntity event = new EventEntity();
             event.setUser(member.getUser());
@@ -188,28 +247,31 @@ public class PollService {
             event.setStartTimeUtc(winner.getStartTimeUtc());
             event.setEndTimeUtc(winner.getEndTimeUtc());
             event.setCategory(EventEntity.Category.GROUP);
+            event.setReminderMinutes(defaultReminder);
             events.save(event);
             reminders.schedule(event);
         }
-        return response(poll, choices, pollVotes, memberKey(ownerId));
+        return response(poll, choices, pollVotes, memberKey(ownerId), now);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public PollResponse cancel(Long ownerId, Long pollId) {
         PollEntity poll = lockPollGroup(pollId);
         groups.requireOwner(ownerId, poll.getGroup().getId());
+        Instant now = clock.instant();
         if (poll.getStatus() != Status.CANCELLED) {
             requireOpen(poll);
             poll.setStatus(Status.CANCELLED);
         }
-        return response(poll, memberKey(ownerId));
+        return response(poll, memberKey(ownerId), now);
     }
 
     public List<PollInvite> listInvites(Long ownerId, Long pollId) {
         PollEntity poll = findActive(pollId);
         groups.requireOwner(ownerId, poll.getGroup().getId());
+        Instant now = clock.instant();
         List<PollInvite> result = new ArrayList<>();
-        for (GroupInviteEntity invite : invites.findActiveInvites(poll.getGroup().getId(), Instant.now())) {
+        for (GroupInviteEntity invite : invites.findActiveInvites(poll.getGroup().getId(), now)) {
             if (invite.getInviteType() != InviteType.GUEST_ACCESS) continue;
             String token = tokens.inviteToken(pollId, invite.getId());
             if (GroupService.hashToken(token).equals(invite.getTokenHash())) result.add(inviteResponse(pollId, invite, token));
@@ -221,12 +283,13 @@ public class PollService {
     public PollInvite createInvite(Long ownerId, Long pollId, Instant expiresAt) {
         PollEntity poll = lockPollGroup(pollId);
         groups.requireOwner(ownerId, poll.getGroup().getId());
-        requireReceiving(poll);
+        Instant now = clock.instant();
+        requireReceiving(poll, now);
         GroupInviteEntity invite = new GroupInviteEntity();
         invite.setGroup(poll.getGroup());
         invite.setCreatedBy(users.getReferenceById(ownerId));
         invite.setInviteType(InviteType.GUEST_ACCESS);
-        invite.setExpiresAt(future(expiresAt));
+        invite.setExpiresAt(future(expiresAt, now));
         // Dùng ID lời mời để tái tạo link theo đúng poll mà cơ sở dữ liệu vẫn chỉ giữ hash.
         invite.setTokenHash(GroupService.hashToken(UUID.randomUUID().toString()));
         invites.save(invite);
@@ -237,28 +300,35 @@ public class PollService {
 
     public GuestPoll guestPoll(Long pollId, String inviteToken, String cookie) {
         PollEntity poll = findActive(pollId);
-        GroupInviteEntity invite = requireInvite(poll, inviteToken);
+        Instant now = clock.instant();
+        GroupInviteEntity invite = requireInvite(poll, inviteToken, now);
         Guest guest = tokens.readCookie(pollId, invite.getId(), cookie);
-        return guestResponse(poll, guest);
+        return guestResponse(poll, guest, now);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GuestSession guestSession(Long pollId, String inviteToken, String cookie, String displayName) {
         PollEntity poll = lockPollGroup(pollId);
-        GroupInviteEntity invite = requireInvite(poll, inviteToken);
-        requireReceiving(poll);
+        Instant now = clock.instant();
+        GroupInviteEntity invite = requireInvite(poll, inviteToken, now);
+        requireReceiving(poll, now);
+        String normalizedName = displayName == null ? "" : displayName.strip();
+        if (normalizedName.length() < 2 || normalizedName.length() > 100) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Vui lòng nhập tên hiển thị từ 2 đến 100 ký tự.");
+        }
         Guest previous = tokens.readCookie(pollId, invite.getId(), cookie);
-        String value = previous == null ? tokens.createCookie(pollId, invite.getId(), displayName.strip()) : cookie;
+        String value = previous == null ? tokens.createCookie(pollId, invite.getId(), normalizedName) : cookie;
         Guest guest = previous == null ? tokens.readCookie(pollId, invite.getId(), value) : previous;
-        return new GuestSession(value, Duration.between(Instant.now(), invite.getExpiresAt()).plusSeconds(1),
-                guestResponse(poll, guest));
+        return new GuestSession(value, Duration.between(now, invite.getExpiresAt()).plusSeconds(1),
+                guestResponse(poll, guest, now));
     }
 
-    private GuestPoll guestResponse(PollEntity poll, Guest guest) {
-        return new GuestPoll(response(poll, guest == null ? null : guest.voterKey()), guest == null ? null : guest.name());
+    private GuestPoll guestResponse(PollEntity poll, Guest guest, Instant now) {
+        return new GuestPoll(response(poll, guest == null ? null : guest.voterKey(), now),
+                guest == null ? null : guest.name());
     }
 
-    private GroupInviteEntity requireInvite(PollEntity poll, String token) {
+    private GroupInviteEntity requireInvite(PollEntity poll, String token, Instant now) {
         if (token == null || !token.matches("poll\\.[A-Za-z0-9_-]{43}")) {
             throw new AppException(ErrorCode.FORBIDDEN, "Cần liên kết dành riêng cho phiên bình chọn này.");
         }
@@ -267,7 +337,7 @@ public class PollService {
         if (invite.getInviteType() != InviteType.GUEST_ACCESS || !invite.getGroup().getId().equals(poll.getGroup().getId())
                 || !tokens.inviteToken(poll.getId(), invite.getId()).equals(token)) throw invalidInvite();
         if (invite.getRevokedAt() != null) throw new AppException(ErrorCode.FORBIDDEN, "Liên kết bình chọn đã bị thu hồi.");
-        if (!invite.getExpiresAt().isAfter(Instant.now())) {
+        if (!invite.getExpiresAt().isAfter(now)) {
             throw new AppException(ErrorCode.FORBIDDEN, "Liên kết bình chọn đã hết hạn.");
         }
         return invite;
@@ -284,21 +354,26 @@ public class PollService {
         return poll;
     }
 
-    private PollResponse response(PollEntity poll, String voterKey) {
+    private PollResponse response(PollEntity poll, String voterKey, Instant now) {
         List<Long> ids = List.of(poll.getId());
-        return response(poll, options.findByPollIdInOrderById(ids), votes.findByPollIdIn(ids), voterKey);
+        return response(poll, options.findByPollIdInOrderById(ids), votes.findByPollIdIn(ids), voterKey, now);
     }
 
     private static PollResponse response(PollEntity poll, List<PollOptionEntity> options, List<PollVoteEntity> votes,
-                                         String voterKey) {
-        Map<Long, Integer> counts = countVotes(votes);
-        Set<Long> selected = votes.stream().filter(vote -> vote.getVoterKey().equals(voterKey))
+                                         String voterKey, Instant now) {
+        List<PollVoteEntity> validVotes = activeVotes(votes);
+        Map<Long, Integer> counts = countVotes(validVotes);
+        Set<Long> selected = validVotes.stream().filter(vote -> vote.getVoterKey().equals(voterKey))
                 .map(vote -> vote.getOption().getId()).collect(Collectors.toSet());
         List<OptionResponse> choices = options.stream().map(option -> new OptionResponse(option.getId(),
                 option.getStartTimeUtc(), option.getEndTimeUtc(), option.getLocationHint(),
                 counts.getOrDefault(option.getId(), 0), selected.contains(option.getId()))).toList();
         return new PollResponse(poll.getId(), poll.getGroup().getId(), poll.getTitle(), poll.getDescription(),
-                poll.getStatus(), poll.getWinningOptionId(), poll.getClosesAt(), receivingAt(poll, Instant.now()), choices);
+                poll.getStatus(), poll.getWinningOptionId(), poll.getClosesAt(), receivingAt(poll, now), choices);
+    }
+
+    private static List<PollVoteEntity> activeVotes(List<PollVoteEntity> votes) {
+        return votes.stream().filter(vote -> vote.getRevokedAt() == null).toList();
     }
 
     private static Map<Long, Integer> countVotes(List<PollVoteEntity> votes) {
@@ -315,8 +390,8 @@ public class PollService {
         if (poll.getStatus() != Status.OPEN) throw new AppException(ErrorCode.POLL_CLOSED);
     }
 
-    private static void requireReceiving(PollEntity poll) {
-        if (!receivingAt(poll, Instant.now())) throw new AppException(ErrorCode.POLL_CLOSED);
+    private static void requireReceiving(PollEntity poll, Instant now) {
+        if (!receivingAt(poll, now)) throw new AppException(ErrorCode.POLL_CLOSED);
     }
 
     private static PollInvite inviteResponse(Long pollId, GroupInviteEntity invite, String token) {
@@ -338,9 +413,9 @@ public class PollService {
         return value.truncatedTo(ChronoUnit.MILLIS);
     }
 
-    private static Instant future(Instant value) {
+    private static Instant future(Instant value, Instant now) {
         Instant time = timestamp(value);
-        if (!time.isAfter(Instant.now())) throw new AppException(ErrorCode.VALIDATION_ERROR, "Thời hạn phải ở tương lai.");
+        if (!time.isAfter(now)) throw new AppException(ErrorCode.VALIDATION_ERROR, "Thời hạn phải ở tương lai.");
         return time;
     }
 

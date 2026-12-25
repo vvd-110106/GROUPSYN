@@ -65,6 +65,24 @@ public class ReminderService {
         reminders.deleteByEventId(eventId);
     }
 
+    public void cancelPendingForGroupMember(Long userId, Long groupId) {
+        reminders.cancelPendingForGroupMember(userId, groupId);
+    }
+
+    public void cancelPendingForGroup(Long groupId) {
+        reminders.cancelPendingForGroup(groupId);
+    }
+
+    public void restoreFutureForGroupMember(Long userId, Long groupId, Instant now) {
+        // Chỉ khôi phục đúng các sự kiện từng bị thu hồi khi rời nhóm và hiện vẫn ở tương lai;
+        // không đụng vào sự kiện đã qua trong thời gian rời nhóm hoặc sự kiện đã bị hủy/đóng.
+        for (EventEntity revokedFuture : events
+                .findByUserIdAndGroupIdAndMembershipRevokedTrueAndStartTimeUtcAfter(userId, groupId, now)) {
+            revokedFuture.setMembershipRevoked(false);
+            schedule(revokedFuture);
+        }
+    }
+
     @Transactional
     public void deliver(EventReminderRepository.Due due, Instant now) {
         // Khóa theo cùng thứ tự với luồng sửa lịch, rồi kiểm tra lại vì job khác có thể đã gửi.
@@ -77,7 +95,8 @@ public class ReminderService {
         boolean exceededOnTimeGrace = event != null && event.getReminderMinutes() != null
                 && event.getReminderMinutes() == 0
                 && now.isAfter(event.getStartTimeUtc().plus(ON_TIME_GRACE_WINDOW));
-        if (event == null || !reminder.getRemindAtUtc().equals(dueAt(event))
+        if (event == null || event.isMembershipRevoked()
+                || !reminder.getRemindAtUtc().equals(dueAt(event))
                 || !event.getEndTimeUtc().isAfter(now)
                 || expiredBeforeStart
                 || exceededOnTimeGrace

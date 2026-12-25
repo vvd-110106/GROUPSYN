@@ -8,6 +8,7 @@ import java.util.Optional;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 interface EventReminderRepository extends JpaRepository<EventReminderEntity, Long> {
@@ -31,4 +32,27 @@ interface EventReminderRepository extends JpaRepository<EventReminderEntity, Lon
     List<EventReminderEntity> findByEventId(Long eventId);
 
     void deleteByEventId(Long eventId);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update EventReminderEntity r set r.status = 'CANCELLED'
+            where r.status = 'PENDING'
+              and r.user.id = :userId
+              and r.event.id in (
+                  select e.id from EventEntity e
+                  where e.user.id = :userId and e.groupId = :groupId
+              )
+            """)
+    int cancelPendingForGroupMember(Long userId, Long groupId);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update EventReminderEntity r set r.status = 'CANCELLED'
+            where r.status = 'PENDING'
+              and r.event.id in (
+                  select e.id from EventEntity e
+                  where e.groupId = :groupId
+              )
+            """)
+    int cancelPendingForGroup(Long groupId);
 }

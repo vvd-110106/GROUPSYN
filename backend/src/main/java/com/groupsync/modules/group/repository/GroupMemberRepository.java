@@ -18,6 +18,12 @@ public interface GroupMemberRepository extends JpaRepository<GroupMemberEntity, 
     boolean isActiveMember(Long groupId, Long userId);
 
     @Query("""
+            select m.group.id from GroupMemberEntity m where m.user.id = :userId
+            and m.group.deletedAt is null and m.group.status = 'ACTIVE'
+            """)
+    List<Long> findActiveGroupIds(Long userId);
+
+    @Query("""
             select m from GroupMemberEntity m join fetch m.group g
             where m.user.id = :userId and g.deletedAt is null and g.status = 'ACTIVE'
             order by g.createdAt desc, g.id desc

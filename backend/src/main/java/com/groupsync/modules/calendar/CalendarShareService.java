@@ -11,16 +11,19 @@ import com.groupsync.modules.calendar.entity.CalendarShareEntity.Permission;
 import com.groupsync.modules.calendar.entity.EventEntity;
 import com.groupsync.modules.calendar.repository.CalendarShareRepository;
 import com.groupsync.modules.calendar.repository.EventRepository;
+import com.groupsync.modules.group.repository.GroupMemberRepository;
 import com.groupsync.modules.user.repository.UserRepository;
 import jakarta.validation.constraints.NotNull;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -34,14 +37,19 @@ public class CalendarShareService {
 
     private final CalendarShareRepository shares;
     private final EventRepository events;
+    private final GroupMemberRepository members;
     private final UserRepository users;
+    private final Clock clock;
     private final SecretKeySpec signingKey;
 
-    public CalendarShareService(CalendarShareRepository shares, EventRepository events, UserRepository users,
-                                AppProperties properties) {
+    public CalendarShareService(CalendarShareRepository shares, EventRepository events,
+                                GroupMemberRepository members, UserRepository users,
+                                Clock clock, AppProperties properties) {
         this.shares = shares;
         this.events = events;
+        this.members = members;
         this.users = users;
+        this.clock = clock;
         this.signingKey = new SecretKeySpec(properties.security().jwt().secret().getBytes(UTF_8), "HmacSHA256");
     }
 
@@ -62,7 +70,7 @@ public class CalendarShareService {
         Instant expiresAt = request.expiresAt();
         if (expiresAt != null) {
             expiresAt = expiresAt.truncatedTo(ChronoUnit.MILLIS);
-            if (!expiresAt.isAfter(Instant.now()) || expiresAt.isAfter(MAX_EXPIRY)) {
+            if (!expiresAt.isAfter(clock.instant()) || expiresAt.isAfter(MAX_EXPIRY)) {
                 throw new AppException(ErrorCode.VALIDATION_ERROR, "Thời hạn liên kết không hợp lệ.");
             }
         }
@@ -84,7 +92,7 @@ public class CalendarShareService {
         CalendarShareEntity share = shares.findByIdAndUserId(shareId, ownerId)
                 .orElseThrow(CalendarShareService::notFound);
         if (share.getRevokedAt() == null) {
-            share.setRevokedAt(Instant.now());
+            share.setRevokedAt(clock.instant());
         }
     }
 
@@ -92,9 +100,17 @@ public class CalendarShareService {
     public SharedCalendar read(String token) {
         CalendarShareEntity share = requireUsableShare(token);
         boolean showDetails = share.getPermission() == Permission.READ_DETAILS;
+        Instant now = clock.instant();
+        Long ownerId = share.getUser().getId();
+        Set<Long> activeGroupIds = Set.copyOf(members.findActiveGroupIds(ownerId));
         List<SharedEvent> visibleEvents = new ArrayList<>();
         for (EventEntity event : events.findByUserIdAndStatusNotOrderByStartTimeUtcAscIdAsc(
-                share.getUser().getId(), EventEntity.Status.CANCELLED)) {
+                ownerId, EventEntity.Status.CANCELLED)) {
+            if (event.isMembershipRevoked()
+                    || (event.getGroupId() != null && event.getStartTimeUtc().isAfter(now)
+                    && !activeGroupIds.contains(event.getGroupId()))) {
+                continue;
+            }
             String uid = sign("event:" + share.getId() + ":" + event.getId());
             visibleEvents.add(new SharedEvent(uid, event.getStartTimeUtc(), event.getEndTimeUtc(), event.isAllDay(),
                     showDetails ? event.getTitle() : null, showDetails ? event.getDescription() : null,
@@ -108,7 +124,7 @@ public class CalendarShareService {
         CalendarShareEntity share = shares.findByTokenHash(sha256(token)).orElseThrow(CalendarShareService::notFound);
         if (!MessageDigest.isEqual(token.getBytes(UTF_8), tokenFor(share.getId()).getBytes(UTF_8))) throw notFound();
         if (share.getRevokedAt() != null) throw new AppException(ErrorCode.SHARE_REVOKED);
-        if (share.getExpiresAt() != null && !share.getExpiresAt().isAfter(Instant.now())) {
+        if (share.getExpiresAt() != null && !share.getExpiresAt().isAfter(clock.instant())) {
             throw new AppException(ErrorCode.SHARE_EXPIRED);
         }
         return share;

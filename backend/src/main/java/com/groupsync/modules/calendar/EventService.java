@@ -105,15 +105,24 @@ public class EventService {
                         "Khoảng thời gian truy vấn tối đa là 5 năm.");
             }
         }
-        List<EventEntity> found = events.findInRange(userId, from, to);
+        Instant now = clock.instant();
+        Set<Long> activeGroupIds = Set.copyOf(members.findActiveGroupIds(userId));
+        // Ẩn sự kiện nhóm tương lai khi người dùng đã rời/bị xóa khỏi nhóm, nhưng giữ nguyên lịch sử đã diễn ra (DEC-07).
+        List<EventEntity> found = events.findInRange(userId, from, to).stream()
+                .filter(event -> canReadEvent(event, activeGroupIds, now))
+                .toList();
         Map<Long, Integer> seriesCounts = loadSeriesCounts(userId, found);
         return found.stream().map(event -> toResponse(event, seriesCounts)).toList();
     }
 
     @Transactional(readOnly = true)
     public EventResponse get(Long userId, Long id) {
+        Instant now = clock.instant();
         EventEntity event = events.findByIdAndUserId(id, userId)
-                .filter(e -> e.getGroupId() == null || members.isActiveMember(e.getGroupId(), userId))
+                .filter(e -> !e.isMembershipRevoked()
+                        && (e.getGroupId() == null
+                        || !e.getStartTimeUtc().isAfter(now)
+                        || members.isActiveMember(e.getGroupId(), userId)))
                 .orElseThrow(() -> inaccessibleEvent(id));
         Integer seriesCount = event.getRecurrenceRule() == null
                 ? null
@@ -343,8 +352,10 @@ public class EventService {
         Instant searchEnd = lookaheadBase.plus(SUGGESTION_LOOKAHEAD);
         if (searchEnd.isAfter(LATEST_TIME)) searchEnd = LATEST_TIME;
 
+        Set<Long> activeGroupIds = Set.copyOf(members.findActiveGroupIds(userId));
         List<EventEntity> busy = events.findInRange(userId, rangeFrom, searchEnd).stream()
                 .filter(event -> event.getStatus() != Status.CANCELLED)
+                .filter(event -> canReadEvent(event, activeGroupIds, now))
                 .filter(event -> !Objects.equals(event.getId(), request.excludeEventId()))
                 .filter(event -> request.excludeRecurrenceRuleId() == null
                         || event.getRecurrenceRule() == null
@@ -686,6 +697,7 @@ public class EventService {
                         .filter(ev -> Objects.equals(ev.getId(), id))
                         .findFirst()
                         .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND));
+                requireMutableGroupMembership(target, userId);
                 List<EventEntity> chronological = new ArrayList<>(lockedSeries);
                 chronological.sort(CHRONOLOGICAL_ORDER);
                 return new LockedTarget(target, lockedRule, chronological);
@@ -694,6 +706,7 @@ public class EventService {
             // Bản ghi recurrence_rules vừa bị xóa bởi request đồng thời: khóa sự kiện đích để kiểm tra trạng thái mới nhất.
             EventEntity target = events.findOwnedForUpdate(id, userId)
                     .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND));
+            requireMutableGroupMembership(target, userId);
             if (target.getRecurrenceRule() != null) {
                 throw new AppException(ErrorCode.CONFLICT,
                         "Chuỗi lịch lặp vừa bị thay đổi đồng thời. Vui lòng tải lại và thử lại.");
@@ -703,12 +716,29 @@ public class EventService {
 
         EventEntity target = events.findOwnedForUpdate(id, userId)
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND));
+        requireMutableGroupMembership(target, userId);
         if (target.getRecurrenceRule() != null) {
             // Tránh đảo thứ tự khóa khi một request đồng thời vừa nâng cấp sự kiện đơn này thành chuỗi lặp.
             throw new AppException(ErrorCode.CONFLICT,
                     "Sự kiện vừa được chuyển thành chuỗi lịch lặp. Vui lòng tải lại và thử lại.");
         }
         return new LockedTarget(target, null, List.of());
+    }
+
+    private static boolean canReadEvent(EventEntity event, Set<Long> activeGroupIds, Instant now) {
+        if (event.getGroupId() == null) return true;
+        // Sự kiện nhóm chưa diễn ra tại thời điểm rời/bị xóa/giải tán sẽ không bao giờ hiện lại dù thời gian đã trôi qua (DEC-07).
+        if (event.isMembershipRevoked()) return false;
+        return !event.getStartTimeUtc().isAfter(now)
+                || activeGroupIds.contains(event.getGroupId());
+    }
+
+    private void requireMutableGroupMembership(EventEntity event, Long userId) {
+        if (event.isMembershipRevoked()
+                || (event.getGroupId() != null && !members.isActiveMember(event.getGroupId(), userId))) {
+            throw new AppException(ErrorCode.FORBIDDEN,
+                    "Bạn không còn là thành viên của nhóm này nên không thể chỉnh sửa hoặc xóa sự kiện nhóm.");
+        }
     }
 
     private static boolean isEditableFutureOccurrence(EventEntity event, Instant now) {

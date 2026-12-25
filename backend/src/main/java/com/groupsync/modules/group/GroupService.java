@@ -2,6 +2,7 @@ package com.groupsync.modules.group;
 
 import com.groupsync.exception.AppException;
 import com.groupsync.exception.ErrorCode;
+import com.groupsync.modules.calendar.repository.EventRepository;
 import com.groupsync.modules.group.AvailabilityIntervals.CommonSlot;
 import com.groupsync.modules.group.AvailabilityIntervals.Slot;
 import com.groupsync.modules.group.entity.AvailabilitySlotEntity;
@@ -14,9 +15,10 @@ import com.groupsync.modules.group.repository.AvailabilitySlotRepository;
 import com.groupsync.modules.group.repository.GroupInviteRepository;
 import com.groupsync.modules.group.repository.GroupMemberRepository;
 import com.groupsync.modules.group.repository.GroupRepository;
+import com.groupsync.modules.group.repository.PollVoteRepository;
+import com.groupsync.modules.notification.ReminderService;
 import com.groupsync.modules.user.repository.UserRepository;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Future;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -25,18 +27,21 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -53,15 +58,25 @@ public class GroupService {
     private final GroupInviteRepository invites;
     private final UserRepository users;
     private final AvailabilitySlotRepository availability;
+    private final EventRepository events;
+    private final PollVoteRepository pollVotes;
+    private final ReminderService reminders;
+    private final Clock clock;
     private final SecureRandom random = new SecureRandom();
 
     public GroupService(GroupRepository groups, GroupMemberRepository members,
-                        GroupInviteRepository invites, UserRepository users, AvailabilitySlotRepository availability) {
+                        GroupInviteRepository invites, UserRepository users,
+                        AvailabilitySlotRepository availability, EventRepository events,
+                        PollVoteRepository pollVotes, ReminderService reminders, Clock clock) {
         this.groups = groups;
         this.members = members;
         this.invites = invites;
         this.users = users;
         this.availability = availability;
+        this.events = events;
+        this.pollVotes = pollVotes;
+        this.reminders = reminders;
+        this.clock = clock;
     }
 
     public List<GroupResponse> list(Long userId, String search, GroupRole role) {
@@ -98,8 +113,9 @@ public class GroupService {
     public AvailabilityResponse commonSlots(Long userId, Long groupId, LocalDate date) {
         requireActive(groups.findById(groupId).orElseThrow(GroupService::groupNotFound));
         requireMember(userId, groupId);
-        LocalDate selectedDate = date == null ? LocalDate.now(AVAILABILITY_ZONE) : date;
-        return availabilityResponse(userId, groupId, selectedDate, availabilityDay(selectedDate));
+        Instant now = clock.instant();
+        LocalDate selectedDate = date == null ? LocalDate.now(clock.withZone(AVAILABILITY_ZONE)) : date;
+        return availabilityResponse(userId, groupId, selectedDate, availabilityDay(selectedDate), now);
     }
 
     @Transactional
@@ -107,18 +123,43 @@ public class GroupService {
         // Dùng cùng khóa nhóm với thao tác rời/xóa thành viên để không lưu giờ sau khi mất quyền.
         GroupEntity group = lockGroup(groupId);
         GroupMemberEntity member = requireMember(userId, groupId);
+        Instant now = clock.instant();
+        LocalDate today = LocalDate.now(clock.withZone(AVAILABILITY_ZONE));
+        if (request.date().isBefore(today)) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR,
+                    "Không thể đăng ký hoặc thay đổi giờ rảnh cho ngày trong quá khứ.");
+        }
         Slot day = availabilityDay(request.date());
-        List<Slot> slots = new ArrayList<>();
+
+        // Bảo toàn nguyên bản các dòng lịch sử/đang diễn ra trong DB (không xóa, không gộp vào khoảng tương lai mới — VAL-019).
+        List<Slot> existingHistorical = availability.findMemberSlots(groupId, day.startTimeUtc(), day.endTimeUtc()).stream()
+                .filter(row -> Objects.equals(row.getUser().getId(), userId))
+                .map(row -> new Slot(row.getStartTimeUtc(), row.getEndTimeUtc()))
+                .filter(slot -> !slot.startTimeUtc().isAfter(now))
+                .toList();
+        Set<Slot> historicalLookup = Set.copyOf(existingHistorical);
+
+        List<Slot> futureInputs = new ArrayList<>();
         for (Slot input : request.slots()) {
             Instant start = input.startTimeUtc().truncatedTo(ChronoUnit.MILLIS);
             Instant end = input.endTimeUtc().truncatedTo(ChronoUnit.MILLIS);
             if (!start.isBefore(end) || start.isBefore(day.startTimeUtc()) || end.isAfter(day.endTimeUtc())) {
                 throw new AppException(ErrorCode.VALIDATION_ERROR, "Giờ kết thúc phải sau giờ bắt đầu và nằm trong ngày đã chọn.");
             }
-            slots.add(new Slot(start, end));
+            Slot normalized = new Slot(start, end);
+            if (!start.isAfter(now)) {
+                if (!historicalLookup.contains(normalized)) {
+                    throw new AppException(ErrorCode.VALIDATION_ERROR,
+                            "Không thể thêm hoặc chỉnh sửa khung giờ rảnh đã bắt đầu hoặc ở quá khứ.");
+                }
+            } else {
+                futureInputs.add(normalized);
+            }
         }
-        availability.deleteMemberDay(groupId, userId, day.startTimeUtc(), day.endTimeUtc());
-        for (Slot slot : AvailabilityIntervals.merge(slots)) {
+
+        // Chỉ thay thế các khoảng tương lai (start_time_utc > now) để bản ghi lịch sử/đang diễn ra giữ nguyên tuyệt đối.
+        availability.deleteMemberFutureDay(groupId, userId, day.startTimeUtc(), day.endTimeUtc(), now);
+        for (Slot slot : AvailabilityIntervals.merge(futureInputs)) {
             AvailabilitySlotEntity entity = new AvailabilitySlotEntity();
             entity.setGroup(group);
             entity.setUser(member.getUser());
@@ -126,10 +167,10 @@ public class GroupService {
             entity.setEndTimeUtc(slot.endTimeUtc());
             availability.save(entity);
         }
-        return availabilityResponse(userId, groupId, request.date(), day);
+        return availabilityResponse(userId, groupId, request.date(), day, now);
     }
 
-    private AvailabilityResponse availabilityResponse(Long userId, Long groupId, LocalDate date, Slot day) {
+    private AvailabilityResponse availabilityResponse(Long userId, Long groupId, LocalDate date, Slot day, Instant now) {
         List<GroupMemberEntity> currentMembers = members.findMembers(List.of(groupId));
         Map<Long, List<Slot>> memberSlots = new LinkedHashMap<>();
         for (GroupMemberEntity member : currentMembers) {
@@ -144,9 +185,20 @@ public class GroupService {
                 .map(member -> new MissingMember(member.getUser().getId(), member.getUser().getFullName()))
                 .toList();
         List<CommonSlot> heatmap = AvailabilityIntervals.heatmap(day, memberSlots.values());
-        List<Slot> mySlots = AvailabilityIntervals.merge(memberSlots.getOrDefault(userId, List.of()));
+        List<Slot> rawMySlots = memberSlots.getOrDefault(userId, List.of());
+        // Giữ tách biệt các dòng lịch sử/đang diễn ra với các khoảng tương lai đã gộp để không làm biến dạng dữ liệu lịch sử.
+        List<Slot> historicalMySlots = rawMySlots.stream()
+                .filter(slot -> !slot.startTimeUtc().isAfter(now))
+                .sorted(Comparator.comparing(Slot::startTimeUtc))
+                .toList();
+        List<Slot> futureMySlots = AvailabilityIntervals.merge(rawMySlots.stream()
+                .filter(slot -> slot.startTimeUtc().isAfter(now))
+                .toList());
+        List<Slot> mySlots = new ArrayList<>(historicalMySlots.size() + futureMySlots.size());
+        mySlots.addAll(historicalMySlots);
+        mySlots.addAll(futureMySlots);
         return new AvailabilityResponse(date, AVAILABILITY_ZONE.getId(), currentMembers.size(), missing,
-                mySlots, heatmap, AvailabilityIntervals.rank(heatmap));
+                mySlots, heatmap, AvailabilityIntervals.rankFuture(heatmap, now));
     }
 
     private static Slot availabilityDay(LocalDate date) {
@@ -169,10 +221,13 @@ public class GroupService {
     public void delete(Long userId, Long groupId) {
         GroupEntity group = lockGroup(groupId);
         requireOwner(userId, groupId);
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         group.setStatus(GroupEntity.Status.ARCHIVED);
         group.setDeletedAt(now);
         invites.revokeAll(groupId, now);
+        // Khóa/cập nhật events trước event_reminders để cùng thứ tự khóa với ReminderService.deliver.
+        events.revokeFutureGroupEventsForGroup(groupId, now);
+        reminders.cancelPendingForGroup(groupId);
     }
 
     @Transactional
@@ -182,7 +237,11 @@ public class GroupService {
         if (member.getRole() == GroupRole.OWNER) {
             throw new AppException(ErrorCode.FORBIDDEN, "Trưởng nhóm chỉ có thể giải tán nhóm.");
         }
+        Instant now = clock.instant();
         availability.deleteMemberSlots(groupId, userId);
+        events.revokeFutureGroupEventsForMember(userId, groupId, now);
+        reminders.cancelPendingForGroupMember(userId, groupId);
+        pollVotes.invalidateOpenPollVotes(groupId, userId, now);
         members.delete(member);
     }
 
@@ -195,22 +254,27 @@ public class GroupService {
         }
         GroupMemberEntity member = members.findByGroupIdAndUserId(groupId, targetUserId)
                 .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "Không tìm thấy thành viên."));
+        Instant now = clock.instant();
         availability.deleteMemberSlots(groupId, targetUserId);
+        events.revokeFutureGroupEventsForMember(targetUserId, groupId, now);
+        reminders.cancelPendingForGroupMember(targetUserId, groupId);
+        pollVotes.invalidateOpenPollVotes(groupId, targetUserId, now);
         members.delete(member);
     }
 
     public List<InviteResponse> listInvites(Long userId, Long groupId) {
         requireActive(groups.findById(groupId).orElseThrow(GroupService::groupNotFound));
         requireOwner(userId, groupId);
-        return invites.findActiveInvites(groupId, Instant.now()).stream().map(i -> inviteResponse(i, null)).toList();
+        return invites.findActiveInvites(groupId, clock.instant()).stream().map(i -> inviteResponse(i, null)).toList();
     }
 
     @Transactional
     public InviteResponse createInvite(Long userId, Long groupId, InviteRequest request) {
         GroupEntity group = lockGroup(groupId);
         requireOwner(userId, groupId);
+        Instant now = clock.instant();
         Instant expiresAt = request.expiresAt().truncatedTo(ChronoUnit.MILLIS);
-        if (!expiresAt.isAfter(Instant.now()) || expiresAt.isAfter(Instant.parse("9999-12-31T23:59:59.999Z"))) {
+        if (!expiresAt.isAfter(now) || expiresAt.isAfter(Instant.parse("9999-12-31T23:59:59.999Z"))) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "Thời hạn liên kết mời không hợp lệ.");
         }
         byte[] bytes = new byte[32];
@@ -234,14 +298,14 @@ public class GroupService {
         GroupInviteEntity invite = invites.findByIdAndGroupId(inviteId, groupId)
                 .orElseThrow(GroupService::inviteNotFound);
         if (invite.getRevokedAt() == null) {
-            invite.setRevokedAt(Instant.now());
+            invite.setRevokedAt(clock.instant());
         }
     }
 
     public InvitePreview previewInvite(String token) {
         if (token.contains(".")) throw inviteNotFound();
         GroupInviteEntity invite = invites.findByTokenHash(hashToken(token)).orElseThrow(GroupService::inviteNotFound);
-        validateInvite(invite);
+        validateInvite(invite, clock.instant());
         boolean hasRemainingUses = !isExhausted(invite);
         GroupEntity group = invite.getGroup();
         return new InvitePreview(group.getId(), group.getName(), invite.getInviteType(), invite.getExpiresAt(),
@@ -255,7 +319,8 @@ public class GroupService {
         // Khóa nhóm trước khi đọc lại lời mời để đồng bộ tham gia, thu hồi và giải tán.
         GroupEntity group = groups.findForUpdate(groupId).orElseThrow(GroupService::inviteNotFound);
         GroupInviteEntity invite = invites.findByTokenHash(hash).orElseThrow(GroupService::inviteNotFound);
-        validateInvite(invite);
+        Instant now = clock.instant();
+        validateInvite(invite, now);
         if (invite.getInviteType() != InviteType.MEMBER_JOIN) {
             throw new AppException(ErrorCode.FORBIDDEN, "Liên kết này chỉ mở không gian khách mời.");
         }
@@ -267,6 +332,7 @@ public class GroupService {
         }
         addMember(group, userId, GroupRole.MEMBER);
         invite.setUsedCount(invite.getUsedCount() + 1);
+        reminders.restoreFutureForGroupMember(userId, groupId, now);
         return new JoinResponse(groupId, false);
     }
 
@@ -310,12 +376,12 @@ public class GroupService {
                 ? null : request.description().strip());
     }
 
-    private static void validateInvite(GroupInviteEntity invite) {
+    private static void validateInvite(GroupInviteEntity invite, Instant now) {
         GroupEntity group = invite.getGroup();
         if (invite.getRevokedAt() != null || group.getDeletedAt() != null || group.getStatus() != GroupEntity.Status.ACTIVE) {
             throw new AppException(ErrorCode.INVITE_REVOKED, "Liên kết mời đã bị thu hồi.");
         }
-        if (!invite.getExpiresAt().isAfter(Instant.now())) {
+        if (!invite.getExpiresAt().isAfter(now)) {
             throw new AppException(ErrorCode.INVITE_EXPIRED, "Liên kết mời đã hết hạn.");
         }
     }
@@ -358,7 +424,7 @@ public class GroupService {
             @Size(max = 500) String description
     ) {}
 
-    public record InviteRequest(@NotNull InviteType inviteType, @NotNull @Future Instant expiresAt,
+    public record InviteRequest(@NotNull InviteType inviteType, @NotNull Instant expiresAt,
                                 @Positive Integer maxUses) {}
 
     public record GroupResponse(Long id, String name, String description, Long ownerId, int memberCount,

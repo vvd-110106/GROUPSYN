@@ -85,6 +85,9 @@ public class EventEntity {
     @Column(name = "reminder_minutes")
     private Short reminderMinutes = 15;
 
+    @Column(name = "membership_revoked", nullable = false)
+    private boolean membershipRevoked = false;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -132,6 +135,8 @@ public class EventEntity {
     public void setStatus(Status status) { this.status = status; }
     public Short getReminderMinutes() { return reminderMinutes; }
     public void setReminderMinutes(Short reminderMinutes) { this.reminderMinutes = reminderMinutes; }
+    public boolean isMembershipRevoked() { return membershipRevoked; }
+    public void setMembershipRevoked(boolean membershipRevoked) { this.membershipRevoked = membershipRevoked; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
 }

@@ -42,6 +42,9 @@ public class PollVoteEntity {
     @Column(name = "voted_at", nullable = false)
     private Instant votedAt;
 
+    @Column(name = "revoked_at")
+    private Instant revokedAt;
+
     @PrePersist
     void onCreate() {
         this.votedAt = Instant.now();
@@ -59,4 +62,6 @@ public class PollVoteEntity {
     public String getGuestName() { return guestName; }
     public void setGuestName(String guestName) { this.guestName = guestName; }
     public Instant getVotedAt() { return votedAt; }
+    public Instant getRevokedAt() { return revokedAt; }
+    public void setRevokedAt(Instant revokedAt) { this.revokedAt = revokedAt; }
 }
