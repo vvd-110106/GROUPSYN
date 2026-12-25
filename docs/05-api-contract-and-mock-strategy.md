@@ -73,12 +73,12 @@
 ### 2.2. Personal Timeline, Recurring & Conflict Detection (`F03`, `F07`, `F15`)
 | Method | Endpoint | Quyền | Mô tả |
 |---|---|---|---|
-| `GET` | `/events?from=...&to=...` | User | Lấy danh sách sự kiện cá nhân trong khoảng ngày |
-| `POST` | `/events` | User | Tạo sự kiện đơn. Lịch lặp, di chuyển và nhắc xuất phát chưa được hỗ trợ |
-| `GET` | `/events/:id` | Owner | Chi tiết sự kiện |
-| `PUT` | `/events/:id` | Owner | Cập nhật sự kiện |
-| `DELETE` | `/events/:id` | Owner | Xóa một sự kiện |
-| `POST` | `/events/check-conflicts` | User | Kiểm tra lịch của người đăng nhập, bỏ qua sự kiện đã hủy và `excludeEventId` khi sửa. Nếu có giao nhau, trả tối đa 2 khung trống sớm nhất cùng thời lượng, bắt đầu trong 24 giờ kể từ giờ yêu cầu. Hai khoảng chỉ chạm đầu mút không xung đột. |
+| `GET` | `/events?from=...&to=...` | User | Lấy danh sách sự kiện cá nhân (gồm sự kiện đơn và các buổi lịch lặp kèm `recurrenceRuleId`, `recurrenceRule`, `seriesCount`) trong khoảng ngày UTC (`from < to`, tối đa 5 năm; không chặn truy vấn lịch sử) |
+| `POST` | `/events` | User | Tạo sự kiện đơn tương lai (`startTimeUtc > now`, thời lượng `<= 720 giờ`, `status=SCHEDULED`, `reminderMinutes` nguyên `0–10080` với `0` là nhắc đúng giờ và không quá hạn) hoặc chuỗi lịch lặp `DAILY`/`WEEKLY` (`intervalValue` 1–30, `daysOfWeek` cho tuần, bắt buộc giới hạn `maxOccurrences` 2–52 tối đa 366 ngày địa phương hoặc `untilDateUtc` tối đa 90 ngày địa phương, tối thiểu 2 buổi, cấm tự chồng lấn). Hỗ trợ header `Idempotency-Key` (tối đa 128 ký tự, TTL 24 giờ, trả `409 IDEMPOTENCY_CONFLICT` nếu khác payload). Định tuyến di chuyển, `ONLINE` và nhắc xuất phát chưa được hỗ trợ ở chế độ dữ liệu thật |
+| `GET` | `/events/:id` | Owner | Chi tiết sự kiện (kèm quy tắc lặp và số buổi trong chuỗi nếu có) |
+| `PUT` | `/events/:id?scope=SINGLE\|SERIES&confirmRegenerate=false` | Owner | Cập nhật sự kiện (mặc định `scope=SINGLE` chỉ sửa 1 buổi, chặn đổi giờ sự kiện đã bắt đầu, chặn dời tương lai về quá khứ, chặn chồng buổi khác cùng chuỗi; `scope=SERIES` chỉ cập nhật/tái sinh các buổi tương lai `SCHEDULED`, bảo toàn nguyên vẹn buổi quá khứ/đang diễn ra/`COMPLETED`/`CANCELLED` và reminder `SENT`, bảo toàn giờ địa phương qua DST, trả `409 NO_FUTURE_OCCURRENCES` nếu hết buổi tương lai, trả `409 RECURRENCE_REGENERATE_CONFIRMATION_REQUIRED` khi đổi quy tắc trên chuỗi có buổi đã xóa riêng mà chưa gửi `confirmRegenerate=true`) |
+| `DELETE` | `/events/:id?scope=SINGLE\|SERIES` | Owner | Xóa một sự kiện (`SINGLE`, mặc định; đánh dấu ngoại lệ chuỗi nếu còn buổi khác) hoặc xóa các buổi tương lai `SCHEDULED` của chuỗi lặp (`SERIES`), bảo toàn buổi lịch sử/đã đóng & reminder `SENT`, tự dọn `event_reminders` và bản ghi `recurrence_rules` mồ côi (`409 NO_FUTURE_OCCURRENCES` nếu không còn buổi tương lai) |
+| `POST` | `/events/check-conflicts` | User | Kiểm tra lịch của người đăng nhập cho sự kiện đơn hoặc từng buổi của `recurrenceRule` (`@Valid` kiểm tra `startTimeUtc`, `endTimeUtc`, `end > start`, thời lượng `<= 720 giờ`), bỏ qua sự kiện đã hủy, `excludeEventId` (sửa đơn) và `excludeRecurrenceRuleId` (sửa chuỗi). Nếu giao nhau, trả `conflicts`, `conflictingOccurrenceCount` và tối đa 2 khung trống sớm nhất (`> now`) cùng thời lượng trong 24 giờ cho buổi trùng đầu tiên. Hai khoảng chỉ chạm đầu mút không xung đột. |
 
 ### 2.3. Calendar Sharing (`F08`)
 | Method | Endpoint | Quyền | Mô tả |

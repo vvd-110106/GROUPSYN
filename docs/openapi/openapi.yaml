@@ -92,15 +92,37 @@ paths:
       responses:
         '200': { description: Đã đổi mật khẩu }
   /events:
-    get: { tags: [Calendar], summary: Danh sách sự kiện theo khoảng ngày UTC, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-    post: { tags: [Calendar], summary: Tạo sự kiện đơn, security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
+    get: { tags: [Calendar], summary: Danh sách sự kiện (gồm sự kiện đơn và các buổi lịch lặp) theo khoảng ngày UTC (from < to, tối đa 5 năm), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Khoảng thời gian không hợp lệ } } }
+    post:
+      tags: [Calendar]
+      summary: Tạo sự kiện đơn tương lai hoặc chuỗi lịch lặp hằng ngày/hằng tuần có giới hạn (2–52 buổi, theo số lần tối đa 366 ngày, theo ngày kết thúc tối đa 90 ngày, reminder 0–10080 phút)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 128 } }
+      responses:
+        '201': { description: Created }
+        '400': { description: Dữ liệu hoặc thời gian không hợp lệ }
+        '409': { description: IDEMPOTENCY_CONFLICT — cùng khóa nhưng khác nội dung }
   /events/{id}:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
-    get: { tags: [Calendar], summary: Đọc sự kiện theo quyền, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-    put: { tags: [Calendar], summary: Cập nhật sự kiện, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-    delete: { tags: [Calendar], summary: Xóa sự kiện, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    get: { tags: [Calendar], summary: Đọc chi tiết sự kiện theo quyền (kèm thông tin chuỗi lặp nếu có), security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    put:
+      tags: [Calendar]
+      summary: Cập nhật sự kiện đơn hoặc các buổi tương lai hợp lệ theo phạm vi scope=SINGLE|SERIES (mặc định SINGLE)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: scope, in: query, required: false, schema: { type: string, enum: [SINGLE, SERIES], default: SINGLE } }
+        - { name: confirmRegenerate, in: query, required: false, schema: { type: boolean, default: false } }
+      responses: { '200': { description: OK }, '409': { description: RECURRENCE_REGENERATE_CONFIRMATION_REQUIRED hoặc NO_FUTURE_OCCURRENCES } }
+    delete:
+      tags: [Calendar]
+      summary: Xóa sự kiện đơn hoặc các buổi tương lai hợp lệ theo phạm vi scope=SINGLE|SERIES (mặc định SINGLE)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: scope, in: query, required: false, schema: { type: string, enum: [SINGLE, SERIES], default: SINGLE } }
+      responses: { '200': { description: OK }, '409': { description: NO_FUTURE_OCCURRENCES } }
   /events/check-conflicts:
-    post: { tags: [Conflict], summary: Kiểm tra xung đột và đề xuất khung giờ thay thế, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    post: { tags: [Conflict], summary: Kiểm tra xung đột cho sự kiện đơn hoặc toàn bộ buổi của chuỗi lặp (hỗ trợ excludeEventId và excludeRecurrenceRuleId) và đề xuất khung giờ tương lai thay thế, security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Thiếu trường bắt buộc hoặc khung giờ không hợp lệ } } }
   /shares:
     get: { tags: [Sharing], summary: Danh sách link chia sẻ lịch, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
     post: { tags: [Sharing], summary: Tạo link chia sẻ lịch (FREE_BUSY / READ_DETAILS), security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
