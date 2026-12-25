@@ -59,6 +59,10 @@ export interface BudgetSummaryDto {
   excessVnd?: number;
   usagePercent?: number | null;
   overBudget: boolean;
+  actualOverBudget?: boolean;
+  actualRemainingVnd?: number;
+  actualExcessVnd?: number;
+  actualUsagePercent?: number | null;
   items: BudgetItemDto[];
 }
 

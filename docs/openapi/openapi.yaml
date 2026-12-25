@@ -24,11 +24,15 @@ components:
       properties:
         data:
           type: object
-          required: [remainingVnd, excessVnd]
+          required: [remainingVnd, excessVnd, actualOverBudget, actualRemainingVnd, actualExcessVnd]
           properties:
             remainingVnd: { type: integer, format: int64, minimum: 0, nullable: false, description: 'Hạn mức trừ tổng dự kiến, tối thiểu 0 đồng.' }
             excessVnd: { type: integer, format: int64, minimum: 0, nullable: false, description: 'Tổng dự kiến trừ hạn mức, tối thiểu 0 đồng.' }
             usagePercent: { type: number, nullable: true, minimum: 0, description: 'Tỷ lệ tổng dự kiến trên hạn mức (%), làm tròn HALF_UP đến hai chữ số thập phân. Bằng null nếu hạn mức bằng 0.' }
+            actualOverBudget: { type: boolean, nullable: false, description: 'Cảnh báo vượt hạn mức theo tổng chi tiêu thực tế (DEC-08); chỉ bật khi totalActual > budgetLimit (totalActual == budgetLimit không vượt, không chặn lưu khoản chi).' }
+            actualRemainingVnd: { type: integer, format: int64, minimum: 0, nullable: false, description: 'Hạn mức trừ tổng chi tiêu thực tế, tối thiểu 0 đồng.' }
+            actualExcessVnd: { type: integer, format: int64, minimum: 0, nullable: false, description: 'Tổng chi tiêu thực tế trừ hạn mức, tối thiểu 0 đồng.' }
+            actualUsagePercent: { type: number, nullable: true, minimum: 0, description: 'Tỷ lệ tổng chi tiêu thực tế trên hạn mức (%), làm tròn HALF_UP đến hai chữ số thập phân. Bằng null nếu hạn mức bằng 0.' }
     ErrorResponse:
       type: object
       properties:
@@ -199,52 +203,52 @@ paths:
   /recommendations/search:
     post:
       tags: [Discover]
-      summary: Gợi ý hoạt động theo sở thích, khoảng cách và ngân sách
+      summary: Gợi ý hoạt động quanh Hồ Hoàn Kiếm (21.0287, 105.8523) theo sở thích, khoảng cách (> 0 và <= 10 km) và ngân sách (số nguyên 0..MAX_VND)
       security: [{ bearerAuth: [] }]
       responses:
-        '200': { description: 'Danh sách có nguồn dữ liệu và trạng thái AI, kể cả khi dùng gợi ý dự phòng' }
-        '400': { description: Bộ lọc không hợp lệ }
+        '200': { description: 'Danh sách có nguồn dữ liệu và trạng thái AI, kể cả khi dùng gợi ý dự phòng (đã loại bỏ bản ghi sai định dạng/trùng lặp trước khi lưu cache)' }
+        '400': { description: Bộ lọc không hợp lệ (maxDistanceKm <= 0 hoặc > 10, maxBudgetVnd âm/thập phân/vượt MAX_VND, hoặc tọa độ sai định dạng/nằm ngoài tâm mặc định Hồ Hoàn Kiếm của bản MVP) }
         '401': { description: Cần đăng nhập }
         '429': { description: Hết hạn mức AI của GROUPSYNC và không có gợi ý dự phòng hợp lệ }
         '503': { description: AI lỗi và không có gợi ý dự phòng hợp lệ }
   /itineraries:
     get: { tags: [Itinerary], summary: Danh sách lịch trình, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-    post: { tags: [Itinerary], summary: Tạo lịch trình thủ công, security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
+    post: { tags: [Itinerary], summary: Tạo lịch trình thủ công (chặn planDate quá khứ theo Asia/Ho_Chi_Minh và hoạt động <= now), security: [{ bearerAuth: [] }], responses: { '201': { description: Created }, '400': { description: Ngày quá khứ hoặc hoạt động không hợp lệ } } }
   /itineraries/generate:
-    post: { tags: [Itinerary], summary: Sinh lịch trình bằng AI có cấu trúc và quota guard, security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
+    post: { tags: [Itinerary], summary: Sinh lịch trình bằng AI có cấu trúc và quota guard (chặn planDate quá khứ và windowStart <= now, kiểm định đầu ra AI trước khi lưu), security: [{ bearerAuth: [] }], responses: { '201': { description: Created }, '400': { description: Ngày/khung giờ đã qua hoặc tham số không hợp lệ } } }
   /itineraries/{id}:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
     get: { tags: [Itinerary], summary: Đọc lịch trình và hoạt động, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-    put: { tags: [Itinerary], summary: Cập nhật hoặc xác nhận lịch trình, security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '409': { description: Không thể xác nhận kế hoạch } } }
+    put: { tags: [Itinerary], summary: Cập nhật hoặc chuyển trạng thái lịch trình (DRAFT->CONFIRMED khi chưa quá hạn, CONFIRMED->COMPLETED, DRAFT/CONFIRMED->CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '409': { description: Không thể xác nhận kế hoạch đã quá hạn hoặc chuyển trạng thái không hợp lệ } } }
     delete: { tags: [Itinerary], summary: Xóa lịch trình, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
   /itineraries/{id}/items:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
-    post: { tags: [Itinerary], summary: Thêm hoạt động vào ngày thực hiện, security: [{ bearerAuth: [] }], responses: { '201': { description: Created }, '409': { description: Trùng giờ } } }
+    post: { tags: [Itinerary], summary: Thêm hoạt động tương lai vào ngày thực hiện (khóa khi lịch trình COMPLETED hoặc CANCELLED), security: [{ bearerAuth: [] }], responses: { '201': { description: Created }, '400': { description: Thời gian quá khứ hoặc chi phí vượt MAX_VND }, '409': { description: Trùng giờ hoặc lịch trình đã khóa } } }
   /itineraries/{id}/items/{itemId}:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer } }, { name: itemId, in: path, required: true, schema: { type: integer } }]
-    put: { tags: [Itinerary], summary: Sửa hoạt động, security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '409': { description: Trùng giờ hoặc đang khóa } } }
-    delete: { tags: [Itinerary], summary: Xóa hoạt động, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    put: { tags: [Itinerary], summary: Sửa hoạt động (chặn dời về quá khứ, chặn đổi giờ mục đã bắt đầu, khóa khi lịch trình COMPLETED/CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Thời gian hoặc chi phí không hợp lệ }, '409': { description: Trùng giờ, đang khóa hoặc lịch trình đã hoàn thành/hủy } } }
+    delete: { tags: [Itinerary], summary: Xóa hoạt động (khóa khi lịch trình COMPLETED/CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '409': { description: Đang khóa hoặc lịch trình đã hoàn thành/hủy } } }
   /itineraries/{id}/items/reorder:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
-    put: { tags: [Itinerary], summary: Đổi thứ tự hiển thị hoạt động, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    put: { tags: [Itinerary], summary: Đổi thứ tự hiển thị hoạt động (khóa khi lịch trình COMPLETED/CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '409': { description: Lịch trình đã hoàn thành/hủy } } }
   /itineraries/{id}/items/{itemId}/lock:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }, { name: itemId, in: path, required: true, schema: { type: integer, format: int64 } }]
-    patch: { tags: [Itinerary], summary: Khóa hoặc mở khóa hoạt động, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    patch: { tags: [Itinerary], summary: Khóa hoặc mở khóa hoạt động (khóa khi lịch trình COMPLETED/CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '409': { description: Lịch trình đã hoàn thành/hủy } } }
   /itineraries/{id}/regenerate:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
-    post: { tags: [Itinerary], summary: Tái tạo bằng AI chỉ các hoạt động chưa khóa, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    post: { tags: [Itinerary], summary: Tái tạo bằng AI chỉ các hoạt động chưa khóa và chưa bắt đầu (khóa khi lịch trình COMPLETED/CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '409': { description: Lịch trình đã hoàn thành/hủy hoặc không còn hoạt động tương lai hợp lệ } } }
   /itineraries/{id}/budget:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
-    get: { tags: [Budget], summary: 'Tổng hợp ngân sách, chia đầu người VND và cảnh báo vượt mức', security: [{ bearerAuth: [] }], responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BudgetResponse' } } } } } }
-    put: { tags: [Budget], summary: Cập nhật hạn mức và số người chia, security: [{ bearerAuth: [] }], responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BudgetResponse' } } } } } }
-    patch: { tags: [Budget], summary: Cập nhật hạn mức và số người chia, security: [{ bearerAuth: [] }], responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BudgetResponse' } } } } } }
+    get: { tags: [Budget], summary: 'Tổng hợp ngân sách, chia đầu người VND và cảnh báo vượt mức dự kiến + thực tế (DEC-08)', security: [{ bearerAuth: [] }], responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BudgetResponse' } } } } } }
+    put: { tags: [Budget], summary: Cập nhật hạn mức và số người chia (vẫn cho phép trên COMPLETED để quyết toán thực chi; trả 409 trên CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BudgetResponse' } } } }, '409': { description: Lịch trình đã bị hủy } } }
+    patch: { tags: [Budget], summary: Cập nhật hạn mức và số người chia (vẫn cho phép trên COMPLETED; trả 409 trên CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BudgetResponse' } } } }, '409': { description: Lịch trình đã bị hủy } } }
   /itineraries/{id}/budget/items:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
-    post: { tags: [Budget], summary: Thêm khoản chi và trả tổng đã cập nhật, security: [{ bearerAuth: [] }], responses: { '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/BudgetResponse' } } } } } }
+    post: { tags: [Budget], summary: Thêm khoản chi và trả tổng đã cập nhật (vẫn cho phép trên COMPLETED và khi thực chi vượt hạn mức; trả 409 trên CANCELLED), security: [{ bearerAuth: [] }], responses: { '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/BudgetResponse' } } } }, '409': { description: Lịch trình đã bị hủy } } }
   /itineraries/{id}/budget/items/{itemId}:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer } }, { name: itemId, in: path, required: true, schema: { type: integer } }]
-    put: { tags: [Budget], summary: Sửa khoản chi và trả tổng đã cập nhật, security: [{ bearerAuth: [] }], responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BudgetResponse' } } } } } }
-    delete: { tags: [Budget], summary: Xóa khoản chi và trả tổng đã cập nhật, security: [{ bearerAuth: [] }], responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BudgetResponse' } } } } } }
+    put: { tags: [Budget], summary: Sửa khoản chi và trả tổng đã cập nhật (vẫn cho phép trên COMPLETED; trả 409 trên CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BudgetResponse' } } } }, '409': { description: Lịch trình đã bị hủy } } }
+    delete: { tags: [Budget], summary: Xóa khoản chi và trả tổng đã cập nhật (vẫn cho phép trên COMPLETED; trả 409 trên CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BudgetResponse' } } } }, '409': { description: Lịch trình đã bị hủy } } }
   /notifications:
     get:
       tags: [Notification]

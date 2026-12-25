@@ -83,6 +83,11 @@ public class BudgetService {
     private BudgetPlanEntity lockBudget(Long userId, Long itineraryId) {
         // Dùng khóa kế hoạch để mọi thao tác ngân sách có cùng thứ tự ghi và chỉ tạo một hàng cấu hình.
         var itinerary = itineraries.lockedPlan(userId, itineraryId);
+        // Cho phép ghi nhận chi tiêu thực tế sau chuyến đi (COMPLETED), nhưng khóa chỉnh sửa khi kế hoạch đã CANCELLED (VAL-026).
+        if (itinerary.getStatus() == ItineraryEntity.Status.CANCELLED) {
+            throw new AppException(ErrorCode.CONFLICT,
+                    "Kế hoạch đã hủy nên không thể chỉnh sửa ngân sách hoặc khoản chi.");
+        }
         return plans.findByItineraryId(itineraryId).orElseGet(() -> plans.save(newPlan(itinerary)));
     }
 
@@ -109,9 +114,12 @@ public class BudgetService {
         }
         BigDecimal usage = limit == 0 ? null : BigDecimal.valueOf(estimated).movePointRight(2)
                 .divide(BigDecimal.valueOf(limit), 2, RoundingMode.HALF_UP);
-        // So sánh số đồng gốc vì tỷ lệ đã làm tròn có thể vẫn là 100% khi vượt một đồng.
+        BigDecimal actualUsage = limit == 0 ? null : BigDecimal.valueOf(actual).movePointRight(2)
+                .divide(BigDecimal.valueOf(limit), 2, RoundingMode.HALF_UP);
+        // So sánh số đồng gốc vì tỷ lệ đã làm tròn có thể vẫn là 100% khi vượt một đồng (DEC-08 tách rõ dự kiến và thực tế).
         return new Summary(itineraryId, currency, limit, count, estimated, actual, estimated / count, estimated % count,
-                missing, estimated > limit, Math.max(0, limit - estimated), Math.max(0, estimated - limit), usage, lines);
+                missing, estimated > limit, Math.max(0, limit - estimated), Math.max(0, estimated - limit), usage,
+                actual > limit, Math.max(0, limit - actual), Math.max(0, actual - limit), actualUsage, lines);
     }
 
     private static long addVnd(long total, long amount) {
@@ -166,5 +174,11 @@ public class BudgetService {
                    @Schema(description = "Hạn mức trừ tổng dự kiến, tối thiểu 0 đồng.") long remainingVnd,
                    @Schema(description = "Tổng dự kiến trừ hạn mức, tối thiểu 0 đồng.") long excessVnd,
                    @Schema(types = {"number", "null"}, description = "Tỷ lệ tổng dự kiến trên hạn mức (%), làm tròn HALF_UP đến hai chữ số thập phân. Bằng null nếu hạn mức bằng 0.")
-                   BigDecimal usagePercent, List<Line> items) {}
+                   BigDecimal usagePercent,
+                   boolean actualOverBudget,
+                   @Schema(description = "Hạn mức trừ tổng thực chi, tối thiểu 0 đồng.") long actualRemainingVnd,
+                   @Schema(description = "Tổng thực chi trừ hạn mức, tối thiểu 0 đồng.") long actualExcessVnd,
+                   @Schema(types = {"number", "null"}, description = "Tỷ lệ tổng thực chi trên hạn mức (%), làm tròn HALF_UP đến hai chữ số thập phân. Bằng null nếu hạn mức bằng 0.")
+                   BigDecimal actualUsagePercent,
+                   List<Line> items) {}
 }

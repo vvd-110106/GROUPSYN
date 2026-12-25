@@ -103,6 +103,7 @@ test('sửa khoản chi trên web, kiểm tra phần dư, giá thiếu và cản
     await edit.getByRole('button', { name: 'Lưu khoản chi' }).click();
     expect((await updated).status()).toBe(200);
     await expect(page.getByText(/đang vượt hạn mức ngân sách/)).toBeVisible();
+    await expect(page.getByText(/Tổng chi tiêu thực tế đã vượt hạn mức ngân sách 5\.000/)).toBeVisible();
     await expect(page.getByText(/2 người góp 40\.001/)).toBeVisible();
     await expect(page.getByText('Dự kiến dùng 120% hạn mức')).toBeVisible();
     await expect(page.getByText(/đang vượt hạn mức ngân sách 20\.002/)).toBeVisible();

@@ -17,6 +17,8 @@ import com.groupsync.modules.itinerary.entity.ItineraryEntity;
 import com.groupsync.modules.itinerary.entity.ItineraryEntity.Status;
 import com.groupsync.modules.itinerary.entity.ItineraryItemEntity;
 import com.groupsync.modules.user.repository.UserRepository;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -36,14 +38,16 @@ public class ItineraryService {
     private final GroupMemberRepository members;
     private final UserRepository users;
     private final BudgetPlanRepository budgets;
+    private final Clock clock;
 
     ItineraryService(ItineraryRepository plans, ItineraryItemRepository items, GroupMemberRepository members,
-                     UserRepository users, BudgetPlanRepository budgets) {
+                     UserRepository users, BudgetPlanRepository budgets, Clock clock) {
         this.plans = plans;
         this.items = items;
         this.members = members;
         this.users = users;
         this.budgets = budgets;
+        this.clock = clock;
     }
 
     List<Plan> list(Long userId) {
@@ -85,8 +89,9 @@ public class ItineraryService {
 
     private Plan save(Long userId, Long groupId, String title, String destination, LocalDate date,
                       List<Activity> activities, String promptVersion) {
-        TimelineRules.validateDate(date);
+        TimelineRules.validateNotPastDate(date, clock);
         TimelineRules.validate(date, activities);
+        TimelineRules.validateAllFuture(activities, clock.instant());
         var plan = new ItineraryEntity();
         if (groupId != null) plan.setGroup(membership(userId, groupId).getGroup());
         plan.setOwner(users.getReferenceById(userId));
@@ -105,21 +110,62 @@ public class ItineraryService {
     Plan update(Long userId, Long id, Update request) {
         ItineraryEntity plan = lockedPlan(userId, id);
         List<ItineraryItemEntity> current = loadItems(id);
+        boolean editingMetadata = request.title() != null || request.destination() != null;
+        if (editingMetadata) {
+            requireEditableTimeline(plan);
+        }
         if (request.title() != null) {
             if (request.title().isBlank()) throw new AppException(ErrorCode.VALIDATION_ERROR, "Vui lòng nhập tên kế hoạch.");
             plan.setTitle(request.title().strip());
         }
         if (request.destination() != null) plan.setDestination(clean(request.destination()));
         if (request.status() != null) {
-            if (!canConfirm(userId, plan)) throw new AppException(ErrorCode.FORBIDDEN, "Chỉ chủ kế hoạch hoặc chủ nhóm được xác nhận.");
-            if (request.status() != Status.CONFIRMED || plan.getStatus() != Status.DRAFT && plan.getStatus() != Status.CONFIRMED) {
-                throw new AppException(ErrorCode.CONFLICT, "Không thể xác nhận trạng thái kế hoạch này.");
+            if (!canConfirm(userId, plan)) {
+                throw new AppException(ErrorCode.FORBIDDEN, "Chỉ chủ kế hoạch hoặc chủ nhóm được thay đổi trạng thái.");
             }
-            if (current.isEmpty()) throw new AppException(ErrorCode.VALIDATION_ERROR, "Cần ít nhất một hoạt động để xác nhận.");
-            TimelineRules.validate(plan.getPlanDate(), current.stream().map(ItineraryService::activity).toList());
-            plan.setStatus(Status.CONFIRMED);
+            applyStatusTransition(plan, request.status(), current);
         }
         return view(plan, current, canConfirm(userId, plan));
+    }
+
+    private void applyStatusTransition(ItineraryEntity plan, Status targetStatus, List<ItineraryItemEntity> current) {
+        Status currentStatus = plan.getStatus();
+        if (targetStatus == currentStatus) return;
+        Instant now = clock.instant();
+        if (targetStatus == Status.CONFIRMED) {
+            if (currentStatus != Status.DRAFT) {
+                throw new AppException(ErrorCode.CONFLICT, "Không thể xác nhận trạng thái kế hoạch này.");
+            }
+            if (current.isEmpty()) {
+                throw new AppException(ErrorCode.VALIDATION_ERROR, "Cần ít nhất một hoạt động để xác nhận.");
+            }
+            List<Activity> activities = current.stream().map(ItineraryService::activity).toList();
+            TimelineRules.validate(plan.getPlanDate(), activities);
+            LocalDate today = LocalDate.now(clock.withZone(TimelineRules.VIETNAM));
+            boolean anyExpired = plan.getPlanDate().isBefore(today)
+                    || current.stream().anyMatch(item -> !item.getStartTimeUtc().isAfter(now));
+            if (anyExpired) {
+                throw new AppException(ErrorCode.CONFLICT,
+                        "Không thể xác nhận lịch trình có hoạt động đã bắt đầu hoặc đã trôi qua.");
+            }
+            plan.setStatus(Status.CONFIRMED);
+            return;
+        }
+        if (targetStatus == Status.COMPLETED) {
+            if (currentStatus != Status.CONFIRMED) {
+                throw new AppException(ErrorCode.CONFLICT, "Chỉ có thể đánh dấu hoàn thành lịch trình đã xác nhận.");
+            }
+            plan.setStatus(Status.COMPLETED);
+            return;
+        }
+        if (targetStatus == Status.CANCELLED) {
+            if (currentStatus != Status.DRAFT && currentStatus != Status.CONFIRMED) {
+                throw new AppException(ErrorCode.CONFLICT, "Không thể hủy lịch trình ở trạng thái hiện tại.");
+            }
+            plan.setStatus(Status.CANCELLED);
+            return;
+        }
+        throw new AppException(ErrorCode.CONFLICT, "Không thể chuyển sang trạng thái kế hoạch này.");
     }
 
     @Transactional
@@ -132,6 +178,12 @@ public class ItineraryService {
     @Transactional
     Plan addItem(Long userId, Long id, Activity activity) {
         ItineraryEntity plan = lockedPlan(userId, id);
+        requireEditableTimeline(plan);
+        Instant now = clock.instant();
+        if (activity.startTimeUtc() != null && !TimelineRules.millis(activity.startTimeUtc()).isAfter(now)) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR,
+                    "Không thể thêm hoạt động có thời gian bắt đầu ở quá khứ hoặc hiện tại.");
+        }
         List<ItineraryItemEntity> current = loadItems(id);
         var candidate = timeline(current);
         candidate.add(activity);
@@ -143,10 +195,24 @@ public class ItineraryService {
     @Transactional
     Plan updateItem(Long userId, Long id, Long itemId, Activity patch) {
         ItineraryEntity plan = lockedPlan(userId, id);
+        requireEditableTimeline(plan);
+        Instant now = clock.instant();
         var current = loadItems(id);
         var item = findItem(current, itemId);
         requireUnlocked(item);
         Activity updated = merge(item, patch);
+        boolean timeChanged = !TimelineRules.millis(updated.startTimeUtc()).equals(TimelineRules.millis(item.getStartTimeUtc()))
+                || !TimelineRules.millis(updated.endTimeUtc()).equals(TimelineRules.millis(item.getEndTimeUtc()));
+        if (timeChanged) {
+            if (!item.getStartTimeUtc().isAfter(now)) {
+                throw new AppException(ErrorCode.VALIDATION_ERROR,
+                        "Không thể thay đổi thời gian của hoạt động đã bắt đầu hoặc đã diễn ra.");
+            }
+            if (!TimelineRules.millis(updated.startTimeUtc()).isAfter(now)) {
+                throw new AppException(ErrorCode.VALIDATION_ERROR,
+                        "Không thể dời hoạt động tương lai về thời điểm quá khứ hoặc hiện tại.");
+            }
+        }
         var candidate = timeline(current);
         candidate.set(current.indexOf(item), updated);
         TimelineRules.validate(plan.getPlanDate(), candidate);
@@ -157,6 +223,7 @@ public class ItineraryService {
     @Transactional
     Plan setItemLock(Long userId, Long id, Long itemId, boolean locked) {
         ItineraryEntity plan = lockedPlan(userId, id);
+        requireEditableTimeline(plan);
         List<ItineraryItemEntity> current = loadItems(id);
         findItem(current, itemId).setLocked(locked);
         return view(plan, current, canConfirm(userId, plan));
@@ -165,21 +232,38 @@ public class ItineraryService {
     @Transactional
     Plan saveRegenerated(Long userId, Plan before, List<Activity> regenerated) {
         ItineraryEntity plan = lockedPlan(userId, before.id());
+        requireEditableTimeline(plan);
         List<ItineraryItemEntity> current = loadItems(before.id());
         boolean canConfirm = canConfirm(userId, plan);
-        // Kiểm tra lại dưới khóa ghi để không ghi đè thay đổi trong lúc chờ AI.
+        // Kiểm tra lại dưới khóa ghi để không ghi đè thay đổi/hủy/hoàn thành trong lúc chờ AI.
         if (!before.equals(view(plan, current, canConfirm))) {
             throw new AppException(ErrorCode.CONFLICT, "Lịch trình đã thay đổi. Vui lòng tải lại và thử lại.");
         }
+        Instant now = clock.instant();
         var candidate = new ArrayList<Activity>();
         int next = 0;
         for (ItineraryItemEntity item : current) {
-            candidate.add(item.isLocked() ? activity(item) : regenerated.get(next++));
+            if (item.isLocked() || !item.getStartTimeUtc().isAfter(now)) {
+                candidate.add(activity(item));
+            } else {
+                if (next >= regenerated.size()) {
+                    throw new AppException(ErrorCode.CONFLICT, "Lịch trình đã thay đổi. Vui lòng tải lại và thử lại.");
+                }
+                Activity replacement = regenerated.get(next++);
+                if (!TimelineRules.millis(replacement.startTimeUtc()).isAfter(now)) {
+                    throw new AppException(ErrorCode.CONFLICT,
+                            "Khung giờ cần tạo lại đã trôi qua trong lúc xử lý. Vui lòng tải lại và thử lại.");
+                }
+                candidate.add(replacement);
+            }
+        }
+        if (next != regenerated.size()) {
+            throw new AppException(ErrorCode.CONFLICT, "Lịch trình đã thay đổi. Vui lòng tải lại và thử lại.");
         }
         TimelineRules.validate(plan.getPlanDate(), candidate);
         for (int index = 0; index < current.size(); index++) {
             ItineraryItemEntity item = current.get(index);
-            if (!item.isLocked()) {
+            if (!item.isLocked() && item.getStartTimeUtc().isAfter(now)) {
                 apply(item, candidate.get(index));
                 item.setLatitude(null);
                 item.setLongitude(null);
@@ -191,6 +275,7 @@ public class ItineraryService {
     @Transactional
     Plan removeItem(Long userId, Long id, Long itemId) {
         ItineraryEntity plan = lockedPlan(userId, id);
+        requireEditableTimeline(plan);
         var current = loadItems(id);
         var item = findItem(current, itemId);
         requireUnlocked(item);
@@ -206,6 +291,7 @@ public class ItineraryService {
     @Transactional
     Plan reorder(Long userId, Long id, List<Long> itemIds) {
         ItineraryEntity plan = lockedPlan(userId, id);
+        requireEditableTimeline(plan);
         Map<Long, ItineraryItemEntity> current = loadItems(id).stream()
                 .collect(Collectors.toMap(ItineraryItemEntity::getId, Function.identity()));
         if (itemIds.size() != current.size() || !new HashSet<>(itemIds).equals(current.keySet())) {
@@ -214,6 +300,13 @@ public class ItineraryService {
         var ordered = itemIds.stream().map(current::get).toList();
         setOrder(ordered);
         return view(plan, ordered, canConfirm(userId, plan));
+    }
+
+    private static void requireEditableTimeline(ItineraryEntity plan) {
+        if (plan.getStatus() == Status.COMPLETED || plan.getStatus() == Status.CANCELLED) {
+            throw new AppException(ErrorCode.CONFLICT,
+                    "Kế hoạch đã hoàn thành hoặc đã hủy nên không thể chỉnh sửa lịch trình.");
+        }
     }
 
     @Transactional

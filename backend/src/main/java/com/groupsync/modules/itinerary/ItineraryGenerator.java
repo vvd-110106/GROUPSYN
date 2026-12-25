@@ -20,16 +20,21 @@ import com.groupsync.modules.admin.entity.AiUsageLogEntity;
 import com.groupsync.modules.admin.entity.AiUsageLogEntity.FeatureType;
 import com.groupsync.modules.admin.entity.AiUsageLogEntity.Provider;
 import com.groupsync.modules.admin.repository.AiUsageLogRepository;
+import com.groupsync.modules.budget.BudgetService;
 import com.groupsync.modules.itinerary.ItineraryData.Activity;
 import com.groupsync.modules.itinerary.ItineraryData.Generate;
 import com.groupsync.modules.itinerary.ItineraryData.Item;
 import com.groupsync.modules.itinerary.ItineraryData.Plan;
+import com.groupsync.modules.itinerary.entity.ItineraryEntity.Status;
 import com.groupsync.modules.recommendation.PlaceDiscovery;
 import com.groupsync.modules.user.repository.UserRepository;
+import java.time.Clock;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -56,10 +61,11 @@ class ItineraryGenerator {
     private final AiQuota quota;
     private final AiUsageLogRepository usage;
     private final UserRepository users;
+    private final Clock clock;
 
     ItineraryGenerator(AppProperties properties, @Value("${app.ai.gemini-model}") String model, GeminiAiClient gemini,
                        Optional<MockAiClient> mock, AiQuota quota, AiUsageLogRepository usage, UserRepository users,
-                       PlaceDiscovery discovery) {
+                       PlaceDiscovery discovery, Clock clock) {
         this.discovery = discovery;
         this.useGemini = "gemini".equalsIgnoreCase(properties.ai().mode());
         this.model = model;
@@ -68,15 +74,38 @@ class ItineraryGenerator {
         this.quota = quota;
         this.usage = usage;
         this.users = users;
+        this.clock = clock;
     }
 
     Generated generate(Long userId, Generate request) {
-        TimelineRules.validateDate(request.planDate());
+        TimelineRules.validateNotPastDate(request.planDate(), clock);
+        Instant now = clock.instant();
         LocalTime windowStart = request.windowStart() == null ? LocalTime.MIDNIGHT : request.windowStart();
         LocalTime windowEnd = request.windowEnd() == null ? LocalTime.of(23, 59) : request.windowEnd();
         if (!windowStart.isBefore(windowEnd) || windowStart.getSecond() != 0 || windowStart.getNano() != 0
                 || windowEnd.getSecond() != 0 || windowEnd.getNano() != 0) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "Khung giờ cần có giờ kết thúc sau giờ bắt đầu và dùng đơn vị phút.");
+        }
+        Instant windowStartUtc = request.planDate().atTime(windowStart).atZone(TimelineRules.VIETNAM).toInstant();
+        Instant windowEndUtc = request.planDate().atTime(windowEnd).atZone(TimelineRules.VIETNAM).toInstant();
+        // Không âm thầm dịch khung giờ người dùng đã nhập rõ ràng khi mốc bắt đầu đã qua (VAL-025).
+        if (request.windowStart() != null && !windowStartUtc.isAfter(now)) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR,
+                    "Khung giờ bắt đầu đã trôi qua hoặc trùng thời điểm hiện tại. Vui lòng chọn khung giờ muộn hơn hoặc chọn ngày khác.");
+        }
+        // Nếu người dùng chỉ chọn ngày hôm nay mà không gửi windowStart, lấy phút tương lai kế tiếp còn lại trong ngày.
+        if (request.windowStart() == null && !windowStartUtc.isAfter(now)) {
+            ZonedDateTime nextMinute = ZonedDateTime.ofInstant(now, TimelineRules.VIETNAM)
+                    .truncatedTo(ChronoUnit.MINUTES).plusMinutes(1);
+            if (!nextMinute.toLocalDate().equals(request.planDate()) || !nextMinute.toLocalTime().isBefore(windowEnd)) {
+                throw new AppException(ErrorCode.VALIDATION_ERROR,
+                        "Ngày đã chọn không còn đủ thời gian hợp lệ để tạo lịch trình mới.");
+            }
+            windowStart = nextMinute.toLocalTime();
+        }
+        if (!windowEndUtc.isAfter(now)) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR,
+                    "Ngày đã chọn không còn đủ thời gian hợp lệ trong khung giờ yêu cầu.");
         }
         List<String> interests = request.interests() == null ? List.of() : request.interests().stream().distinct().toList();
         if (!INTERESTS.containsAll(interests)) {
@@ -90,14 +119,20 @@ class ItineraryGenerator {
     }
 
     Generated regenerate(Long userId, Plan plan) {
+        if (plan.status() == Status.COMPLETED || plan.status() == Status.CANCELLED) {
+            throw new AppException(ErrorCode.CONFLICT,
+                    "Kế hoạch đã hoàn thành hoặc đã hủy nên không thể tạo lại hoạt động.");
+        }
+        Instant now = clock.instant();
         var slots = new ArrayList<ItinerarySlot>();
         var locked = new ArrayList<Activity>();
         for (Item item : plan.items()) {
-            if (item.locked()) locked.add(item.activity());
+            // Hoạt động đã khóa hoặc đã bắt đầu đều được giữ nguyên, chỉ tái tạo phần chưa khóa ở tương lai.
+            if (item.locked() || !item.startTimeUtc().isAfter(now)) locked.add(item.activity());
             else slots.add(new ItinerarySlot(item.startTimeUtc().toString(), item.endTimeUtc().toString()));
         }
         if (slots.isEmpty()) {
-            throw new AppException(ErrorCode.CONFLICT, "Lịch trình cần ít nhất một hoạt động chưa khóa để tạo lại.");
+            throw new AppException(ErrorCode.CONFLICT, "Lịch trình cần ít nhất một hoạt động chưa khóa ở tương lai để tạo lại.");
         }
         var places = candidatePlaces(plan.destination(), List.of(), null);
         var prompt = new ItineraryPrompt(REGENERATION_PROMPT_VERSION, plan.planDate().toString(), null, null,
@@ -167,6 +202,7 @@ class ItineraryGenerator {
                 || (regenerating ? items.size() != prompt.slots().size() : items.size() > 12)) {
             throw new AiFailure(AI_INVALID_RESPONSE);
         }
+        Instant now = clock.instant();
         var timeline = new ArrayList<Activity>();
         var used = new HashSet<String>();
         long total = 0;
@@ -176,10 +212,16 @@ class ItineraryGenerator {
         try {
             for (JsonNode item : items) {
                 String title = item.path("title").textValue();
+                if (title == null || title.isBlank() || title.strip().length() > 200) {
+                    throw new AiFailure(AI_INVALID_RESPONSE);
+                }
                 String startValue = item.path("start").textValue();
                 String endValue = item.path("end").textValue();
                 Instant start = regenerating ? utc(startValue) : time(date, startValue);
                 Instant end = regenerating ? utc(endValue) : time(date, endValue);
+                if (!start.isAfter(now)) {
+                    throw new AiFailure(AI_INVALID_RESPONSE);
+                }
                 if (!regenerating && (start.isBefore(windowStart) || end.isAfter(windowEnd)
                         || previousEnd != null && start.isBefore(previousEnd))) throw new AiFailure(AI_INVALID_RESPONSE);
                 String id = item.path("placeId").textValue();
@@ -188,13 +230,16 @@ class ItineraryGenerator {
                     throw new AiFailure(AI_INVALID_RESPONSE);
                 }
                 long cost = place == null ? 0 : place.estimatedCostVnd();
+                if (cost < 0 || cost > BudgetService.MAX_VND || cost > BudgetService.MAX_VND - total) {
+                    throw new AiFailure(AI_INVALID_RESPONSE);
+                }
                 total += cost;
                 String source = place == null ? switch (provider) {
                     case GEMINI -> "Gemini";
                     case MOCK -> "AI mô phỏng";
                     case FALLBACK -> "Mẫu lịch trình dự phòng";
                 } : discovery.itinerarySource();
-                timeline.add(new Activity(title, place == null ? null : place.name(), place == null ? null : place.address(),
+                timeline.add(new Activity(title.strip(), place == null ? null : place.name(), place == null ? null : place.address(),
                         start, end, cost, place != null, source, null));
                 previousEnd = end;
             }

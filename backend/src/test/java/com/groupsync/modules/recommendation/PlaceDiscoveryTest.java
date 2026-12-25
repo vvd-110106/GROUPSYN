@@ -108,4 +108,51 @@ class PlaceDiscoveryTest {
             provider.stop(0);
         }
     }
+
+    @Test
+    void sanitizesMalformedProviderJsonAndInvalidCacheWithoutPersistingBadData() throws Exception {
+        var provider = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        provider.createContext("/api/interpreter", exchange -> {
+            try (exchange) {
+                // Trả bản ghi trùng id, bản ghi tọa độ ngoài [-90, 90] và tên trắng -> adapter chỉ giữ dữ liệu sạch
+                String body = """
+                        {"elements":[
+                          {"id":10,"type":"node","lat":21.03,"lon":105.85,"tags":{"name":"Quán hợp lệ","amenity":"cafe","charge":"50000 VND"}},
+                          {"id":10,"type":"node","lat":21.03,"lon":105.85,"tags":{"name":"Trùng ID","amenity":"cafe"}},
+                          {"id":11,"type":"node","lat":99.0,"lon":200.0,"tags":{"name":"Tọa độ sai","amenity":"cafe"}},
+                          {"id":12,"type":"node","lat":21.03,"lon":105.85,"tags":{"name":"   ","amenity":"cafe"}}
+                        ]}
+                        """;
+                byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        provider.start();
+        var connection = new LettuceConnectionFactory(new RedisStandaloneConfiguration(REDIS.getHost(), REDIS.getMappedPort(6379)));
+        connection.afterPropertiesSet();
+        try {
+            var redis = new StringRedisTemplate(connection);
+            redis.delete("groupsync:places:osm:hanoi:v1:Học tập");
+            // Ghi cache bị lỗi chi phí âm -> sanitize lọc bỏ, không trả địa điểm lỗi
+            redis.opsForValue().set("groupsync:places:osm:hanoi:v1:Học tập",
+                    "[{\"id\":\"bad\",\"name\":\"Lỗi giá\",\"category\":\"Học tập\",\"address\":\"\",\"distanceKm\":1.0,\"estimatedCostVnd\":-500}]");
+            var beans = new StaticListableBeanFactory();
+            beans.addBean("redis", redis);
+            var json = new ObjectMapper();
+            var adapter = new OsmPlacesClient(json, URI.create("http://127.0.0.1:" + provider.getAddress().getPort() + "/api/interpreter"), 3000, true);
+            var discovery = new PlaceDiscovery(adapter, beans.getBeanProvider(StringRedisTemplate.class), json, "osm", true);
+
+            assertThat(discovery.search("Học tập").places()).isEmpty();
+            redis.delete("groupsync:places:osm:hanoi:v1:Cà phê");
+            var found = discovery.search("Cà phê");
+            assertThat(found.places()).hasSize(2);
+            assertThat(found.places().get(0).name()).isEqualTo("Quán hợp lệ");
+            assertThat(found.places().get(1).name()).isEqualTo("Tọa độ sai");
+            assertThat(found.places().get(1).distanceKm()).isNull();
+        } finally {
+            connection.destroy();
+            provider.stop(0);
+        }
+    }
 }

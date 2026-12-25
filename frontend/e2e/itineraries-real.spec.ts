@@ -38,6 +38,11 @@ test('tạo lịch trình bằng AI mock, thêm quán cà phê, sửa giờ và 
     await expect(page).toHaveURL(/\/app\/dashboard$/);
     await page.goto('/app/itineraries/new');
     await page.getByPlaceholder('Ví dụ: Dạo phố & cà phê cuối tuần cùng nhóm').fill(title);
+    // VAL-025: chặn ngày quá khứ ngay trên giao diện trước khi gọi API
+    await page.locator('input[type=date]').fill('2025-01-10');
+    await page.getByRole('button', { name: 'Sinh lịch trình AI', exact: true }).click();
+    await expect(page.getByText(/Không thể tạo lịch trình cho ngày trong quá khứ/i).first()).toBeVisible();
+
     await page.locator('input[type=date]').fill(day);
     let attempts = 0;
     page.on('request', (sent) => {
@@ -113,6 +118,9 @@ test('tạo lịch trình bằng AI mock, thêm quán cà phê, sửa giờ và 
       placeName: 'Cà phê Sân Nhỏ (mẫu)', startTimeUtc: `${day}T06:15:00Z`, endTimeUtc: `${day}T07:15:00Z`,
     });
     await expect(row.getByText('13:15 – 14:15', { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.getByRole('button', { name: /chuyển giao diện sáng tối/i }).click();
+    await expect(page.locator('html')).toHaveClass(/dark/);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   } finally {
     if (id) await request.delete(`${api}/itineraries/${id}`, { headers });

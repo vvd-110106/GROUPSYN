@@ -7,8 +7,11 @@ import com.groupsync.exception.AppException;
 import com.groupsync.exception.ErrorCode;
 import com.groupsync.integration.places.OsmPlacesClient;
 import com.groupsync.integration.places.Place;
+import com.groupsync.modules.budget.BudgetService;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -64,11 +67,20 @@ public class PlaceDiscovery {
                 String cached = redis.opsForValue().get(key);
                 if (UNAVAILABLE.equals(cached)) return fallback();
                 if (cached != null) {
-                    return new Found(json.readValue(cached, new TypeReference<List<Place>>() {}), OsmPlacesClient.SOURCE, null);
+                    List<Place> parsed = sanitizePlaces(json.readValue(cached, new TypeReference<List<Place>>() {}));
+                    if (parsed != null) {
+                        return new Found(parsed, OsmPlacesClient.SOURCE, null);
+                    }
+                    // Xóa cache lỗi cấu trúc để tránh lặp lại dữ liệu hỏng.
+                    redis.delete(key);
                 }
                 List<Place> places;
                 try {
-                    places = osm.search(interest);
+                    places = sanitizePlaces(osm.search(interest));
+                    if (places == null) {
+                        redis.opsForValue().set(key, UNAVAILABLE, Duration.ofMinutes(1));
+                        return fallback();
+                    }
                 } catch (OsmPlacesClient.Unavailable ex) {
                     redis.opsForValue().set(key, UNAVAILABLE, Duration.ofMinutes(1));
                     return fallback();
@@ -94,6 +106,28 @@ public class PlaceDiscovery {
             throw new AppException(ErrorCode.EXTERNAL_SERVICE_UNAVAILABLE, "Không thể tải địa điểm từ OpenStreetMap. Vui lòng thử lại sau.");
         }
         return catalog("Nguồn OpenStreetMap tạm thời không khả dụng. Đang dùng Danh mục mẫu GROUPSYNC.");
+    }
+
+    private static List<Place> sanitizePlaces(List<Place> raw) {
+        if (raw == null) return null;
+        Map<String, Place> clean = new LinkedHashMap<>();
+        for (Place p : raw) {
+            if (p == null || p.id() == null || p.id().isBlank() || p.name() == null || p.name().isBlank()
+                    || p.category() == null || p.category().isBlank()) {
+                continue;
+            }
+            if (p.distanceKm() != null && (!Double.isFinite(p.distanceKm()) || p.distanceKm() < 0)) {
+                continue;
+            }
+            if (p.estimatedCostVnd() != null && (p.estimatedCostVnd() < 0 || p.estimatedCostVnd() > BudgetService.MAX_VND)) {
+                continue;
+            }
+            clean.putIfAbsent(p.id().strip(), new Place(
+                    p.id().strip(), p.name().strip(), p.category().strip(),
+                    p.address() == null ? "" : p.address().strip(),
+                    p.distanceKm(), p.estimatedCostVnd(), p.indoor(), p.openHours()));
+        }
+        return List.copyOf(clean.values());
     }
 
     private static Found catalog(String notice) {

@@ -4,6 +4,7 @@ import static com.groupsync.integration.ai.AiFailure.Reason.AI_INVALID_RESPONSE;
 import static com.groupsync.integration.ai.AiFailure.Reason.AI_QUOTA_EXCEEDED;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.groupsync.config.AppProperties;
 import com.groupsync.exception.AppException;
 import com.groupsync.exception.ErrorCode;
@@ -20,9 +21,11 @@ import com.groupsync.modules.admin.entity.AiUsageLogEntity;
 import com.groupsync.modules.admin.entity.AiUsageLogEntity.FeatureType;
 import com.groupsync.modules.admin.entity.AiUsageLogEntity.Provider;
 import com.groupsync.modules.admin.repository.AiUsageLogRepository;
+import com.groupsync.modules.budget.BudgetService;
 import com.groupsync.modules.user.repository.UserRepository;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
@@ -73,6 +76,7 @@ public class RecommendationService {
     }
 
     public Result search(Long userId, Search request) {
+        validateCoordinates(request.latitude(), request.longitude());
         String interest = normalizeInterest(request.interest());
         var found = discovery.search(interest);
         double radius = request.maxDistanceKm() == null ? OsmPlacesClient.RADIUS_KM : request.maxDistanceKm().doubleValue();
@@ -203,8 +207,38 @@ public class RecommendationService {
         }
     }
 
-    public record Search(@Size(max = 32) String interest, @DecimalMin("0") @DecimalMax("10") BigDecimal maxDistanceKm,
-                         @PositiveOrZero Long maxBudgetVnd) {}
+    private static final double DEFAULT_LATITUDE = 21.0287;
+    private static final double DEFAULT_LONGITUDE = 105.8523;
+    private static final double DEFAULT_COORD_TOLERANCE = 0.001;
+
+    private static void validateCoordinates(Double latitude, Double longitude) {
+        if (latitude == null && longitude == null) return;
+        if (latitude == null || longitude == null) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Cần cung cấp đầy đủ cả vĩ độ và kinh độ.");
+        }
+        if (!Double.isFinite(latitude) || !Double.isFinite(longitude)
+                || latitude < -90.0 || latitude > 90.0
+                || longitude < -180.0 || longitude > 180.0) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Tọa độ không hợp lệ (vĩ độ trong [-90, 90], kinh độ trong [-180, 180]).");
+        }
+        // Bản MVP chỉ tìm địa điểm quanh Hồ Hoàn Kiếm, Hà Nội; từ chối tường minh tọa độ tùy chỉnh thay vì âm thầm bỏ qua.
+        if (Math.abs(latitude - DEFAULT_LATITUDE) > DEFAULT_COORD_TOLERANCE
+                || Math.abs(longitude - DEFAULT_LONGITUDE) > DEFAULT_COORD_TOLERANCE) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR,
+                    "Khám phá bản MVP hiện chỉ hỗ trợ tìm kiếm quanh Hồ Hoàn Kiếm, Hà Nội (21.0287, 105.8523); chưa hỗ trợ tọa độ tùy chỉnh.");
+        }
+    }
+
+    public record Search(@Size(max = 32) String interest,
+                         @DecimalMin(value = "0", inclusive = false) @DecimalMax("10") BigDecimal maxDistanceKm,
+                         @JsonDeserialize(using = BudgetService.WholeNumber.class)
+                         @PositiveOrZero @Max(BudgetService.MAX_VND) Long maxBudgetVnd,
+                         Double latitude,
+                         Double longitude) {
+        public Search(String interest, BigDecimal maxDistanceKm, Long maxBudgetVnd) {
+            this(interest, maxDistanceKm, maxBudgetVnd, null, null);
+        }
+    }
 
     public record Suggestion(String id, String name, String category, String address, Double distanceKm,
                              Long estimatedCostVnd, boolean costIsEstimated, int score, String dataSource,

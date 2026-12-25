@@ -20,7 +20,9 @@ import { ROUTES } from '@/constants/routes';
 import { groupsApi } from '@/services/endpoints/groups.api';
 import { itinerariesApi } from '@/services/endpoints/itineraries.api';
 import { formatVnd } from '@/utils/format';
+import { itineraryInstant } from '@/utils/itineraryTime';
 
+const WORKSPACE_TZ = 'Asia/Ho_Chi_Minh';
 const INTEREST_TAGS = ['Cà phê', 'Ẩm thực', 'Nghệ thuật', 'Workshop', 'Ngoài trời', 'Chụp ảnh'];
 const TIME_SLOTS = {
   day: { label: 'Cả ngày (08:30 – 17:30)', windowStart: '08:30', windowEnd: '17:30' },
@@ -28,6 +30,20 @@ const TIME_SLOTS = {
   afternoon: { label: 'Buổi chiều (13:30 – 18:00)', windowStart: '13:30', windowEnd: '18:00' },
   evening: { label: 'Buổi tối (18:00 – 22:00)', windowStart: '18:00', windowEnd: '22:00' },
 } as const;
+
+function vnDateStr(ms: number) {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: WORKSPACE_TZ }).format(new Date(ms));
+}
+
+function defaultPlanSchedule(nowMs = Date.now()): { date: string; slot: keyof typeof TIME_SLOTS } {
+  const today = vnDateStr(nowMs);
+  for (const key of ['day', 'afternoon', 'evening'] as const) {
+    if (Date.parse(itineraryInstant(today, TIME_SLOTS[key].windowStart)) > nowMs) {
+      return { date: today, slot: key };
+    }
+  }
+  return { date: vnDateStr(nowMs + 86_400_000), slot: 'day' };
+}
 
 const BUDGET_PRESETS = ['500000', '1000000', '1500000', '2000000'];
 
@@ -60,15 +76,18 @@ export function ItineraryNewPage() {
   const toast = useToast();
   const queryClient = useQueryClient();
 
+  const initialSchedule = useRef(defaultPlanSchedule());
   const [title, setTitle] = useState('');
   const [memberCount, setMemberCount] = useState('4');
   const [destination, setDestination] = useState('Hà Nội');
-  const [planDate, setPlanDate] = useState(() => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date()));
-  const [timeSlot, setTimeSlot] = useState<keyof typeof TIME_SLOTS>('day');
+  const [planDate, setPlanDate] = useState(() => initialSchedule.current.date);
+  const [timeSlot, setTimeSlot] = useState<keyof typeof TIME_SLOTS>(() => initialSchedule.current.slot);
+  const slotTouched = useRef(false);
   const [groupId, setGroupId] = useState('');
   const [budgetLimit, setBudgetLimit] = useState('1200000');
   const [selectedTags, setSelectedTags] = useState<string[]>(['Cà phê', 'Ẩm thực']);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [cancelOpen, setCancelOpen] = useState(false);
   const [pendingPreset, setPendingPreset] = useState<(typeof CONTEXT_PRESETS)[number] | null>(null);
   const formValues = JSON.stringify([title, memberCount, destination, planDate, timeSlot, groupId, budgetLimit, selectedTags]);
@@ -113,27 +132,86 @@ export function ItineraryNewPage() {
     else setPendingPreset(preset);
   }
 
+  function clearFieldError(field: string) {
+    setError('');
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  }
+
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (generating.current) return;
-    if (title.trim().length < 3) {
-      setError('Vui lòng nhập tên kế hoạch tối thiểu 3 ký tự.');
-      return;
+    if (generating.current || generateMutation.isPending) return;
+
+    const nowMs = Date.now();
+    const todayInVn = vnDateStr(nowMs);
+    const nextErrors: Record<string, string> = {};
+    const focusOrder: Array<[string, string]> = [];
+    const addErr = (key: string, id: string, msg: string) => {
+      if (!nextErrors[key]) {
+        nextErrors[key] = msg;
+        focusOrder.push([key, id]);
+      }
+    };
+
+    const trimmedTitle = title.trim();
+    if (trimmedTitle.length < 3) {
+      addErr('title', 'itinerary-title', 'Vui lòng nhập tên kế hoạch tối thiểu 3 ký tự.');
+    } else if (trimmedTitle.length > 200) {
+      addErr('title', 'itinerary-title', 'Tên kế hoạch tối đa 200 ký tự.');
     }
-    if (budgetLimit && (!/^\d+$/.test(budgetLimit) || !Number.isSafeInteger(Number(budgetLimit)))) {
-      setError('Ngân sách phải là số nguyên từ 0 đến 9.007.199.254.740.991 đồng.');
-      return;
+
+    const trimmedMembers = memberCount.trim();
+    if (!/^\d+$/.test(trimmedMembers) || Number(trimmedMembers) < 1 || Number(trimmedMembers) > 32767) {
+      addErr('memberCount', 'itinerary-members', 'Số lượng thành viên phải là số nguyên từ 1 đến 32.767.');
     }
-    setError('');
+
+    const trimmedDest = destination.trim();
+    if (!trimmedDest) {
+      addErr('destination', 'itinerary-destination', 'Vui lòng nhập điểm đến hoặc khu vực.');
+    } else if (trimmedDest.length > 200) {
+      addErr('destination', 'itinerary-destination', 'Điểm đến tối đa 200 ký tự.');
+    }
+
     const { windowStart, windowEnd } = TIME_SLOTS[timeSlot];
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(planDate) || Number.isNaN(Date.parse(itineraryInstant(planDate, '00:00')))) {
+      addErr('planDate', 'itinerary-date', 'Vui lòng chọn ngày thực hiện hợp lệ.');
+    } else if (planDate < todayInVn) {
+      addErr('planDate', 'itinerary-date', 'Không thể tạo lịch trình cho ngày trong quá khứ.');
+    } else {
+      const windowStartMs = Date.parse(itineraryInstant(planDate, windowStart));
+      if (windowStartMs <= nowMs) {
+        addErr('timeSlot', 'itinerary-window',
+          'Khung giờ bắt đầu đã trôi qua hoặc trùng hiện tại. Vui lòng chọn khung giờ muộn hơn hoặc chọn ngày khác.');
+      }
+    }
+
+    const trimmedBudget = budgetLimit.trim();
+    if (trimmedBudget !== '' && (!/^\d+$/.test(trimmedBudget) || !Number.isSafeInteger(Number(trimmedBudget)))) {
+      addErr('budgetLimit', 'itinerary-budget', 'Ngân sách phải là số nguyên từ 0 đến 9.007.199.254.740.991 đồng.');
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      const first = focusOrder[0];
+      setError(first ? nextErrors[first[0]] : 'Vui lòng kiểm tra lại thông tin kế hoạch.');
+      if (first) document.getElementById(first[1])?.focus();
+      return;
+    }
+
+    setFieldErrors({});
+    setError('');
     generating.current = true;
     generateMutation.mutate({
-      title: title.trim(),
-      destination: destination.trim(),
+      title: trimmedTitle,
+      destination: trimmedDest,
       planDate,
       groupId: groupId ? Number(groupId) : undefined,
-      budgetLimit: budgetLimit === '' ? undefined : Number(budgetLimit),
-      participantCount: Number(memberCount),
+      budgetLimit: trimmedBudget === '' ? undefined : Number(trimmedBudget),
+      participantCount: Number(trimmedMembers),
       windowStart,
       windowEnd,
       interests: selectedTags,
@@ -199,7 +277,7 @@ export function ItineraryNewPage() {
       </div>
 
       <Card>
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form noValidate onSubmit={handleSubmit} className="space-y-4">
           {groupError && <Alert tone="danger">Không thể tải nhóm. Vui lòng tải lại trang trước khi tạo kế hoạch nhóm.</Alert>}
           {error && <Alert tone="danger">{error}</Alert>}
 
@@ -220,17 +298,20 @@ export function ItineraryNewPage() {
             />
           )}
 
-          <FormField label="Tên kế hoạch" required>
+          <FormField label="Tên kế hoạch" htmlFor="itinerary-title" required error={fieldErrors.title}>
             <Input
+              id="itinerary-title"
+              maxLength={200}
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => { setTitle(e.target.value); clearFieldError('title'); }}
               placeholder="Ví dụ: Dạo phố & cà phê cuối tuần cùng nhóm"
             />
           </FormField>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <FormField label="Gắn với nhóm">
+            <FormField label="Gắn với nhóm" htmlFor="itinerary-group">
               <Select
+                id="itinerary-group"
                 value={groupId}
                 onChange={(e) => setGroupId(e.target.value)}
                 options={[
@@ -239,44 +320,71 @@ export function ItineraryNewPage() {
                 ]}
               />
             </FormField>
-            <FormField label="Số lượng thành viên">
+            <FormField label="Số lượng thành viên" htmlFor="itinerary-members" required error={fieldErrors.memberCount}>
               <Input
-                type="number"
-                min={1}
-                max={30}
+                id="itinerary-members"
+                inputMode="numeric"
                 value={memberCount}
-                onChange={(e) => setMemberCount(e.target.value)}
+                onChange={(e) => { setMemberCount(e.target.value); clearFieldError('memberCount'); }}
               />
             </FormField>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-3">
-            <FormField label="Điểm đến / Khu vực" required>
+            <FormField label="Điểm đến / Khu vực" htmlFor="itinerary-destination" required error={fieldErrors.destination}>
               <Input
+                id="itinerary-destination"
+                maxLength={200}
                 value={destination}
-                onChange={(e) => setDestination(e.target.value)}
+                onChange={(e) => { setDestination(e.target.value); clearFieldError('destination'); }}
                 placeholder="Hà Nội, Đà Nẵng..."
               />
             </FormField>
-            <FormField label="Ngày thực hiện" required>
-              <Input type="date" required value={planDate} onChange={(e) => setPlanDate(e.target.value)} />
+            <FormField label="Ngày thực hiện" htmlFor="itinerary-date" required error={fieldErrors.planDate}>
+              <Input
+                id="itinerary-date"
+                type="date"
+                min={vnDateStr(Date.now())}
+                required
+                value={planDate}
+                onChange={(e) => {
+                  const nextDate = e.target.value;
+                  setPlanDate(nextDate);
+                  clearFieldError('planDate');
+                  clearFieldError('timeSlot');
+                  if (!slotTouched.current && nextDate) {
+                    const today = vnDateStr(Date.now());
+                    if (nextDate > today) {
+                      setTimeSlot('day');
+                    } else if (nextDate === today) {
+                      const nextSlot = defaultPlanSchedule().slot;
+                      setTimeSlot(nextSlot);
+                    }
+                  }
+                }}
+              />
             </FormField>
-            <FormField label="Khung thời gian" htmlFor="itinerary-window">
+            <FormField label="Khung thời gian" htmlFor="itinerary-window" error={fieldErrors.timeSlot}>
               <Select
                 id="itinerary-window"
                 value={timeSlot}
-                onChange={(e) => setTimeSlot(e.target.value as keyof typeof TIME_SLOTS)}
+                onChange={(e) => {
+                  slotTouched.current = true;
+                  setTimeSlot(e.target.value as keyof typeof TIME_SLOTS);
+                  clearFieldError('timeSlot');
+                }}
                 options={Object.entries(TIME_SLOTS).map(([value, slot]) => ({ value, label: slot.label }))}
               />
             </FormField>
           </div>
 
-          <FormField label="Ngân sách tối đa (VND)">
+          <FormField label="Ngân sách tối đa (VND)" htmlFor="itinerary-budget" error={fieldErrors.budgetLimit}>
             <div className="space-y-2">
               <Input
+                id="itinerary-budget"
                 inputMode="numeric"
                 value={budgetLimit}
-                onChange={(e) => setBudgetLimit(e.target.value)}
+                onChange={(e) => { setBudgetLimit(e.target.value); clearFieldError('budgetLimit'); }}
               />
               <div className="flex flex-wrap gap-1.5">
                 {BUDGET_PRESETS.map((val) => (

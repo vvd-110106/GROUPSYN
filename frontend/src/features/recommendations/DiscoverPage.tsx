@@ -17,7 +17,7 @@ import {
   Utensils,
   Wallet,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AiRecommendationBanner, AiStatePanel } from '@/components/ai';
 import { ImageGalleryLightbox } from '@/components/media/ImageGalleryLightbox';
@@ -106,6 +106,8 @@ export function DiscoverPage() {
   const [addModalPlace, setAddModalPlace] = useState<PlaceRecommendationDto | null>(null);
   const [targetItineraryId, setTargetItineraryId] = useState('');
   const [manualCost, setManualCost] = useState('');
+  const [manualCostError, setManualCostError] = useState('');
+  const addInFlightRef = useRef(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState(0);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -128,23 +130,42 @@ export function DiscoverPage() {
     queryKey: ['itineraries'],
     queryFn: itinerariesApi.list,
   });
-  const targetItinerary = itineraries.find((plan) => String(plan.id) === targetItineraryId) ?? itineraries[0];
+  const editableItineraries = useMemo(
+    () => itineraries.filter((plan) => plan.status !== 'COMPLETED' && plan.status !== 'CANCELLED'),
+    [itineraries],
+  );
+  const targetItinerary = editableItineraries.find((plan) => String(plan.id) === targetItineraryId) ?? editableItineraries[0];
 
   function openAddPlace(place: PlaceRecommendationDto) {
     setManualCost('');
+    setManualCostError('');
+    addToItinerary.reset();
     setAddModalPlace(place);
   }
 
   const addToItinerary = useMutation({
     mutationFn: (place: PlaceRecommendationDto) => {
-      if (!targetItinerary) throw new Error('Vui lòng chọn một lịch trình.');
-      const cost = place.estimatedCostVnd ?? Number(manualCost);
-      if ((place.estimatedCostVnd == null && !manualCost) || !Number.isSafeInteger(cost) || cost < 0) {
-        throw new Error('Vui lòng nhập chi phí dự kiến bằng VND.');
+      if (!targetItinerary) throw new Error('Vui lòng chọn một lịch trình đang hoạt động.');
+      const trimmedCost = manualCost.trim();
+      let cost: number;
+      if (place.estimatedCostVnd != null) {
+        cost = place.estimatedCostVnd;
+      } else {
+        if (!trimmedCost || !/^\d+$/.test(trimmedCost) || !Number.isSafeInteger(Number(trimmedCost))) {
+          throw new Error('Vui lòng nhập chi phí dự kiến là số nguyên từ 0 đến 9.007.199.254.740.991 đồng.');
+        }
+        cost = Number(trimmedCost);
+      }
+      if (!Number.isSafeInteger(cost) || cost < 0) {
+        throw new Error('Chi phí dự kiến không hợp lệ.');
       }
       const dayStart = Date.parse(itineraryInstant(targetItinerary.planDate, '00:00'));
-      const start = Math.max(Date.parse(itineraryInstant(targetItinerary.planDate, '09:00')),
-        ...targetItinerary.items.map((item) => Date.parse(item.endTimeUtc)));
+      const nextQuarterHour = Math.ceil((Date.now() + 60_000) / (15 * 60_000)) * (15 * 60_000);
+      const start = Math.max(
+        Date.parse(itineraryInstant(targetItinerary.planDate, '09:00')),
+        nextQuarterHour,
+        ...targetItinerary.items.map((item) => Date.parse(item.endTimeUtc)),
+      );
       const end = start + 60 * 60_000;
       if (end > dayStart + 86_400_000) throw new Error('Ngày này không còn đủ 60 phút sau hoạt động cuối.');
       const media = resolvePlaceMedia(place);
@@ -170,6 +191,12 @@ export function DiscoverPage() {
       setAddModalPlace(null);
       setSelectedPlace(null);
       navigate(`/app/itineraries/${saved.id}`);
+    },
+    onError: (err) => {
+      setManualCostError(err.message);
+    },
+    onSettled: () => {
+      addInFlightRef.current = false;
     },
   });
 
@@ -545,30 +572,47 @@ export function DiscoverPage() {
 
       <ConfirmDialog
         open={Boolean(addModalPlace)}
-        onClose={() => setAddModalPlace(null)}
+        onClose={() => { if (!addToItinerary.isPending) { setManualCostError(''); setAddModalPlace(null); } }}
         title={`Thêm “${addModalPlace?.name ?? ''}” vào lịch trình`}
         description="Chọn lịch trình. Hoạt động mới kéo dài 60 phút sau mục cuối cùng và bạn có thể sửa giờ sau khi thêm."
         formValues={[targetItineraryId, manualCost]}
         confirmLabel="Thêm vào lịch trình"
         variant="primary"
-        confirmDisabled={!targetItinerary || (addModalPlace?.estimatedCostVnd == null && !manualCost)}
-        onConfirm={async () => { if (addModalPlace) await addToItinerary.mutateAsync(addModalPlace); }}
+        confirmDisabled={!targetItinerary || addToItinerary.isPending}
+        onConfirm={async () => {
+          if (!addModalPlace || addInFlightRef.current || addToItinerary.isPending) return;
+          if (addModalPlace.estimatedCostVnd == null) {
+            const trimmed = manualCost.trim();
+            if (!trimmed || !/^\d+$/.test(trimmed) || !Number.isSafeInteger(Number(trimmed))) {
+              const message = 'Vui lòng nhập chi phí dự kiến là số nguyên từ 0 đến 9.007.199.254.740.991 đồng.';
+              setManualCostError(message);
+              document.getElementById('discover-place-cost')?.focus();
+              throw new Error(message);
+            }
+          }
+          setManualCostError('');
+          addInFlightRef.current = true;
+          await addToItinerary.mutateAsync(addModalPlace);
+        }}
       >
         {addModalPlace && (
           <div className="space-y-4">
             {addModalPlace.estimatedCostVnd == null && (
-              <FormField label="Chi phí dự kiến (VND)" htmlFor="discover-place-cost" required>
-                <Input id="discover-place-cost" type="number" min={0} step={1} value={manualCost}
-                  onChange={(e) => setManualCost(e.target.value)} />
+              <FormField label="Chi phí dự kiến (VND)" htmlFor="discover-place-cost" required error={manualCostError || undefined}>
+                <Input id="discover-place-cost" inputMode="numeric" value={manualCost}
+                  placeholder="Nhập 0 nếu miễn phí"
+                  onChange={(e) => { setManualCost(e.target.value); setManualCostError(''); }} />
               </FormField>
             )}
-            {!targetItinerary && <Alert tone="info">Bạn cần tạo một lịch trình trước khi thêm địa điểm.</Alert>}
+            {!targetItinerary && (
+              <Alert tone="info">Bạn cần có một lịch trình ở trạng thái bản nháp hoặc đã xác nhận trước khi thêm địa điểm.</Alert>
+            )}
             <FormField label="Lịch trình đích" htmlFor="discover-target-plan">
               <Select
                 id="discover-target-plan"
                 value={targetItinerary ? String(targetItinerary.id) : ''}
                 onChange={(e) => setTargetItineraryId(e.target.value)}
-                options={itineraries.map((i) => ({ value: String(i.id), label: i.title }))}
+                options={editableItineraries.map((i) => ({ value: String(i.id), label: i.title }))}
               />
             </FormField>
           </div>

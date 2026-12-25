@@ -31,7 +31,9 @@ final class ItineraryData {
     record Update(@Size(max = 200) String title, @Size(max = 200) String destination, Status status) {}
 
     record Activity(@Size(max = 200) String title, @Size(max = 200) String placeName, @Size(max = 300) String address,
-                    Instant startTimeUtc, Instant endTimeUtc, @PositiveOrZero Long estimatedCost, Boolean costIsEstimated,
+                    Instant startTimeUtc, Instant endTimeUtc,
+                    @JsonDeserialize(using = BudgetService.WholeNumber.class)
+                    @PositiveOrZero @Max(BudgetService.MAX_VND) Long estimatedCost, Boolean costIsEstimated,
                     @Size(max = 100) String dataSource, @Size(max = 4000) String notes) {}
 
     record Reorder(@NotNull @Size(max = 60) List<@NotNull @Positive Long> itemIds) {}

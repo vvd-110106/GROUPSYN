@@ -86,6 +86,8 @@ export function ItineraryDetailPage() {
   const [editStart, setEditStart] = useState('09:00');
   const [editEnd, setEditEnd] = useState('10:30');
   const [editCost, setEditCost] = useState('0');
+  const [editErrors, setEditErrors] = useState<Record<string, string>>({});
+  const editSubmitting = useRef(false);
 
   const [budgetItemOpen, setBudgetItemOpen] = useState(false);
   const [budgetSettingsOpen, setBudgetSettingsOpen] = useState(false);
@@ -194,6 +196,7 @@ export function ItineraryDetailPage() {
       toast.success('Đã cập nhật hoạt động.');
       setEditItem(null);
     },
+    onSettled: () => { editSubmitting.current = false; },
   });
 
   const confirmPlan = useMutation({
@@ -228,6 +231,8 @@ export function ItineraryDetailPage() {
   });
   const timelineBusy = lockMutation.isPending || regenMutation.isPending || reorderMutation.isPending
     || updateItemMutation.isPending || removeItemMutation.isPending || confirmPlan.isPending;
+  const timelineReadOnly = itinerary?.status === 'COMPLETED' || itinerary?.status === 'CANCELLED';
+  const budgetReadOnly = itinerary?.status === 'CANCELLED';
   const unlockedCount = itinerary?.items.filter((item) => !item.locked).length ?? 0;
 
   async function displayBudget(updated: BudgetSummaryDto) {
@@ -328,6 +333,7 @@ export function ItineraryDetailPage() {
 
   function openEditActivity(item: ItineraryItemDto) {
     updateItemMutation.reset();
+    setEditErrors({});
     setEditItem(item);
     setEditTitle(item.title);
     setEditPlace(item.placeName || '');
@@ -413,9 +419,17 @@ export function ItineraryDetailPage() {
                 <h1 className="gs-page-title">
                   {itinerary?.title || 'Chi tiết lịch trình'}
                 </h1>
-                {realPlan && <Badge tone={itinerary?.status === 'CONFIRMED' ? 'success' : 'warning'}>
-                  {itinerary?.status === 'CONFIRMED' ? 'Đã xác nhận' : 'Bản nháp'}
-                </Badge>}
+                {realPlan && (
+                  <Badge tone={
+                    itinerary?.status === 'CONFIRMED' ? 'success'
+                      : itinerary?.status === 'COMPLETED' ? 'primary'
+                        : itinerary?.status === 'CANCELLED' ? 'neutral' : 'warning'
+                  }>
+                    {itinerary?.status === 'CONFIRMED' ? 'Đã xác nhận'
+                      : itinerary?.status === 'COMPLETED' ? 'Đã hoàn thành'
+                        : itinerary?.status === 'CANCELLED' ? 'Đã hủy' : 'Bản nháp'}
+                  </Badge>
+                )}
               </div>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-200 sm:text-sm">
                 <span className="inline-flex items-center gap-1">
@@ -474,7 +488,7 @@ export function ItineraryDetailPage() {
               <p className="text-xs text-[var(--color-text-secondary)]">
                 Giờ Việt Nam. Khoảng trống giữa hai hoạt động chưa tính thời gian di chuyển.
               </p>
-              {realPlan && (
+              {realPlan && !timelineReadOnly && (
                 <Button variant="ai" size="sm" loading={regenMutation.isPending}
                   disabled={timelineBusy || unlockedCount === 0} onClick={() => setReplanOpen(true)}>
                   <RefreshCw className="h-4 w-4" />
@@ -482,6 +496,13 @@ export function ItineraryDetailPage() {
                 </Button>
               )}
             </div>
+            {timelineReadOnly && (
+              <Alert tone="info">
+                {itinerary.status === 'COMPLETED'
+                  ? 'Lịch trình đã hoàn thành nên không thể thay đổi danh sách hoạt động. Bạn vẫn có thể ghi nhận chi tiêu thực tế ở tab Ngân sách.'
+                  : 'Lịch trình đã hủy nên hoạt động và ngân sách được giữ lại ở chế độ chỉ xem.'}
+              </Alert>
+            )}
 
             {demoExtras && (budget?.overBudget || (weather && weather.rainProbability >= 50)) && (
               <AiInsightCard
@@ -530,7 +551,7 @@ export function ItineraryDetailPage() {
                         <div
                           role="region"
                           aria-label={item.title}
-                          draggable={!timelineBusy}
+                          draggable={!timelineBusy && !timelineReadOnly}
                           onDragStart={() => setDragId(item.id)}
                           onDragOver={(e) => e.preventDefault()}
                           onDrop={() => handleDrop(item.id)}
@@ -583,16 +604,16 @@ export function ItineraryDetailPage() {
                                 <button
                                   type="button"
                                   aria-label="Sửa hoạt động"
-                                  disabled={timelineBusy || item.locked}
-                                  onClick={() => openEditActivity(item)}
-                                  className="rounded-lg p-1.5 hover:bg-[var(--color-bg-elevated)]"
+                                  disabled={timelineBusy || timelineReadOnly || item.locked}
+                                  onClick={() => { setEditErrors({}); openEditActivity(item); }}
+                                  className="rounded-lg p-1.5 hover:bg-[var(--color-bg-elevated)] disabled:opacity-30"
                                 >
                                   <Pencil className="h-3.5 w-3.5" />
                                 </button>
                                 <button
                                   type="button"
                                   aria-label="Lên trên"
-                                  disabled={timelineBusy || idx === 0}
+                                  disabled={timelineBusy || timelineReadOnly || idx === 0}
                                   onClick={() => moveItem(idx, -1)}
                                   className="rounded-lg p-1.5 hover:bg-[var(--color-bg-elevated)] disabled:opacity-30"
                                 >
@@ -601,7 +622,7 @@ export function ItineraryDetailPage() {
                                 <button
                                   type="button"
                                   aria-label="Xuống dưới"
-                                  disabled={timelineBusy || idx === itinerary.items.length - 1}
+                                  disabled={timelineBusy || timelineReadOnly || idx === itinerary.items.length - 1}
                                   onClick={() => moveItem(idx, 1)}
                                   className="rounded-lg p-1.5 hover:bg-[var(--color-bg-elevated)] disabled:opacity-30"
                                 >
@@ -610,9 +631,9 @@ export function ItineraryDetailPage() {
                                 <button
                                   type="button"
                                   aria-label={item.locked ? 'Mở khóa' : 'Khóa hoạt động'}
-                                  disabled={timelineBusy}
+                                  disabled={timelineBusy || timelineReadOnly}
                                   onClick={() => lockMutation.mutate({ itemId: item.id, locked: !item.locked })}
-                                  className={`min-h-9 min-w-9 rounded-lg p-2.5 transition ${
+                                  className={`min-h-9 min-w-9 rounded-lg p-2.5 transition disabled:opacity-30 ${
                                     item.locked
                                       ? 'bg-[var(--color-brand-action)] text-white'
                                       : 'hover:bg-[var(--color-bg-elevated)]'
@@ -623,9 +644,9 @@ export function ItineraryDetailPage() {
                                 <button
                                   type="button"
                                   aria-label="Xóa hoạt động"
-                                  disabled={timelineBusy || item.locked}
+                                  disabled={timelineBusy || timelineReadOnly || item.locked}
                                   onClick={() => setRemoveActivity(item)}
-                                  className="rounded-lg p-1.5 text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
+                                  className="rounded-lg p-1.5 text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] disabled:opacity-30"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
@@ -701,17 +722,27 @@ export function ItineraryDetailPage() {
         <div className="min-w-0 space-y-5 wrap-anywhere">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-semibold">Ngân sách kế hoạch</h2>
-            <Button variant="secondary" size="sm" onClick={() => {
-              updateBudgetSettings.reset();
-              setValidateBudget(false);
-              setBLimit(String(budget.budgetLimit));
-              setBCount(String(budget.participantCount));
-              setBudgetSettingsOpen(true);
-            }}>Thiết lập ngân sách</Button>
+            {!budgetReadOnly && (
+              <Button variant="secondary" size="sm" onClick={() => {
+                updateBudgetSettings.reset();
+                setValidateBudget(false);
+                setBLimit(String(budget.budgetLimit));
+                setBCount(String(budget.participantCount));
+                setBudgetSettingsOpen(true);
+              }}>Thiết lập ngân sách</Button>
+            )}
           </div>
+          {budgetReadOnly && (
+            <Alert tone="info">Lịch trình đã hủy nên ngân sách và các khoản chi đã phát sinh được giữ ở chế độ chỉ xem.</Alert>
+          )}
           {budget.overBudget && (
             <Alert variant="warning">
               Tổng dự kiến đang vượt hạn mức ngân sách {formatVnd(budget.excessVnd ?? 0)}.
+            </Alert>
+          )}
+          {budget.actualOverBudget && (
+            <Alert tone="danger">
+              Tổng chi tiêu thực tế đã vượt hạn mức ngân sách {formatVnd(budget.actualExcessVnd ?? Math.max(0, budget.totalActual - budget.budgetLimit))}.
             </Alert>
           )}
           {(budget.missingEstimateCount ?? 0) > 0 && (
@@ -774,9 +805,20 @@ export function ItineraryDetailPage() {
             </Card>
             <Card>
               <p className="text-xs text-[var(--color-text-secondary)]">Đã thực chi</p>
-              <p className="mt-1 text-xl font-bold text-[var(--color-success)] tabular-nums">
+              <p className={`mt-1 text-xl font-bold tabular-nums ${
+                budget.actualOverBudget ? 'text-[var(--color-danger)]' : 'text-[var(--color-success)]'
+              }`}>
                 {formatVnd(budget.totalActual)}
               </p>
+              {budget.actualOverBudget ? (
+                <p className="mt-1 text-xs text-[var(--color-danger)] tabular-nums">
+                  Vượt thực chi {formatVnd(budget.actualExcessVnd ?? Math.max(0, budget.totalActual - budget.budgetLimit))}
+                </p>
+              ) : budget.budgetLimit > 0 && (
+                <p className="mt-1 text-xs text-[var(--color-text-secondary)] tabular-nums">
+                  Còn lại theo thực chi: {formatVnd(budget.actualRemainingVnd ?? Math.max(0, budget.budgetLimit - budget.totalActual))}
+                </p>
+              )}
             </Card>
           </div>
 
@@ -858,10 +900,12 @@ export function ItineraryDetailPage() {
             <Card className="space-y-4 lg:col-span-7">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-base font-semibold">Khoản chi</h2>
-                <Button size="sm" onClick={() => openBudgetItem()}>
-                  <Plus className="h-4 w-4" />
-                  Thêm khoản chi
-                </Button>
+                {!budgetReadOnly && (
+                  <Button size="sm" onClick={() => openBudgetItem()}>
+                    <Plus className="h-4 w-4" />
+                    Thêm khoản chi
+                  </Button>
+                )}
               </div>
               {budget.items.length === 0 ? <p className="text-sm">Chưa có khoản chi.</p> : (
                 <PaginatedList key={id} items={budget.items} pageSize={8} label="Phân trang khoản chi">
@@ -887,20 +931,22 @@ export function ItineraryDetailPage() {
                                 </span>
                                 {item.actualAmount != null && <span className="text-sm tabular-nums">Thực chi {formatVnd(item.actualAmount)}</span>}
                               </div>
-                              <div className="col-start-2 row-span-2 row-start-1 flex items-center gap-1 sm:col-start-3 sm:row-span-1">
-                                <button type="button" aria-label="Sửa khoản chi" onClick={() => openBudgetItem(item)}
-                                  className="rounded-lg p-3 hover:bg-[var(--color-bg-elevated)]">
-                                  <Pencil className="h-4 w-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label="Xóa khoản chi"
-                                  onClick={() => setRemoveExpense(item)}
-                                  className="rounded-lg p-3 text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </button>
-                              </div>
+                              {!budgetReadOnly && (
+                                <div className="col-start-2 row-span-2 row-start-1 flex items-center gap-1 sm:col-start-3 sm:row-span-1">
+                                  <button type="button" aria-label="Sửa khoản chi" onClick={() => openBudgetItem(item)}
+                                    className="rounded-lg p-3 hover:bg-[var(--color-bg-elevated)]">
+                                    <Pencil className="h-4 w-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label="Xóa khoản chi"
+                                    onClick={() => setRemoveExpense(item)}
+                                    className="rounded-lg p-3 text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                  </button>
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -1126,41 +1172,87 @@ export function ItineraryDetailPage() {
       >
         {editItem && itinerary && (
           <form
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
+              if (editSubmitting.current || updateItemMutation.isPending) return;
+              const nextErrors: Record<string, string> = {};
+              let firstFocus = '';
+              const trimmedTitle = editTitle.trim();
+              if (!trimmedTitle || trimmedTitle.length > 200) {
+                nextErrors.title = 'Vui lòng nhập tên hoạt động từ 1 đến 200 ký tự.';
+                firstFocus = firstFocus || 'edit-activity-title';
+              }
+              const trimmedCost = editCost.trim();
+              const costErr = amountError(trimmedCost);
+              if (costErr) {
+                nextErrors.cost = costErr;
+                firstFocus = firstFocus || 'edit-activity-cost';
+              }
               const start = itineraryInstant(itinerary.planDate, editStart);
-              const end = editEnd === '00:00' ? new Date(Date.parse(itineraryInstant(itinerary.planDate, '00:00')) + 86_400_000).toISOString()
+              const end = editEnd === '00:00'
+                ? new Date(Date.parse(itineraryInstant(itinerary.planDate, '00:00')) + 86_400_000).toISOString()
                 : itineraryInstant(itinerary.planDate, editEnd);
+              const startMs = Date.parse(start);
+              const endMs = Date.parse(end);
+              if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
+                nextErrors.time = 'Giờ kết thúc phải sau giờ bắt đầu.';
+                firstFocus = firstFocus || 'edit-activity-end';
+              } else {
+                const nowMs = Date.now();
+                const oldStartMs = Date.parse(editItem.startTimeUtc);
+                const oldEndMs = Date.parse(editItem.endTimeUtc);
+                const timeChanged = startMs !== oldStartMs || endMs !== oldEndMs;
+                if (timeChanged && oldStartMs <= nowMs) {
+                  nextErrors.time = 'Không thể thay đổi thời gian của hoạt động đã bắt đầu hoặc đã diễn ra.';
+                  firstFocus = firstFocus || 'edit-activity-start';
+                } else if (timeChanged && startMs <= nowMs) {
+                  nextErrors.time = 'Không thể dời hoạt động tương lai về thời điểm quá khứ hoặc hiện tại.';
+                  firstFocus = firstFocus || 'edit-activity-start';
+                }
+              }
+              if (Object.keys(nextErrors).length > 0) {
+                setEditErrors(nextErrors);
+                if (firstFocus) document.getElementById(firstFocus)?.focus();
+                return;
+              }
+              setEditErrors({});
+              editSubmitting.current = true;
               updateItemMutation.mutate({
                 itemId: editItem.id,
                 patch: {
-                  title: editTitle.trim(),
+                  title: trimmedTitle,
                   placeName: editPlace.trim(),
                   startTimeUtc: start,
                   endTimeUtc: end,
-                  estimatedCost: Number(editCost),
+                  estimatedCost: Number(trimmedCost),
                 },
               });
             }}
             className="space-y-3"
           >
             {updateItemMutation.error && <Alert tone="danger">{updateItemMutation.error.message}</Alert>}
-            <FormField label="Tên hoạt động" htmlFor="edit-activity-title" required>
-              <Input id="edit-activity-title" required value={editTitle} onChange={(e) => setEditTitle(e.target.value)} />
+            {editErrors.time && <Alert tone="danger">{editErrors.time}</Alert>}
+            <FormField label="Tên hoạt động" htmlFor="edit-activity-title" required error={editErrors.title}>
+              <Input id="edit-activity-title" maxLength={200} required value={editTitle}
+                onChange={(e) => { setEditTitle(e.target.value); setEditErrors((p) => ({ ...p, title: '' })); }} />
             </FormField>
-            <FormField label="Địa điểm">
-              <Input value={editPlace} onChange={(e) => setEditPlace(e.target.value)} />
+            <FormField label="Địa điểm" htmlFor="edit-activity-place">
+              <Input id="edit-activity-place" maxLength={200} value={editPlace} onChange={(e) => setEditPlace(e.target.value)} />
             </FormField>
             <div className="grid grid-cols-2 gap-3">
               <FormField label="Bắt đầu (giờ Việt Nam)" htmlFor="edit-activity-start" required>
-                <Input id="edit-activity-start" type="time" required value={editStart} onChange={(e) => setEditStart(e.target.value)} />
+                <Input id="edit-activity-start" type="time" required value={editStart}
+                  onChange={(e) => { setEditStart(e.target.value); setEditErrors((p) => ({ ...p, time: '' })); }} />
               </FormField>
               <FormField label="Kết thúc (giờ Việt Nam)" htmlFor="edit-activity-end" required>
-                <Input id="edit-activity-end" type="time" required value={editEnd} onChange={(e) => setEditEnd(e.target.value)} />
+                <Input id="edit-activity-end" type="time" required value={editEnd}
+                  onChange={(e) => { setEditEnd(e.target.value); setEditErrors((p) => ({ ...p, time: '' })); }} />
               </FormField>
             </div>
-            <FormField label="Chi phí dự kiến (VND)">
-              <Input type="number" min={0} step={1} required value={editCost} onChange={(e) => setEditCost(e.target.value)} />
+            <FormField label="Chi phí dự kiến (VND)" htmlFor="edit-activity-cost" required error={editErrors.cost}>
+              <Input id="edit-activity-cost" inputMode="numeric" required value={editCost}
+                onChange={(e) => { setEditCost(e.target.value); setEditErrors((p) => ({ ...p, cost: '' })); }} />
             </FormField>
             <div className="flex justify-end gap-2 pt-2">
               <ModalCancelButton />

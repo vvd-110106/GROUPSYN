@@ -139,7 +139,7 @@ public class OsmPlacesClient {
         if (!coordinates.path("lat").isNumber() || !coordinates.path("lon").isNumber()) return null;
         double lat = coordinates.path("lat").asDouble();
         double lon = coordinates.path("lon").asDouble();
-        if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+        if (!Double.isFinite(lat) || !Double.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
         double latDifference = Math.toRadians(lat - LATITUDE) / 2;
         double lonDifference = Math.toRadians(lon - LONGITUDE) / 2;
         double a = Math.pow(Math.sin(latDifference), 2) + Math.cos(Math.toRadians(LATITUDE))
@@ -150,7 +150,10 @@ public class OsmPlacesClient {
     private static Long cost(JsonNode tags, Category category) {
         if (tags.hasNonNull("charge:conditional") || tags.hasNonNull("fee:conditional")) return null;
         var charge = VND.matcher(tags.path("charge").asText(""));
-        if (charge.matches()) return Long.valueOf(charge.group(1));
+        if (charge.matches()) {
+            long parsed = Long.parseLong(charge.group(1));
+            return parsed >= 0 && parsed <= 9_007_199_254_740_991L ? parsed : null;
+        }
         // Vé vào cửa miễn phí không có nghĩa là đồ ăn và thức uống miễn phí.
         if (!Set.of("Cà phê", "Ẩm thực").contains(category.name()) && "no".equals(tags.path("fee").asText())) return 0L;
         return null;

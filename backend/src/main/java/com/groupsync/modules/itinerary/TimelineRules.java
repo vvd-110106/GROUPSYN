@@ -2,7 +2,9 @@ package com.groupsync.modules.itinerary;
 
 import com.groupsync.exception.AppException;
 import com.groupsync.exception.ErrorCode;
+import com.groupsync.modules.budget.BudgetService;
 import com.groupsync.modules.itinerary.ItineraryData.Activity;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -20,14 +22,30 @@ final class TimelineRules {
         if (date.getYear() < 1000 || date.getYear() > 9998) invalid("Ngày kế hoạch nằm ngoài phạm vi hỗ trợ.");
     }
 
+    static void validateNotPastDate(LocalDate date, Clock clock) {
+        validateDate(date);
+        LocalDate today = LocalDate.now(clock.withZone(VIETNAM));
+        if (date.isBefore(today)) {
+            invalid("Không thể tạo hoặc xác nhận lịch trình cho ngày trong quá khứ.");
+        }
+    }
+
+    static void validateAllFuture(List<Activity> activities, Instant now) {
+        for (Activity entry : activities) {
+            if (entry.startTimeUtc() != null && !millis(entry.startTimeUtc()).isAfter(now)) {
+                invalid("Không thể lên lịch hoạt động có thời gian bắt đầu ở quá khứ hoặc hiện tại.");
+            }
+        }
+    }
+
     static void validate(LocalDate date, List<Activity> activities) {
         if (activities.size() > MAX_ITEMS) invalid("Lịch trình có tối đa 60 hoạt động.");
         Instant first = date.atStartOfDay(VIETNAM).toInstant();
         Instant last = date.plusDays(1).atStartOfDay(VIETNAM).toInstant();
         for (Activity entry : activities) {
-            if (entry.title() == null || entry.title().isBlank() || entry.title().length() > 200
+            if (entry.title() == null || entry.title().isBlank() || entry.title().strip().length() > 200
                     || entry.startTimeUtc() == null || entry.endTimeUtc() == null || entry.estimatedCost() == null
-                    || entry.estimatedCost() < 0) {
+                    || entry.estimatedCost() < 0 || entry.estimatedCost() > BudgetService.MAX_VND) {
                 invalid("Hoạt động cần tên, giờ bắt đầu, giờ kết thúc và chi phí dự kiến hợp lệ.");
             }
             if (!millis(entry.startTimeUtc()).isBefore(millis(entry.endTimeUtc()))) {

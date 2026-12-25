@@ -266,6 +266,13 @@ function recalcBudget() {
   b.remainderVnd = b.participantCount > 0 ? b.totalEstimated % b.participantCount : 0;
   b.missingEstimateCount = b.items.filter((item) => item.estimatedAmount == null).length;
   b.overBudget = b.totalEstimated > b.budgetLimit;
+  b.remainingVnd = Math.max(0, b.budgetLimit - b.totalEstimated);
+  b.excessVnd = Math.max(0, b.totalEstimated - b.budgetLimit);
+  b.usagePercent = b.budgetLimit === 0 ? null : Math.round((b.totalEstimated * 10000) / b.budgetLimit) / 100;
+  b.actualOverBudget = b.totalActual > b.budgetLimit;
+  b.actualRemainingVnd = Math.max(0, b.budgetLimit - b.totalActual);
+  b.actualExcessVnd = Math.max(0, b.totalActual - b.budgetLimit);
+  b.actualUsagePercent = b.budgetLimit === 0 ? null : Math.round((b.totalActual * 10000) / b.budgetLimit) / 100;
 }
 
 function estimateTravel(origin: string, destination: string, mode: TransportMode) {
@@ -1370,7 +1377,29 @@ export const handlers = [
       interest?: string;
       maxDistanceKm?: number;
       maxBudgetVnd?: number;
+      latitude?: number;
+      longitude?: number;
     };
+    if (body.maxDistanceKm != null && (typeof body.maxDistanceKm !== 'number' || !Number.isFinite(body.maxDistanceKm) || body.maxDistanceKm <= 0 || body.maxDistanceKm > 10)) {
+      return fail('VALIDATION_ERROR', 'Bán kính tìm kiếm phải lớn hơn 0 và tối đa 10 km.', 400);
+    }
+    if (body.maxBudgetVnd != null && (!Number.isSafeInteger(body.maxBudgetVnd) || body.maxBudgetVnd < 0)) {
+      return fail('VALIDATION_ERROR', 'Ngân sách phải là số nguyên không âm hợp lệ.', 400);
+    }
+    if ((body.latitude != null) !== (body.longitude != null)) {
+      return fail('VALIDATION_ERROR', 'Cần cung cấp đủ cả vĩ độ và kinh độ.', 400);
+    }
+    if (body.latitude != null && body.longitude != null && (
+      !Number.isFinite(body.latitude) || !Number.isFinite(body.longitude)
+      || body.latitude < -90 || body.latitude > 90 || body.longitude < -180 || body.longitude > 180
+    )) {
+      return fail('VALIDATION_ERROR', 'Tọa độ không hợp lệ.', 400);
+    }
+    if (body.latitude != null && body.longitude != null && (
+      Math.abs(body.latitude - 21.0287) > 0.001 || Math.abs(body.longitude - 105.8523) > 0.001
+    )) {
+      return fail('VALIDATION_ERROR', 'Khám phá bản MVP hiện chỉ hỗ trợ tìm kiếm quanh Hồ Hoàn Kiếm, Hà Nội (21.0287, 105.8523); chưa hỗ trợ tọa độ tùy chỉnh.', 400);
+    }
     const filtered = mockDb.recommendations.filter((p) => {
       const matchInterest =
         !body.interest ||
@@ -1400,8 +1429,21 @@ export const handlers = [
       planDate: string;
       groupId?: number;
       budgetLimit?: number;
+      windowStart?: string;
+      windowEnd?: string;
       interests?: string[];
     };
+    const nowMs = Date.now();
+    const todayInVn = formatDatePartInTimeZone(new Date(nowMs).toISOString(), 'Asia/Ho_Chi_Minh');
+    if (body.planDate && body.planDate < todayInVn) {
+      return fail('VALIDATION_ERROR', 'Không thể tạo lịch trình cho ngày trong quá khứ.', 400);
+    }
+    if (body.planDate && body.windowStart) {
+      const startMs = Date.parse(`${body.planDate}T${body.windowStart}:00+07:00`);
+      if (!Number.isNaN(startMs) && startMs <= nowMs) {
+        return fail('VALIDATION_ERROR', 'Khung giờ bắt đầu đã trôi qua hoặc trùng thời điểm hiện tại.', 400);
+      }
+    }
     const nextId = Math.max(0, ...mockDb.itineraries.map((i) => i.id)) + 1;
     const created: ItineraryDto = {
       id: nextId,
@@ -1450,6 +1492,9 @@ export const handlers = [
     const { locked } = (await request.json()) as { locked: boolean };
     const itin = mockDb.itineraries.find((i) => i.id === id);
     if (!itin) return fail('NOT_FOUND', 'Không tìm thấy lịch trình', 404);
+    if (itin.status === 'COMPLETED' || itin.status === 'CANCELLED') {
+      return fail('CONFLICT', 'Kế hoạch đã hoàn thành hoặc đã hủy nên không thể chỉnh sửa lịch trình.', 409);
+    }
     itin.items = itin.items.map((item) => (item.id === itemId ? { ...item, locked } : item));
     return ok(itin, locked ? 'Đã khóa hoạt động' : 'Đã mở khóa hoạt động');
   }),
@@ -1459,6 +1504,9 @@ export const handlers = [
     const { itemIds } = (await request.json()) as { itemIds: number[] };
     const itin = mockDb.itineraries.find((i) => i.id === id);
     if (!itin) return fail('NOT_FOUND', 'Không tìm thấy lịch trình', 404);
+    if (itin.status === 'COMPLETED' || itin.status === 'CANCELLED') {
+      return fail('CONFLICT', 'Kế hoạch đã hoàn thành hoặc đã hủy nên không thể chỉnh sửa lịch trình.', 409);
+    }
     const map = new Map(itin.items.map((i) => [i.id, i]));
     itin.items = itemIds
       .map((itemId, idx) => {
@@ -1474,6 +1522,15 @@ export const handlers = [
     const body = (await request.json()) as Omit<ItineraryItemDto, 'id' | 'sortOrder'>;
     const itin = mockDb.itineraries.find((i) => i.id === id);
     if (!itin) return fail('NOT_FOUND', 'Không tìm thấy lịch trình', 404);
+    if (itin.status === 'COMPLETED' || itin.status === 'CANCELLED') {
+      return fail('CONFLICT', 'Kế hoạch đã hoàn thành hoặc đã hủy nên không thể chỉnh sửa lịch trình.', 409);
+    }
+    if (!Number.isSafeInteger(body.estimatedCost) || body.estimatedCost < 0) {
+      return fail('VALIDATION_ERROR', 'Chi phí dự kiến phải là số nguyên không âm hợp lệ.', 400);
+    }
+    if (body.startTimeUtc && Date.parse(body.startTimeUtc) <= Date.now()) {
+      return fail('VALIDATION_ERROR', 'Không thể thêm hoạt động có thời gian bắt đầu ở quá khứ hoặc hiện tại.', 400);
+    }
     itin.items.push({ ...body, id: Date.now(), sortOrder: itin.items.length + 1 });
     return ok(itin, 'Đã thêm hoạt động vào lịch trình', 201);
   }),
@@ -1484,6 +1541,9 @@ export const handlers = [
     const patch = (await request.json()) as Partial<ItineraryItemDto>;
     const itin = mockDb.itineraries.find((i) => i.id === id);
     if (!itin) return fail('NOT_FOUND', 'Không tìm thấy lịch trình', 404);
+    if (itin.status === 'COMPLETED' || itin.status === 'CANCELLED') {
+      return fail('CONFLICT', 'Kế hoạch đã hoàn thành hoặc đã hủy nên không thể chỉnh sửa lịch trình.', 409);
+    }
     itin.items = itin.items.map((it) => (it.id === itemId ? { ...it, ...patch } : it));
     return ok(itin, 'Đã cập nhật hoạt động');
   }),
@@ -1493,6 +1553,9 @@ export const handlers = [
     const itemId = Number(params.itemId);
     const itin = mockDb.itineraries.find((i) => i.id === id);
     if (!itin) return fail('NOT_FOUND', 'Không tìm thấy lịch trình', 404);
+    if (itin.status === 'COMPLETED' || itin.status === 'CANCELLED') {
+      return fail('CONFLICT', 'Kế hoạch đã hoàn thành hoặc đã hủy nên không thể chỉnh sửa lịch trình.', 409);
+    }
     itin.items = itin.items.filter((it) => it.id !== itemId);
     return ok(itin, 'Đã xóa hoạt động');
   }),
@@ -1502,6 +1565,9 @@ export const handlers = [
     const id = Number(params.id);
     const itin = mockDb.itineraries.find((i) => i.id === id);
     if (!itin) return fail('NOT_FOUND', 'Không tìm thấy lịch trình', 404);
+    if (itin.status === 'COMPLETED' || itin.status === 'CANCELLED') {
+      return fail('CONFLICT', 'Kế hoạch đã hoàn thành hoặc đã hủy nên không thể tạo lại hoạt động.', 409);
+    }
     const altPlaces = [
       { title: 'Workshop sáng tạo cuối tuần', placeName: 'Tổ hợp Complex 01', cost: 280000 },
       { title: 'Dạo bộ & chụp ảnh không gian xanh', placeName: 'Công viên Yên Sở', cost: 120000 },
@@ -1523,14 +1589,22 @@ export const handlers = [
   }),
 
   http.get(`${API}/itineraries/:id/budget`, () => ok(mockDb.budget)),
-  http.put(`${API}/itineraries/:id/budget`, async ({ request }) => {
+  http.put(`${API}/itineraries/:id/budget`, async ({ params, request }) => {
+    const itin = mockDb.itineraries.find((i) => i.id === Number(params.id));
+    if (itin?.status === 'CANCELLED') {
+      return fail('CONFLICT', 'Kế hoạch đã hủy nên không thể chỉnh sửa ngân sách hoặc khoản chi.', 409);
+    }
     const body = (await request.json()) as { budgetLimit?: number; participantCount?: number };
     if (typeof body.budgetLimit === 'number') mockDb.budget.budgetLimit = body.budgetLimit;
     if (typeof body.participantCount === 'number') mockDb.budget.participantCount = body.participantCount;
     recalcBudget();
     return ok(mockDb.budget, 'Đã cập nhật cấu hình ngân sách');
   }),
-  http.post(`${API}/itineraries/:id/budget/items`, async ({ request }) => {
+  http.post(`${API}/itineraries/:id/budget/items`, async ({ params, request }) => {
+    const itin = mockDb.itineraries.find((i) => i.id === Number(params.id));
+    if (itin?.status === 'CANCELLED') {
+      return fail('CONFLICT', 'Kế hoạch đã hủy nên không thể chỉnh sửa ngân sách hoặc khoản chi.', 409);
+    }
     const body = (await request.json()) as {
       title: string;
       category: BudgetCategory;
@@ -1549,6 +1623,10 @@ export const handlers = [
     return ok(mockDb.budget, 'Đã thêm khoản chi', 201);
   }),
   http.put(`${API}/itineraries/:id/budget/items/:itemId`, async ({ params, request }) => {
+    const itin = mockDb.itineraries.find((i) => i.id === Number(params.id));
+    if (itin?.status === 'CANCELLED') {
+      return fail('CONFLICT', 'Kế hoạch đã hủy nên không thể chỉnh sửa ngân sách hoặc khoản chi.', 409);
+    }
     const item = mockDb.budget.items.find((entry) => entry.id === Number(params.itemId));
     if (!item) return fail('NOT_FOUND', 'Không tìm thấy khoản chi', 404);
     const body = (await request.json()) as {
@@ -1559,6 +1637,10 @@ export const handlers = [
     return ok(mockDb.budget, 'Đã cập nhật khoản chi');
   }),
   http.delete(`${API}/itineraries/:id/budget/items/:itemId`, ({ params }) => {
+    const itin = mockDb.itineraries.find((i) => i.id === Number(params.id));
+    if (itin?.status === 'CANCELLED') {
+      return fail('CONFLICT', 'Kế hoạch đã hủy nên không thể chỉnh sửa ngân sách hoặc khoản chi.', 409);
+    }
     const itemId = Number(params.itemId);
     mockDb.budget.items = mockDb.budget.items.filter((i) => i.id !== itemId);
     recalcBudget();
