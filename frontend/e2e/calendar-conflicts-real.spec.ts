@@ -46,8 +46,8 @@ for (const scenario of [
     expect(register.status()).toBe(201);
     const headers = { Authorization: `Bearer ${(await register.json()).data.accessToken}` };
     const dateInVietnam = new Intl.DateTimeFormat('sv-SE', { timeZone: timezoneId });
-    const date = dateInVietnam.format(new Date());
-    const tomorrow = dateInVietnam.format(new Date(Date.now() + 86_400_000));
+    const date = dateInVietnam.format(new Date(Date.now() + 86_400_000));
+    const tomorrow = dateInVietnam.format(new Date(Date.now() + 2 * 86_400_000));
     const endDate = scenario.overnight ? tomorrow : date;
     const title = `Lịch mới ${randomUUID().slice(0, 8)}`;
 
@@ -99,17 +99,27 @@ for (const scenario of [
       const savedEvent = (await savedResponse.json()).data;
       expect(savedEvent).toMatchObject(expected);
 
-      // Sau khi lưu, React Query tải lại lịch. Chỉ nhận phản hồi của trang mới.
+      // Sau khi lưu, tải lại trang rồi chuyển sang đúng ngày mai ở chế độ Ngày và bắt đúng phản hồi API của ngày mai trên mọi viewport.
       const reloaded = page.waitForEvent('framenavigated', (frame) => frame === page.mainFrame())
         .then(() => waitForApi(page, '/events', 'GET'));
       await page.reload();
-      const calendarResponse = await reloaded;
+      assertBackend(await reloaded, 200);
+      await page.getByRole('button', { name: 'Ngày', exact: true }).click();
+      const expectedStartMs = Date.parse(expected.startTimeUtc);
+      const tomorrowLoaded = page.waitForResponse((response) => {
+        if (response.url().split('?')[0] !== `${api}/events` || response.request().method() !== 'GET') return false;
+        const q = new URL(response.url()).searchParams;
+        const fromMs = Date.parse(q.get('from') ?? '');
+        const toMs = Date.parse(q.get('to') ?? '');
+        return toMs - fromMs === 86_400_000 && fromMs <= expectedStartMs && toMs > expectedStartMs;
+      });
+      await page.getByRole('button', { name: 'Khoảng thời gian sau', exact: true }).click();
+      const calendarResponse = await tomorrowLoaded;
       assertBackend(calendarResponse, 200);
       const events = (await calendarResponse.json()).data;
       expect(events.filter((event: { title: string }) => event.title === title)).toEqual([
         expect.objectContaining(expected),
       ]);
-      await page.getByRole('button', { name: 'Ngày', exact: true }).click();
       await expect(page.getByText(title, { exact: true }).first()).toBeVisible();
 
       if (!scenario.overnight) {
@@ -128,7 +138,7 @@ for (const scenario of [
         assertBackend(updatedResponse, 200);
         expect((await updatedResponse.json()).data).toMatchObject(expected);
       } else {
-        const dayAfterTomorrow = dateInVietnam.format(new Date(Date.now() + 2 * 86_400_000));
+        const dayAfterTomorrow = dateInVietnam.format(new Date(Date.now() + 3 * 86_400_000));
         const blocker = await request.post(`${api}/events`, {
           headers,
           data: { title: 'Lịch kín hai ngày', startTimeUtc: utc(date, '23:00'), endTimeUtc: utc(dayAfterTomorrow, '23:00') },
@@ -192,7 +202,7 @@ test('đổi ngày, tuần, tháng, mất mạng, sửa và xác nhận xóa s�
   assertBackend(await retried, 200);
   const choose = (name: string) => page.getByRole('button', { name, exact: true }).click();
   await choose('Ngày');
-  const date = new Intl.DateTimeFormat('sv-SE', { timeZone: timezoneId }).format(new Date());
+  const date = new Intl.DateTimeFormat('sv-SE', { timeZone: timezoneId }).format(new Date(Date.now() + 86_400_000));
   const title = `CRUD-${randomUUID().slice(0, 6)}`;
   const form = await openEventForm(page, title, date, '13:30', '14:00');
   const created = waitForApi(page, '/events', 'POST');
@@ -218,8 +228,9 @@ test('đổi ngày, tuần, tháng, mất mạng, sửa và xác nhận xóa s�
   }
   expect(ranges.has(1) && ranges.has(7) && [...ranges].some((days) => days >= 28)).toBe(true);
   await page.reload();
-  await expect(event).toBeVisible();
   await choose('Ngày');
+  await choose('Khoảng thời gian sau');
+  await expect(event).toBeVisible();
   await page.getByRole('button', { name: /chuyển giao diện sáng tối/i }).click();
   await event.click();
   await page.getByRole('dialog', { name: title }).getByRole('button', { name: 'Chỉnh sửa', exact: true }).click();
@@ -231,6 +242,7 @@ test('đổi ngày, tuần, tháng, mất mạng, sửa và xác nhận xóa s�
   assertBackend(await updated, 200);
   await page.reload();
   await choose('Ngày');
+  await choose('Khoảng thời gian sau');
   const updatedEvent = page.getByText(updatedTitle, { exact: true }).first();
   await updatedEvent.click();
   const detail = page.getByRole('dialog', { name: updatedTitle });
@@ -248,6 +260,7 @@ test('đổi ngày, tuần, tháng, mất mạng, sửa và xác nhận xóa s�
   await expect(updatedEvent).toHaveCount(0);
   await page.reload();
   await choose('Ngày');
+  await choose('Khoảng thời gian sau');
   await expect(updatedEvent).toHaveCount(0);
   expect((await request.get(`${api}/events/${id}`, { headers })).status()).toBe(404);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);

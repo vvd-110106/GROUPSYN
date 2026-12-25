@@ -131,3 +131,125 @@ export function formatEventTimeRange(startUtc: string, endUtc: string): string {
   const endLabel = format(end, isSameDay(start, end) ? 'HH:mm' : 'dd/MM/yyyy HH:mm');
   return `${formatDateTime(startUtc)} – ${endLabel}`;
 }
+
+const TIME_HH_MM = /^(\d{2}):(\d{2})$/;
+
+function getZonedDateTimeParts(date: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? '';
+  return {
+    year: get('year'),
+    month: get('month'),
+    day: get('day'),
+    hour: get('hour'),
+    minute: get('minute'),
+    second: get('second'),
+  };
+}
+
+export function formatDatePartInTimeZone(isoUtc: string, timeZone?: string): string {
+  const tz = resolveDisplayTimeZone(timeZone);
+  const d = new Date(isoUtc);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = getZonedDateTimeParts(d, tz);
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+export function formatTimePartInTimeZone(isoUtc: string, timeZone?: string): string {
+  const tz = resolveDisplayTimeZone(timeZone);
+  const d = new Date(isoUtc);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = getZonedDateTimeParts(d, tz);
+  return `${p.hour}:${p.minute}`;
+}
+
+export interface ZonedConversionResult {
+  iso: string | null;
+  reason?: 'INVALID_DATE' | 'NON_EXISTENT_DST';
+}
+
+export function zonedDateTimeToUtcIso(
+  dateStr: string,
+  timeStr: string,
+  timeZone?: string,
+): ZonedConversionResult {
+  const dm = ISO_DATE_ONLY.exec(dateStr.trim());
+  const tm = TIME_HH_MM.exec(timeStr.trim());
+  if (!dm || !tm) return { iso: null, reason: 'INVALID_DATE' };
+  const year = Number(dm[1]);
+  const month = Number(dm[2]);
+  const day = Number(dm[3]);
+  const hour = Number(tm[1]);
+  const minute = Number(tm[2]);
+  if (hour > 23 || minute > 59) return { iso: null, reason: 'INVALID_DATE' };
+
+  const calCheck = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calCheck.getUTCFullYear() !== year ||
+    calCheck.getUTCMonth() !== month - 1 ||
+    calCheck.getUTCDate() !== day
+  ) {
+    return { iso: null, reason: 'INVALID_DATE' };
+  }
+
+  const tz = resolveDisplayTimeZone(timeZone);
+  const wallAsUtc = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+
+  // Thử mốc offset sớm hơn trước (khớp hành vi ZonedDateTime.of trong Java khi giờ bị lặp ở DST mùa thu).
+  const offsetBefore = getZoneOffsetMs(wallAsUtc - 2 * 3_600_000, tz);
+  const offsetAt = getZoneOffsetMs(wallAsUtc, tz);
+  const candidate1 = wallAsUtc - offsetBefore;
+  const candidate2 = wallAsUtc - getZoneOffsetMs(wallAsUtc - offsetAt, tz);
+
+  const expectedDate = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const expectedTime = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+
+  for (const ms of candidate1 <= candidate2 ? [candidate1, candidate2] : [candidate2, candidate1]) {
+    const p = getZonedDateTimeParts(new Date(ms), tz);
+    if (`${p.year}-${p.month}-${p.day}` === expectedDate && `${p.hour}:${p.minute}` === expectedTime) {
+      return { iso: new Date(ms).toISOString() };
+    }
+  }
+  // Giờ địa phương rơi vào khoảng trống DST tăng giờ mùa xuân (không tồn tại) -> báo lỗi thay vì tự dịch giờ.
+  return { iso: null, reason: 'NON_EXISTENT_DST' };
+}
+
+export function getDefaultFutureEventSlot(
+  anchorDate: Date,
+  timeZone?: string,
+  now: Date = new Date(),
+): { startDate: string; endDate: string; startTime: string; endTime: string } {
+  const tz = resolveDisplayTimeZone(timeZone);
+  const todayInTz = formatDatePartInTimeZone(now.toISOString(), tz);
+  const anchorInTz = format(anchorDate, 'yyyy-MM-dd');
+
+  if (anchorInTz > todayInTz) {
+    return { startDate: anchorInTz, endDate: '', startTime: '09:00', endTime: '10:30' };
+  }
+
+  // Làm tròn lên bội số 30 phút tiếp theo cách hiện tại tối thiểu 20 phút để nhắc nhở 15 phút mặc định luôn hợp lệ.
+  const minFutureMs = now.getTime() + 20 * 60_000;
+  const stepMs = 30 * 60_000;
+  const startMs = Math.ceil(minFutureMs / stepMs) * stepMs;
+  const endMs = startMs + 60 * 60_000;
+
+  const startDate = formatDatePartInTimeZone(new Date(startMs).toISOString(), tz);
+  const endDateActual = formatDatePartInTimeZone(new Date(endMs).toISOString(), tz);
+  const startTime = formatTimePartInTimeZone(new Date(startMs).toISOString(), tz);
+  const endTime = formatTimePartInTimeZone(new Date(endMs).toISOString(), tz);
+  return {
+    startDate,
+    endDate: endDateActual === startDate ? '' : endDateActual,
+    startTime,
+    endTime,
+  };
+}

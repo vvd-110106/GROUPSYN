@@ -65,10 +65,45 @@ import {
 import { ROUTES } from '@/constants/routes';
 import { eventsApi } from '@/services/endpoints/events.api';
 import { env } from '@/app/env';
+import {
+  addDaysToDateString,
+  buildUntilDateUtc,
+  formatRecurrenceSummary,
+  formatShortDateVi,
+  getDayCodeFromDateString,
+  MAX_EVENT_DURATION_HOURS,
+  MAX_EVENT_DURATION_MS,
+  previewRecurrenceDates,
+  RECURRENCE_MAX_INTERVAL,
+  RECURRENCE_MAX_OCCURRENCES,
+  RECURRENCE_MAX_SPAN_DAYS,
+  RECURRENCE_MIN_OCCURRENCES,
+  type RecurrenceEndMode,
+  sortWeekdayCodes,
+  WEEKDAY_OPTIONS,
+} from '@/features/calendar/recurrenceUtils';
 import { travelApi } from '@/services/endpoints/travel.api';
-import type { CalendarEventDto, ConflictCheckResponse, EventCategory } from '@/types/calendar';
+import type {
+  CalendarEventDto,
+  ConflictCheckResponse,
+  EventCategory,
+  EventStatus,
+  RecurrenceDayCode,
+  RecurrenceRuleDto,
+  RecurrenceScope,
+} from '@/types/calendar';
 import type { EventFormat, OriginType, TransportMode, TravelDataSource } from '@/types/travel';
-import { EVENT_CATEGORY_LABELS, EVENT_STATUS_LABELS, formatDateTime, formatEventTimeRange } from '@/utils/format';
+import {
+  EVENT_CATEGORY_LABELS,
+  EVENT_STATUS_LABELS,
+  formatDatePartInTimeZone,
+  formatDateTime,
+  formatEventTimeRange,
+  formatTimePartInTimeZone,
+  getDefaultFutureEventSlot,
+  resolveDisplayTimeZone,
+  zonedDateTimeToUtcIso,
+} from '@/utils/format';
 
 type ViewMode = 'MONTH' | 'WEEK' | 'DAY';
 type SuggestedSlot = ConflictCheckResponse['suggestedSlots'][number];
@@ -96,8 +131,11 @@ const CATEGORIES: Array<{
   { value: 'HEALTH', label: EVENT_CATEGORY_LABELS.HEALTH },
 ];
 
+const MAX_REMINDER_MINUTES = 10_080;
+
 const REMINDER_PRESETS = [
   { value: 'NONE', label: 'Không nhắc nhở' },
+  { value: '0', label: 'Đúng giờ bắt đầu' },
   { value: '5', label: 'Trước 5 phút' },
   { value: '10', label: 'Trước 10 phút' },
   { value: '15', label: 'Trước 15 phút' },
@@ -121,21 +159,46 @@ const CATEGORY_ACCENT: Record<EventCategory, string> = {
 function reminderToPreset(minutes: number | null | undefined): { preset: string; custom: string } {
   if (minutes === null || minutes === undefined) return { preset: 'NONE', custom: '20' };
   const str = String(minutes);
-  if (['5', '10', '15', '30', '60', '1440'].includes(str)) return { preset: str, custom: str };
+  if (['0', '5', '10', '15', '30', '60', '1440'].includes(str)) return { preset: str, custom: str };
   return { preset: 'CUSTOM', custom: str };
 }
 
-function resolveReminderValue(preset: string, custom: string): number | null {
-  if (preset === 'NONE') return null;
+function resolveReminderInput(
+  preset: string,
+  custom: string,
+): { value: number | null; error: string | null } {
+  if (preset === 'NONE') return { value: null, error: null };
   if (preset === 'CUSTOM') {
-    const num = Number(custom);
-    return Number.isFinite(num) && num > 0 ? num : 10;
+    const trimmed = custom.trim();
+    if (!trimmed) {
+      return { value: null, error: 'Vui lòng nhập số phút nhắc (0 đến 10080 phút).' };
+    }
+    const num = Number(trimmed);
+    if (!Number.isFinite(num) || !Number.isInteger(num) || num < 0 || num > MAX_REMINDER_MINUTES) {
+      return {
+        value: null,
+        error: `Số phút nhắc phải là số nguyên từ 0 đến ${MAX_REMINDER_MINUTES} phút.`,
+      };
+    }
+    return { value: num, error: null };
   }
-  return Number(preset);
+  const num = Number(preset);
+  if (!Number.isInteger(num) || num < 0 || num > MAX_REMINDER_MINUTES) {
+    return { value: null, error: 'Giá trị nhắc nhở không hợp lệ.' };
+  }
+  return { value: num, error: null };
+}
+
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `evt-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 function formatReminderText(minutes: number | null | undefined): string {
   if (minutes === null || minutes === undefined) return 'Không nhắc';
+  if (minutes === 0) return 'Đúng giờ bắt đầu';
   if (minutes === 60) return 'Trước 1 giờ';
   if (minutes === 1440) return 'Trước 1 ngày';
   return `Trước ${minutes} phút`;
@@ -195,10 +258,17 @@ export function CalendarPage() {
   const [showPlaceSuggestions, setShowPlaceSuggestions] = useState(false);
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<EventCategory>('WORK');
-  const [eventDate, setEventDate] = useState(format(new Date(), 'yyyy-MM-dd'));
-  const [endDate, setEndDate] = useState('');
-  const [startTime, setStartTime] = useState('09:00');
-  const [endTime, setEndTime] = useState('10:30');
+  const [eventStatus, setEventStatus] = useState<EventStatus>('SCHEDULED');
+  const [eventTimezone, setEventTimezone] = useState<string>(() => resolveDisplayTimeZone());
+  const initialDefaultSlot = useMemo(
+    () => getDefaultFutureEventSlot(new Date(), resolveDisplayTimeZone()),
+    [],
+  );
+  const [eventDate, setEventDate] = useState(initialDefaultSlot.startDate);
+  const [endDate, setEndDate] = useState(initialDefaultSlot.endDate);
+  const [endDateTouched, setEndDateTouched] = useState(false);
+  const [startTime, setStartTime] = useState(initialDefaultSlot.startTime);
+  const [endTime, setEndTime] = useState(initialDefaultSlot.endTime);
   const [suggestedSlot, setSuggestedSlot] = useState<SuggestedSlot | null>(null);
 
   const [startReminderPreset, setStartReminderPreset] = useState('15');
@@ -208,7 +278,18 @@ export function CalendarPage() {
 
   const [isRecurring, setIsRecurring] = useState(false);
   const [frequency, setFrequency] = useState<'DAILY' | 'WEEKLY'>('WEEKLY');
-  const [maxOccurrences, setMaxOccurrences] = useState('6');
+  const [intervalValue, setIntervalValue] = useState('1');
+  const [daysOfWeek, setDaysOfWeek] = useState<RecurrenceDayCode[]>(() => [
+    getDayCodeFromDateString(initialDefaultSlot.startDate),
+  ]);
+  const [daysOfWeekTouched, setDaysOfWeekTouched] = useState(false);
+  const [recurrenceEndMode, setRecurrenceEndMode] = useState<RecurrenceEndMode>('COUNT');
+  const [maxOccurrences, setMaxOccurrences] = useState('4');
+  const [untilDate, setUntilDate] = useState(() =>
+    addDaysToDateString(initialDefaultSlot.startDate, 14),
+  );
+  const [editScope, setEditScope] = useState<RecurrenceScope>('SINGLE');
+  const [deleteScope, setDeleteScope] = useState<RecurrenceScope>('SINGLE');
 
   const [travelEnabled, setTravelEnabled] = useState(false);
   const [originType, setOriginType] = useState<OriginType>('HOME');
@@ -227,8 +308,25 @@ export function CalendarPage() {
 
   const [conflictResult, setConflictResult] = useState<ConflictCheckResponse | null>(null);
   const [formError, setFormError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [overdueReminderHint, setOverdueReminderHint] = useState<string | null>(null);
+  const [regenerateConfirmPending, setRegenerateConfirmPending] = useState<{
+    payload: Omit<CalendarEventDto, 'id'>;
+    scope: RecurrenceScope;
+  } | null>(null);
+  const [deleteError, setDeleteError] = useState('');
   const [savingEvent, setSavingEvent] = useState(false);
   const eventRequestInFlight = useRef(false);
+  const pendingCreateIdempotencyRef = useRef<{ signature: string; key: string } | null>(null);
+
+  const clearFieldError = (field: string) => {
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  };
 
   const rangeStart = viewMode === 'DAY'
     ? startOfDay(anchorDate)
@@ -291,14 +389,15 @@ export function CalendarPage() {
         source: e.travelPlan!.dataSource,
       }));
 
-    // Tìm khoảng trống tối thiểu 60 phút trong khung 08:00–21:00 của ngày đang chọn
+    // Tìm khoảng trống tối thiểu 60 phút trong khung 08:00–21:00 của ngày đang chọn (bỏ qua khung giờ đã qua)
     const freeSlots: Array<{ start: string; end: string }> = [];
     const baseStr = format(anchorDate, 'yyyy-MM-dd');
     const dayStartMs = new Date(`${baseStr}T08:00:00`).getTime();
     const dayEndMs = new Date(`${baseStr}T21:00:00`).getTime();
-    let cursor = dayStartMs;
+    const minFutureMs = Math.ceil((Date.now() + 20 * 60_000) / (30 * 60_000)) * (30 * 60_000);
+    let cursor = Math.max(dayStartMs, minFutureMs);
     for (const ev of dayEvents) {
-      const evStart = Math.min(dayEndMs, Math.max(dayStartMs, Date.parse(ev.startTimeUtc)));
+      const evStart = Math.min(dayEndMs, Math.max(cursor, Date.parse(ev.startTimeUtc)));
       const evEnd = Math.min(dayEndMs, new Date(ev.endTimeUtc).getTime());
       if (evStart - cursor >= 60 * 60_000) {
         freeSlots.push({
@@ -362,8 +461,8 @@ export function CalendarPage() {
   }, [originType, savedPlaces, events, eventDate, startTime, editingId, customOrigin, geoWarning]);
 
   const liveTravelPlan = useMemo(() => {
-    const startIso = buildIso(eventDate, startTime) ?? '';
-    const prepMinutes = resolveReminderValue(depReminderPreset, depReminderCustom);
+    const startIso = buildIso(eventDate, startTime, eventTimezone).iso ?? '';
+    const prepMinutes = resolveReminderInput(depReminderPreset, depReminderCustom).value;
     const activeDuration =
       manualTravelMode || transportMode === 'OTHER'
         ? Number(manualDuration) > 0
@@ -393,6 +492,7 @@ export function CalendarPage() {
   }, [
     eventDate,
     startTime,
+    eventTimezone,
     depReminderPreset,
     depReminderCustom,
     manualTravelMode,
@@ -440,12 +540,72 @@ export function CalendarPage() {
     }
   }
 
+  const canEditRecurrenceConfig = !editingEvent?.recurrenceRuleId || editScope === 'SERIES';
+  const editingAlreadyStarted = Boolean(
+    editingEvent && Date.parse(editingEvent.startTimeUtc) <= Date.now(),
+  );
+
+  const recurrencePreview = useMemo(() => {
+    if (!isRecurring || !canEditRecurrenceConfig) return null;
+    return previewRecurrenceDates({
+      startDate: eventDate,
+      frequency,
+      intervalValue: Number(intervalValue),
+      daysOfWeek,
+      endMode: recurrenceEndMode,
+      maxOccurrences: Number(maxOccurrences),
+      untilDate,
+      startTime,
+      endDate: endDate || eventDate,
+      endTime,
+      timeZone: eventTimezone,
+    });
+  }, [
+    isRecurring,
+    canEditRecurrenceConfig,
+    eventDate,
+    frequency,
+    intervalValue,
+    daysOfWeek,
+    recurrenceEndMode,
+    maxOccurrences,
+    untilDate,
+    startTime,
+    endDate,
+    endTime,
+    eventTimezone,
+  ]);
+
   const saveMutation = useMutation({
-    mutationFn: (payload: Omit<CalendarEventDto, 'id'>) =>
-      editingId ? eventsApi.update(editingId, payload) : eventsApi.create(payload),
-    onSuccess: (saved) => {
+    mutationFn: ({
+      payload,
+      scope,
+      confirmRegenerate,
+      idempotencyKey,
+    }: {
+      payload: Omit<CalendarEventDto, 'id'>;
+      scope: RecurrenceScope;
+      confirmRegenerate?: boolean;
+      idempotencyKey?: string;
+    }) =>
+      editingId
+        ? eventsApi.update(editingId, payload, scope, { confirmRegenerate })
+        : eventsApi.create(payload, { idempotencyKey }),
+    onSuccess: (saved, variables) => {
+      pendingCreateIdempotencyRef.current = null;
+      setRegenerateConfirmPending(null);
       queryClient.invalidateQueries({ queryKey: ['events'] });
-      toast.success(editingId ? 'Đã cập nhật sự kiện!' : 'Đã tạo sự kiện mới thành công!');
+      if (editingId) {
+        toast.success(
+          variables.scope === 'SERIES'
+            ? 'Đã cập nhật các buổi tương lai của chuỗi sự kiện!'
+            : 'Đã cập nhật sự kiện!',
+        );
+      } else if (saved.seriesCount && saved.seriesCount > 1) {
+        toast.success(`Đã tạo chuỗi ${saved.seriesCount} sự kiện lặp thành công!`);
+      } else {
+        toast.success('Đã tạo sự kiện mới thành công!');
+      }
       if (selectedEvent && selectedEvent.id === saved.id) setSelectedEvent(saved);
       if (!eventOverlapsDay(saved, anchorDate)) calendar.current?.getApi().gotoDate(saved.startTimeUtc);
       setModalOpen(false);
@@ -454,11 +614,17 @@ export function CalendarPage() {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: eventsApi.remove,
-    onSuccess: () => {
+    mutationFn: ({ id, scope }: { id: number; scope: RecurrenceScope }) => eventsApi.remove(id, scope),
+    onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['events'] });
-      toast.info('Đã xóa sự kiện khỏi lịch.');
+      toast.info(
+        result.deletedCount && result.deletedCount > 1
+          ? `Đã xóa ${result.deletedCount} sự kiện tương lai trong chuỗi.`
+          : 'Đã xóa sự kiện khỏi lịch.',
+      );
+      setDeleteError('');
       setDeleteTarget(null);
+      setDeleteScope('SINGLE');
       setSelectedEvent(null);
     },
   });
@@ -474,6 +640,8 @@ export function CalendarPage() {
   });
 
   function resetForm() {
+    const tz = resolveDisplayTimeZone();
+    const slot = getDefaultFutureEventSlot(anchorDate, tz);
     setEditingEvent(null);
     setSuggestedSlot(null);
     setTitle('');
@@ -481,13 +649,26 @@ export function CalendarPage() {
     setLocation('');
     setDescription('');
     setCategory('WORK');
-    setEventDate(format(anchorDate, 'yyyy-MM-dd'));
-    setEndDate('');
-    setStartTime('09:00');
-    setEndTime('10:30');
+    setEventStatus('SCHEDULED');
+    setEventTimezone(tz);
+    setEventDate(slot.startDate);
+    setEndDate(slot.endDate);
+    setEndDateTouched(false);
+    setStartTime(slot.startTime);
+    setEndTime(slot.endTime);
     setStartReminderPreset('15');
+    setStartReminderCustom('20');
     setDepReminderPreset('15');
+    setDepReminderCustom('20');
     setIsRecurring(false);
+    setFrequency('WEEKLY');
+    setIntervalValue('1');
+    setDaysOfWeek([getDayCodeFromDateString(slot.startDate)]);
+    setDaysOfWeekTouched(false);
+    setRecurrenceEndMode('COUNT');
+    setMaxOccurrences('4');
+    setUntilDate(addDaysToDateString(slot.startDate, 14));
+    setEditScope('SINGLE');
     setTravelEnabled(false);
     setOriginType('HOME');
     setCustomOrigin('');
@@ -503,6 +684,10 @@ export function CalendarPage() {
     setTravelTimeoutError(null);
     setConflictResult(null);
     setFormError('');
+    setFieldErrors({});
+    setOverdueReminderHint(null);
+    setRegenerateConfirmPending(null);
+    pendingCreateIdempotencyRef.current = null;
   }
 
   function openCreateModal() {
@@ -511,19 +696,26 @@ export function CalendarPage() {
   }
 
   function openEditModal(ev: CalendarEventDto) {
+    const tz = resolveDisplayTimeZone(ev.timezone);
     setEditingEvent(ev);
+    setEditScope('SINGLE');
     setSuggestedSlot(null);
     setTitle(ev.title);
     setFormatType(ev.format || 'IN_PERSON');
     setLocation(ev.location || '');
     setDescription(ev.description || '');
     setCategory(ev.category);
-    const startD = new Date(ev.startTimeUtc);
-    const endD = new Date(ev.endTimeUtc);
-    setEventDate(format(startD, 'yyyy-MM-dd'));
-    setEndDate(isSameDay(startD, endD) ? '' : format(endD, 'yyyy-MM-dd'));
-    setStartTime(format(startD, 'HH:mm'));
-    setEndTime(format(endD, 'HH:mm'));
+    setEventStatus(ev.status);
+    setEventTimezone(tz);
+
+    // Hiển thị đúng ngày giờ theo múi giờ gốc của sự kiện (không lệ thuộc múi giờ trình duyệt).
+    const formattedStart = formatDatePartInTimeZone(ev.startTimeUtc, tz);
+    const formattedEnd = formatDatePartInTimeZone(ev.endTimeUtc, tz);
+    setEventDate(formattedStart);
+    setEndDate(formattedStart === formattedEnd ? '' : formattedEnd);
+    setEndDateTouched(formattedStart !== formattedEnd);
+    setStartTime(formatTimePartInTimeZone(ev.startTimeUtc, tz));
+    setEndTime(formatTimePartInTimeZone(ev.endTimeUtc, tz));
 
     const sr = reminderToPreset(ev.reminderMinutes);
     setStartReminderPreset(sr.preset);
@@ -536,7 +728,33 @@ export function CalendarPage() {
     setIsRecurring(Boolean(ev.recurrenceRule));
     if (ev.recurrenceRule) {
       setFrequency(ev.recurrenceRule.frequency);
-      setMaxOccurrences(String(ev.recurrenceRule.maxOccurrences || 6));
+      setIntervalValue(String(ev.recurrenceRule.intervalValue || 1));
+      const storedDays = ev.recurrenceRule.daysOfWeek?.length
+        ? sortWeekdayCodes(ev.recurrenceRule.daysOfWeek)
+        : [getDayCodeFromDateString(formattedStart)];
+      setDaysOfWeek(storedDays);
+      setDaysOfWeekTouched(Boolean(ev.recurrenceRule.daysOfWeek?.length));
+      if (ev.recurrenceRule.untilDateUtc && !ev.recurrenceRule.maxOccurrences) {
+        setRecurrenceEndMode('UNTIL');
+        setUntilDate(formatDatePartInTimeZone(ev.recurrenceRule.untilDateUtc, tz));
+        setMaxOccurrences('4');
+      } else {
+        setRecurrenceEndMode('COUNT');
+        setMaxOccurrences(String(ev.recurrenceRule.maxOccurrences || 4));
+        setUntilDate(
+          ev.recurrenceRule.untilDateUtc
+            ? formatDatePartInTimeZone(ev.recurrenceRule.untilDateUtc, tz)
+            : addDaysToDateString(formattedStart, 14),
+        );
+      }
+    } else {
+      setFrequency('WEEKLY');
+      setIntervalValue('1');
+      setDaysOfWeek([getDayCodeFromDateString(formattedStart)]);
+      setDaysOfWeekTouched(false);
+      setRecurrenceEndMode('COUNT');
+      setMaxOccurrences('4');
+      setUntilDate(addDaysToDateString(formattedStart, 14));
     }
 
     if (ev.travelPlan?.enabled) {
@@ -557,6 +775,9 @@ export function CalendarPage() {
 
     setConflictResult(null);
     setFormError('');
+    setFieldErrors({});
+    setOverdueReminderHint(null);
+    setRegenerateConfirmPending(null);
     setSelectedEvent(null);
     setModalOpen(true);
   }
@@ -580,15 +801,15 @@ export function CalendarPage() {
     }
   }
 
-  function buildIso(dateStr: string, timeStr: string, original?: string) {
-    if (original && format(new Date(original), "yyyy-MM-dd'T'HH:mm") === `${dateStr}T${timeStr}`) {
-      return original;
+  function buildIso(dateStr: string, timeStr: string, tz: string, original?: string) {
+    if (
+      original &&
+      formatDatePartInTimeZone(original, tz) === dateStr &&
+      formatTimePartInTimeZone(original, tz) === timeStr
+    ) {
+      return { iso: original };
     }
-    const timestamp = new Date(`${dateStr}T${timeStr}:00`);
-    if (Number.isNaN(timestamp.getTime()) || format(timestamp, "yyyy-MM-dd'T'HH:mm") !== `${dateStr}T${timeStr}`) {
-      return undefined;
-    }
-    return timestamp.toISOString();
+    return zonedDateTimeToUtcIso(dateStr, timeStr, tz);
   }
 
   function closeConflictDialog() {
@@ -597,52 +818,263 @@ export function CalendarPage() {
   }
 
   function applySuggestedSlot(slot: SuggestedSlot) {
-    const start = new Date(slot.startTimeUtc);
-    const end = new Date(slot.endTimeUtc);
+    const startDatePart = formatDatePartInTimeZone(slot.startTimeUtc, eventTimezone);
+    const endDatePart = formatDatePartInTimeZone(slot.endTimeUtc, eventTimezone);
     setSuggestedSlot(slot);
-    setEventDate(format(start, 'yyyy-MM-dd'));
-    setEndDate(isSameDay(start, end) ? '' : format(end, 'yyyy-MM-dd'));
-    setStartTime(format(start, 'HH:mm'));
-    setEndTime(format(end, 'HH:mm'));
+    setEventDate(startDatePart);
+    setEndDate(startDatePart === endDatePart ? '' : endDatePart);
+    setStartTime(formatTimePartInTimeZone(slot.startTimeUtc, eventTimezone));
+    setEndTime(formatTimePartInTimeZone(slot.endTimeUtc, eventTimezone));
     closeConflictDialog();
   }
 
-  async function submitEvent(ignoreConflict = false) {
-    if (eventRequestInFlight.current || (!ignoreConflict && conflictResult)) return;
-    if (title.trim().length < 2) {
-      setFormError('Vui lòng nhập tiêu đề sự kiện tối thiểu 2 ký tự.');
-      return;
+  function formatApiErrorMessage(error: unknown, fallback: string): string {
+    const err = error as { status?: number; code?: string; message?: string };
+    if (err?.message && typeof err.message === 'string') return err.message;
+    if (err?.status === 0 || err?.code === 'NETWORK_ERROR') {
+      return 'Không thể kết nối tới máy chủ hoặc hết thời gian chờ. Vui lòng thử lại.';
     }
-    if (!eventDate || !startTime || !endTime) {
-      setFormError('Vui lòng nhập ngày, giờ bắt đầu và giờ kết thúc.');
-      return;
+    if (err?.status === 403) return 'Bạn không có quyền thực hiện thao tác này.';
+    if (err?.status === 404) return 'Sự kiện không còn tồn tại hoặc đã bị xóa.';
+    if (err?.status === 409) return 'Dữ liệu sự kiện vừa bị thay đổi. Vui lòng tải lại và thử lại.';
+    if (err?.status && err.status >= 500) return 'Hệ thống đang gặp lỗi tạm thời. Vui lòng thử lại sau.';
+    return fallback;
+  }
+
+  async function submitEvent(ignoreConflict = false, confirmRegenerate = false) {
+    if (eventRequestInFlight.current || (!ignoreConflict && !confirmRegenerate && conflictResult)) return;
+
+    const nextFieldErrors: Record<string, string> = {};
+    const focusOrder: Array<[string, string]> = [];
+    const addError = (field: string, elementId: string, msg: string) => {
+      if (!nextFieldErrors[field]) {
+        nextFieldErrors[field] = msg;
+        focusOrder.push([field, elementId]);
+      }
+    };
+
+    const trimmedTitle = title.trim();
+    if (trimmedTitle.length < 2) {
+      addError('title', 'event-title', 'Vui lòng nhập tiêu đề sự kiện tối thiểu 2 ký tự.');
+    } else if (trimmedTitle.length > 200) {
+      addError('title', 'event-title', 'Tiêu đề sự kiện tối đa 200 ký tự.');
     }
-    const startIso = buildIso(eventDate, startTime, suggestedSlot?.startTimeUtc ?? editingEvent?.startTimeUtc);
-    const endIso = buildIso(endDate || eventDate, endTime, suggestedSlot?.endTimeUtc ?? editingEvent?.endTimeUtc);
-    if (!startIso || !endIso) {
-      setFormError('Ngày hoặc giờ đã chọn không hợp lệ trong múi giờ hiện tại.');
-      return;
+
+    const trimmedLocation = location.trim();
+    if (formatType !== 'NO_LOCATION' && trimmedLocation.length > 255) {
+      addError('location', 'event-location', 'Địa điểm tối đa 255 ký tự.');
     }
-    if (new Date(endIso) <= new Date(startIso)) {
-      setFormError('Thời gian kết thúc phải sau thời gian bắt đầu.');
-      return;
+
+    const trimmedDesc = description.trim();
+    if (new TextEncoder().encode(trimmedDesc).length > 65_535) {
+      addError('description', 'event-description', 'Ghi chú sự kiện quá dài (tối đa 65.535 byte).');
     }
+
+    if (!eventDate) addError('startDate', 'event-start-date', 'Vui lòng chọn ngày bắt đầu.');
+    if (!startTime) addError('startTime', 'event-start-time', 'Vui lòng chọn giờ bắt đầu.');
+    if (!endTime) addError('endTime', 'event-end-time', 'Vui lòng chọn giờ kết thúc.');
+
+    const resolvedTimezone = resolveDisplayTimeZone(eventTimezone);
+    const startRes =
+      eventDate && startTime
+        ? buildIso(eventDate, startTime, resolvedTimezone, suggestedSlot?.startTimeUtc ?? editingEvent?.startTimeUtc)
+        : { iso: null };
+    const endRes =
+      (endDate || eventDate) && endTime
+        ? buildIso(endDate || eventDate, endTime, resolvedTimezone, suggestedSlot?.endTimeUtc ?? editingEvent?.endTimeUtc)
+        : { iso: null };
+
+    if (eventDate && startTime && !startRes.iso) {
+      addError(
+        'startTime',
+        'event-start-time',
+        startRes.reason === 'NON_EXISTENT_DST'
+          ? `Giờ bắt đầu không tồn tại trong múi giờ ${resolvedTimezone} do đổi giờ DST.`
+          : 'Ngày hoặc giờ bắt đầu không hợp lệ.',
+      );
+    }
+    if ((endDate || eventDate) && endTime && !endRes.iso) {
+      addError(
+        'endTime',
+        'event-end-time',
+        endRes.reason === 'NON_EXISTENT_DST'
+          ? `Giờ kết thúc không tồn tại trong múi giờ ${resolvedTimezone} do đổi giờ DST.`
+          : 'Ngày hoặc giờ kết thúc không hợp lệ.',
+      );
+    }
+
+    const startIso = startRes.iso;
+    const endIso = endRes.iso;
+    const nowMs = Date.now();
+    const editingStartedNow = Boolean(editingEvent && Date.parse(editingEvent.startTimeUtc) <= nowMs);
+    const timeChangedOnEdit = Boolean(
+      editingEvent &&
+        startIso &&
+        endIso &&
+        (startIso !== editingEvent.startTimeUtc || endIso !== editingEvent.endTimeUtc),
+    );
+
+    if (startIso && endIso) {
+      const startMs = Date.parse(startIso);
+      const endMs = Date.parse(endIso);
+      if (endMs <= startMs) {
+        addError('endTime', 'event-end-time', 'Thời gian kết thúc phải sau thời gian bắt đầu.');
+      } else if (endMs - startMs > MAX_EVENT_DURATION_MS) {
+        addError(
+          'endTime',
+          'event-end-time',
+          `Thời lượng một sự kiện không được vượt quá 30 ngày (${MAX_EVENT_DURATION_HOURS} giờ).`,
+        );
+      }
+      if (!editingEvent && startMs <= nowMs) {
+        addError(
+          'startTime',
+          'event-start-time',
+          'Không thể tạo sự kiện với thời gian bắt đầu ở quá khứ hoặc hiện tại.',
+        );
+      } else if (editingStartedNow && timeChangedOnEdit) {
+        addError(
+          'startTime',
+          'event-start-time',
+          'Sự kiện đã bắt đầu nên không thể thay đổi thời gian; bạn vẫn có thể cập nhật ghi chú hoặc trạng thái.',
+        );
+      } else if (editingEvent && !editingStartedNow && timeChangedOnEdit && startMs <= nowMs) {
+        addError(
+          'startTime',
+          'event-start-time',
+          'Không thể dời sự kiện tương lai về thời điểm quá khứ hoặc hiện tại.',
+        );
+      }
+    }
+
+    const reminderParsed = resolveReminderInput(startReminderPreset, startReminderCustom);
+    const reminderChangedOnEdit = !editingEvent
+      || reminderParsed.value !== (editingEvent.reminderMinutes ?? null);
+    setOverdueReminderHint(null);
+    if (reminderParsed.error) {
+      addError('reminder', 'event-reminder-custom', reminderParsed.error);
+    } else if (
+      reminderParsed.value !== null &&
+      startIso &&
+      !editingStartedNow &&
+      (editingEvent ? eventStatus : 'SCHEDULED') === 'SCHEDULED' &&
+      (!editingEvent || timeChangedOnEdit || reminderChangedOnEdit)
+    ) {
+      const startMs = Date.parse(startIso);
+      const remindAtMs = startMs - reminderParsed.value * 60_000;
+      if (startMs > nowMs && remindAtMs <= nowMs) {
+        const msg = `Thời điểm nhắc nhở (trước ${reminderParsed.value} phút) đã trôi qua. Hãy chọn nhắc đúng giờ, giảm số phút hoặc chọn Không nhắc nhở.`;
+        addError('reminder', 'event-reminder-select', msg);
+        setOverdueReminderHint(msg);
+      }
+    }
+
     if (formatType === 'IN_PERSON' && travelEnabled && liveTravelPlan.durationMinutes === null) {
-      setFormError('Vui lòng nhập thời gian di chuyển thủ công hoặc tắt tính năng di chuyển.');
+      addError('travel', 'event-location', 'Vui lòng nhập thời gian di chuyển thủ công hoặc tắt tính năng di chuyển.');
+    }
+
+    const effectiveScope: RecurrenceScope =
+      editingEvent?.recurrenceRuleId ? editScope : 'SINGLE';
+    const shouldIncludeRule = !editingEvent?.recurrenceRuleId || effectiveScope === 'SERIES';
+    let recurrenceRulePayload: RecurrenceRuleDto | null | undefined;
+
+    if (shouldIncludeRule) {
+      if (isRecurring) {
+        const parsedInterval = Number(intervalValue.trim());
+        const parsedCount = Number(maxOccurrences.trim());
+        if (!intervalValue.trim() || !Number.isInteger(parsedInterval) || parsedInterval < 1 || parsedInterval > RECURRENCE_MAX_INTERVAL) {
+          addError('recurrenceInterval', 'event-recurrence-interval', `Khoảng cách lặp phải là số nguyên từ 1 đến ${RECURRENCE_MAX_INTERVAL}.`);
+        }
+        if (recurrenceEndMode === 'COUNT' && (!maxOccurrences.trim() || !Number.isInteger(parsedCount) || parsedCount < RECURRENCE_MIN_OCCURRENCES || parsedCount > RECURRENCE_MAX_OCCURRENCES)) {
+          addError('recurrenceCount', 'event-recurrence-count', `Số lần lặp phải là số nguyên từ ${RECURRENCE_MIN_OCCURRENCES} đến ${RECURRENCE_MAX_OCCURRENCES} lần.`);
+        }
+        const previewCheck = previewRecurrenceDates({
+          startDate: eventDate,
+          frequency,
+          intervalValue: parsedInterval,
+          daysOfWeek,
+          endMode: recurrenceEndMode,
+          maxOccurrences: parsedCount,
+          untilDate,
+          startTime,
+          endDate: endDate || eventDate,
+          endTime,
+          timeZone: resolvedTimezone,
+        });
+        if (previewCheck.error) {
+          addError(
+            recurrenceEndMode === 'UNTIL' ? 'recurrenceUntil' : 'recurrenceCount',
+            recurrenceEndMode === 'UNTIL' ? 'event-recurrence-until' : 'event-recurrence-count',
+            previewCheck.error,
+          );
+        } else {
+          recurrenceRulePayload = {
+            frequency,
+            intervalValue: parsedInterval,
+            daysOfWeek: frequency === 'WEEKLY' ? sortWeekdayCodes(daysOfWeek) : undefined,
+            maxOccurrences: recurrenceEndMode === 'COUNT' ? parsedCount : null,
+            untilDateUtc: recurrenceEndMode === 'UNTIL' ? buildUntilDateUtc(untilDate, resolvedTimezone) : null,
+          };
+        }
+      } else if (editingEvent?.recurrenceRuleId && effectiveScope === 'SERIES') {
+        recurrenceRulePayload = null;
+      }
+    }
+
+    if (Object.keys(nextFieldErrors).length > 0 || !startIso || !endIso) {
+      setFieldErrors(nextFieldErrors);
+      const firstError = focusOrder[0];
+      setFormError(firstError ? nextFieldErrors[firstError[0]] : 'Vui lòng kiểm tra lại các trường chưa hợp lệ.');
+      if (firstError) {
+        document.getElementById(firstError[1])?.focus();
+      }
       return;
     }
+
+    setFieldErrors({});
     setFormError('');
     eventRequestInFlight.current = true;
     setSavingEvent(true);
 
+    const depRemParsed =
+      formatType === 'IN_PERSON' && travelEnabled
+        ? resolveReminderInput(depReminderPreset, depReminderCustom).value
+        : null;
+
+    const eventPayload: Omit<CalendarEventDto, 'id'> = {
+      title: trimmedTitle,
+      description: trimmedDesc,
+      format: formatType,
+      location:
+        formatType === 'NO_LOCATION'
+          ? ''
+          : formatType === 'ONLINE'
+            ? trimmedLocation || 'Online Meet'
+            : trimmedLocation,
+      category,
+      startTimeUtc: startIso,
+      endTimeUtc: endIso,
+      timezone: resolvedTimezone,
+      allDay: editingEvent?.allDay ?? false,
+      status: editingEvent ? eventStatus : 'SCHEDULED',
+      reminderMinutes: reminderParsed.value,
+      departureReminderMinutes: depRemParsed,
+      travelPlan: formatType === 'IN_PERSON' && travelEnabled ? liveTravelPlan : undefined,
+      ...(recurrenceRulePayload !== undefined ? { recurrenceRule: recurrenceRulePayload } : {}),
+    };
+
     try {
-      if (!ignoreConflict) {
+      if (!ignoreConflict && !confirmRegenerate && (!editingStartedNow || timeChangedOnEdit)) {
         const check = await eventsApi.checkConflicts(startIso, endIso, {
-          location: formatType === 'IN_PERSON' ? location.trim() : undefined,
+          location: formatType === 'IN_PERSON' ? trimmedLocation : undefined,
           travelDurationMinutes:
             formatType === 'IN_PERSON' && travelEnabled ? (liveTravelPlan.durationMinutes ?? 0) : 0,
           bufferMinutes: formatType === 'IN_PERSON' && travelEnabled ? bufferMinutes : 0,
-          excludeEventId: editingId ?? undefined,
+          excludeEventId: effectiveScope === 'SINGLE' ? (editingId ?? undefined) : undefined,
+          excludeRecurrenceRuleId:
+            effectiveScope === 'SERIES' ? (editingEvent?.recurrenceRuleId ?? undefined) : undefined,
+          timezone: resolvedTimezone,
+          recurrenceRule: recurrenceRulePayload ?? undefined,
         });
         if (check.hasConflict) {
           setConflictResult(check);
@@ -650,39 +1082,52 @@ export function CalendarPage() {
         }
       }
 
-      const startRem = resolveReminderValue(startReminderPreset, startReminderCustom);
-      const depRem = formatType === 'IN_PERSON' && travelEnabled
-        ? resolveReminderValue(depReminderPreset, depReminderCustom)
-        : null;
+      let idempotencyKey: string | undefined;
+      if (!editingId) {
+        const signature = JSON.stringify(eventPayload);
+        if (pendingCreateIdempotencyRef.current?.signature === signature) {
+          idempotencyKey = pendingCreateIdempotencyRef.current.key;
+        } else {
+          idempotencyKey = generateIdempotencyKey();
+          pendingCreateIdempotencyRef.current = { signature, key: idempotencyKey };
+        }
+      }
 
       await saveMutation.mutateAsync({
-        title: title.trim(),
-        description: description.trim(),
-        format: formatType,
-        location:
-          formatType === 'NO_LOCATION'
-            ? ''
-            : formatType === 'ONLINE'
-              ? location.trim() || 'Online Meet'
-              : location.trim(),
-        category,
-        startTimeUtc: startIso,
-        endTimeUtc: endIso,
-        timezone: startIso === editingEvent?.startTimeUtc
-          ? editingEvent.timezone
-          : Intl.DateTimeFormat().resolvedOptions().timeZone,
-        allDay: editingEvent?.allDay ?? false,
-        status: editingEvent?.status ?? 'SCHEDULED',
-        reminderMinutes: startRem,
-        departureReminderMinutes: depRem,
-        travelPlan: formatType === 'IN_PERSON' && travelEnabled ? liveTravelPlan : undefined,
-        recurrenceRule: isRecurring
-          ? { frequency, intervalValue: 1, maxOccurrences: Number(maxOccurrences) || 6 }
-          : undefined,
+        scope: effectiveScope,
+        confirmRegenerate,
+        idempotencyKey,
+        payload: eventPayload,
       });
     } catch (error) {
-      const message = typeof error === 'object' && error && 'message' in error ? error.message : '';
-      setFormError(typeof message === 'string' && message ? message : 'Không thể lưu sự kiện. Vui lòng thử lại.');
+      const apiErr = error as { code?: string };
+      if (apiErr?.code === 'RECURRENCE_REGENERATE_CONFIRMATION_REQUIRED' && !confirmRegenerate) {
+        setConflictResult(null);
+        setRegenerateConfirmPending({ payload: eventPayload, scope: effectiveScope });
+        return;
+      }
+      setFormError(formatApiErrorMessage(error, 'Không thể lưu sự kiện. Vui lòng thử lại.'));
+    } finally {
+      eventRequestInFlight.current = false;
+      setSavingEvent(false);
+    }
+  }
+
+  async function confirmRegenerateUpdate() {
+    if (!regenerateConfirmPending || eventRequestInFlight.current) return;
+    const pending = regenerateConfirmPending;
+    eventRequestInFlight.current = true;
+    setSavingEvent(true);
+    setFormError('');
+    try {
+      await saveMutation.mutateAsync({
+        scope: pending.scope,
+        confirmRegenerate: true,
+        payload: pending.payload,
+      });
+    } catch (error) {
+      setRegenerateConfirmPending(null);
+      setFormError(formatApiErrorMessage(error, 'Không thể cập nhật chuỗi sự kiện. Vui lòng thử lại.'));
     } finally {
       eventRequestInFlight.current = false;
       setSavingEvent(false);
@@ -799,6 +1244,9 @@ export function CalendarPage() {
                               <TIcon className="h-3 w-3 shrink-0" />
                             )}
                             {ev.groupId && <Users className="h-3 w-3 shrink-0 opacity-80" />}
+                            {(ev.recurrenceRuleId || ev.recurrenceRule) && (
+                              <Repeat className="h-3 w-3 shrink-0 opacity-75" aria-label="Sự kiện lặp" />
+                            )}
                             <span className="truncate tabular-nums">
                               {format(new Date(ev.startTimeUtc), 'HH:mm')} {ev.title}
                             </span>
@@ -889,6 +1337,12 @@ export function CalendarPage() {
                         <Badge tone="neutral">Nhóm</Badge>
                       )}
                       <Badge tone="neutral">{EVENT_CATEGORY_LABELS[ev.category]}</Badge>
+                      {ev.recurrenceRule && (
+                        <Badge tone="neutral">
+                          <Repeat className="mr-1 h-3 w-3" />
+                          {ev.recurrenceRule.frequency === 'WEEKLY' ? 'Lặp tuần' : 'Lặp ngày'}
+                        </Badge>
+                      )}
                       {ev.status !== 'SCHEDULED' && (
                         <Badge tone={ev.status === 'COMPLETED' ? 'success' : 'neutral'}>
                           {EVENT_STATUS_LABELS[ev.status]}
@@ -1076,7 +1530,11 @@ export function CalendarPage() {
         formValues={[
           title, formatType, location, description, category, eventDate, endDate, startTime, endTime,
           startReminderPreset, startReminderPreset === 'CUSTOM' ? startReminderCustom : '',
-          isRecurring, isRecurring ? frequency : '', isRecurring ? maxOccurrences : '',
+          editScope, isRecurring, isRecurring ? frequency : '', isRecurring ? intervalValue : '',
+          isRecurring && frequency === 'WEEKLY' ? daysOfWeek.join(',') : '',
+          isRecurring ? recurrenceEndMode : '',
+          isRecurring && recurrenceEndMode === 'COUNT' ? maxOccurrences : '',
+          isRecurring && recurrenceEndMode === 'UNTIL' ? untilDate : '',
           travelEnabled, travelEnabled ? originType : '', travelEnabled && originType === 'CUSTOM' ? customOrigin : '',
           travelEnabled ? transportMode : '', travelEnabled ? bufferMinutes : 0,
           travelEnabled && manualTravelMode, travelEnabled && manualTravelMode ? manualDuration : '',
@@ -1099,6 +1557,7 @@ export function CalendarPage() {
       >
         <form
           id="event-smart-form"
+          noValidate
           onSubmit={(event) => {
             event.preventDefault();
             void submitEvent();
@@ -1107,10 +1566,15 @@ export function CalendarPage() {
         >
           {!conflictResult && formError && <Alert tone="danger">{formError}</Alert>}
 
-          <FormField label="Tiêu đề sự kiện" required>
+          <FormField label="Tiêu đề sự kiện" htmlFor="event-title" required error={fieldErrors.title}>
             <Input
+              id="event-title"
+              maxLength={200}
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                clearFieldError('title');
+              }}
               placeholder="Ví dụ: Đi học hoặc Họp nhóm tại Hà Đông"
             />
           </FormField>
@@ -1150,30 +1614,136 @@ export function CalendarPage() {
             </FormField>
           </div>
 
+          {editingEvent && (!editingEvent.recurrenceRuleId || editScope === 'SINGLE') && (
+            <FormField label="Trạng thái sự kiện" htmlFor="event-status">
+              <Select
+                id="event-status"
+                value={eventStatus}
+                onChange={(e) => setEventStatus(e.target.value as EventStatus)}
+                options={[
+                  { value: 'SCHEDULED', label: EVENT_STATUS_LABELS.SCHEDULED },
+                  { value: 'COMPLETED', label: EVENT_STATUS_LABELS.COMPLETED },
+                  { value: 'CANCELLED', label: EVENT_STATUS_LABELS.CANCELLED },
+                ]}
+              />
+            </FormField>
+          )}
+
+          {editingAlreadyStarted && (
+            <Alert tone="info">
+              Sự kiện này đã bắt đầu nên không thể đổi ngày giờ; bạn vẫn có thể cập nhật tiêu đề, ghi chú hoặc trạng thái.
+            </Alert>
+          )}
+
+          {eventTimezone !== resolveDisplayTimeZone() && (
+            <p className="text-xs text-[var(--color-text-secondary)]">
+              Múi giờ sự kiện đang dùng: <strong>{eventTimezone}</strong> (ngày giờ bên dưới tính theo múi giờ này).
+            </p>
+          )}
+
           <div className="grid grid-cols-2 gap-3">
-            <FormField label="Ngày bắt đầu" htmlFor="event-start-date" required>
-              <Input id="event-start-date" type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} />
+            <FormField label="Ngày bắt đầu" htmlFor="event-start-date" required error={fieldErrors.startDate}>
+              <Input
+                id="event-start-date"
+                type="date"
+                disabled={editingAlreadyStarted}
+                value={eventDate}
+                onChange={(e) => {
+                  const nextDate = e.target.value;
+                  setEventDate(nextDate);
+                  clearFieldError('startDate');
+                  clearFieldError('startTime');
+                  clearFieldError('endDate');
+                  clearFieldError('endTime');
+                  clearFieldError('reminder');
+                  setOverdueReminderHint(null);
+                  if (nextDate && endDate) {
+                    if (!endDateTouched || endDate < nextDate) {
+                      setEndDate(
+                        startTime && endTime && endTime <= startTime
+                          ? addDaysToDateString(nextDate, 1)
+                          : '',
+                      );
+                    }
+                  }
+                  if (!daysOfWeekTouched && nextDate) {
+                    setDaysOfWeek([getDayCodeFromDateString(nextDate)]);
+                  }
+                  if (untilDate && nextDate && untilDate < nextDate) {
+                    setUntilDate(addDaysToDateString(nextDate, 14));
+                  }
+                }}
+              />
             </FormField>
-            <FormField label="Giờ bắt đầu" htmlFor="event-start-time" required>
-              <Input id="event-start-time" type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+            <FormField label="Giờ bắt đầu" htmlFor="event-start-time" required error={fieldErrors.startTime}>
+              <Input
+                id="event-start-time"
+                type="time"
+                disabled={editingAlreadyStarted}
+                value={startTime}
+                onChange={(e) => {
+                  const nextStart = e.target.value;
+                  setStartTime(nextStart);
+                  if (!endDateTouched && endDate && nextStart && endTime && endTime > nextStart) {
+                    setEndDate('');
+                  }
+                  clearFieldError('startTime');
+                  clearFieldError('endTime');
+                  clearFieldError('reminder');
+                  setOverdueReminderHint(null);
+                }}
+              />
             </FormField>
-            <FormField label="Ngày kết thúc" htmlFor="event-end-date">
-              <Input id="event-end-date" type="date" min={eventDate} value={endDate || eventDate}
-                onChange={(e) => setEndDate(e.target.value === eventDate ? '' : e.target.value)} />
+            <FormField label="Ngày kết thúc" htmlFor="event-end-date" error={fieldErrors.endDate}>
+              <Input
+                id="event-end-date"
+                type="date"
+                disabled={editingAlreadyStarted}
+                min={eventDate}
+                value={endDate || eventDate}
+                onChange={(e) => {
+                  setEndDateTouched(true);
+                  setEndDate(e.target.value === eventDate ? '' : e.target.value);
+                  clearFieldError('endDate');
+                  clearFieldError('endTime');
+                }}
+              />
             </FormField>
-            <FormField label="Giờ kết thúc" htmlFor="event-end-time" required>
-              <Input id="event-end-time" type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
+            <FormField label="Giờ kết thúc" htmlFor="event-end-time" required error={fieldErrors.endTime}>
+              <Input
+                id="event-end-time"
+                type="time"
+                disabled={editingAlreadyStarted}
+                value={endTime}
+                onChange={(e) => {
+                  const nextEnd = e.target.value;
+                  setEndTime(nextEnd);
+                  if (!endDateTouched && endDate && startTime && nextEnd && nextEnd > startTime) {
+                    setEndDate('');
+                  }
+                  clearFieldError('endTime');
+                }}
+              />
             </FormField>
           </div>
 
           {formatType !== 'NO_LOCATION' && (
             <div className="relative">
-              <FormField label={formatType === 'ONLINE' ? 'Liên kết / Nền tảng trực tuyến' : 'Địa điểm diễn ra sự kiện'}>
+              <FormField
+                label={formatType === 'ONLINE' ? 'Liên kết / Nền tảng trực tuyến' : 'Địa điểm diễn ra sự kiện'}
+                htmlFor="event-location"
+                error={fieldErrors.location}
+              >
                 <Input
+                  id="event-location"
+                  maxLength={255}
                   value={location}
                   onFocus={() => formatType === 'IN_PERSON' && setShowPlaceSuggestions(true)}
                   onBlur={() => setTimeout(() => setShowPlaceSuggestions(false), 150)}
-                  onChange={(e) => setLocation(e.target.value)}
+                  onChange={(e) => {
+                    setLocation(e.target.value);
+                    clearFieldError('location');
+                  }}
                   placeholder={
                     formatType === 'ONLINE'
                       ? 'Google Meet / Zoom...'
@@ -1321,7 +1891,7 @@ export function CalendarPage() {
                   <SmartTravelCard
                     plan={liveTravelPlan}
                     eventTitle={title.trim() || undefined}
-                    eventStartIso={buildIso(eventDate, startTime)}
+                    eventStartIso={buildIso(eventDate, startTime, eventTimezone).iso ?? undefined}
                     loading={estimatingTravel}
                     timeoutError={travelTimeoutError}
                     onRetry={() => {
@@ -1344,22 +1914,63 @@ export function CalendarPage() {
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-2">
-                <FormField label="Nhắc trước giờ bắt đầu sự kiện">
+                <FormField label="Nhắc trước giờ bắt đầu sự kiện" htmlFor="event-reminder-select" error={fieldErrors.reminder}>
                   <Select
+                    id="event-reminder-select"
                     value={startReminderPreset}
-                    onChange={(e) => setStartReminderPreset(e.target.value)}
+                    onChange={(e) => {
+                      setStartReminderPreset(e.target.value);
+                      clearFieldError('reminder');
+                      setOverdueReminderHint(null);
+                    }}
                     options={REMINDER_PRESETS}
                   />
                 </FormField>
                 {startReminderPreset === 'CUSTOM' && (
                   <Input
+                    id="event-reminder-custom"
                     type="number"
-                    min={1}
-                    max={10080}
+                    min={0}
+                    max={MAX_REMINDER_MINUTES}
+                    step={1}
                     value={startReminderCustom}
-                    onChange={(e) => setStartReminderCustom(e.target.value)}
-                    placeholder="Số phút trước sự kiện"
+                    onChange={(e) => {
+                      setStartReminderCustom(e.target.value);
+                      clearFieldError('reminder');
+                      setOverdueReminderHint(null);
+                    }}
+                    placeholder="Số phút trước sự kiện (0 = đúng giờ)"
                   />
+                )}
+                {overdueReminderHint && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setStartReminderPreset('0');
+                        clearFieldError('reminder');
+                        setOverdueReminderHint(null);
+                        setFormError('');
+                      }}
+                    >
+                      Đổi sang Nhắc đúng giờ
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setStartReminderPreset('NONE');
+                        clearFieldError('reminder');
+                        setOverdueReminderHint(null);
+                        setFormError('');
+                      }}
+                    >
+                      Chọn Không nhắc
+                    </Button>
+                  </div>
                 )}
               </div>
 
@@ -1375,8 +1986,9 @@ export function CalendarPage() {
                   {depReminderPreset === 'CUSTOM' && (
                     <Input
                       type="number"
-                      min={1}
+                      min={0}
                       max={1440}
+                      step={1}
                       value={depReminderCustom}
                       onChange={(e) => setDepReminderCustom(e.target.value)}
                       placeholder="Số phút trước giờ xuất phát"
@@ -1387,59 +1999,239 @@ export function CalendarPage() {
             </div>
           </div>
 
-          <FormField label="Ghi chú">
+          <FormField label="Ghi chú" htmlFor="event-description" error={fieldErrors.description}>
             <Textarea
+              id="event-description"
               rows={2}
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={(e) => {
+                setDescription(e.target.value);
+                clearFieldError('description');
+              }}
               placeholder="Nội dung cần chuẩn bị..."
             />
           </FormField>
 
-          {preview ? <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)]/40 p-3">
-            <Switch
-              checked={isRecurring}
-              onChange={setIsRecurring}
-              label="Lặp lại sự kiện định kỳ (áp dụng cả nhắc nhở di chuyển)"
-            />
-            {isRecurring && (
-              <div className="mt-3 space-y-3">
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <FormField label="Tần suất">
-                    <Select
-                      value={frequency}
-                      onChange={(e) => setFrequency(e.target.value as 'DAILY' | 'WEEKLY')}
-                      options={[
-                        { value: 'DAILY', label: 'Hàng ngày' },
-                        { value: 'WEEKLY', label: 'Hàng tuần' },
-                      ]}
-                    />
-                  </FormField>
-                  <FormField label="Số lần lặp tối đa">
-                    <Input
-                      type="number"
-                      min={2}
-                      max={52}
-                      value={maxOccurrences}
-                      onChange={(e) => setMaxOccurrences(e.target.value)}
-                    />
-                  </FormField>
-                </div>
-                <div className="flex items-center gap-2 rounded-lg bg-[var(--color-bg-surface)] px-3 py-2 text-xs text-[var(--color-text-secondary)]">
-                  <Repeat className="h-3.5 w-3.5 text-[var(--color-primary)]" />
-                  <span>
-                    Xem trước: Sự kiện sẽ lặp{' '}
-                    <strong className="text-[var(--color-text-primary)]">
-                      {frequency === 'WEEKLY' ? 'hàng tuần' : 'hàng ngày'}
-                    </strong>{' '}
-                    ({maxOccurrences || 6} lần), giữ nguyên giờ xuất phát &amp; nhắc chuẩn bị.
-                  </span>
-                </div>
+          {editingEvent?.recurrenceRuleId && (
+            <div className="space-y-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)]/40 p-3">
+              <div className="text-xs font-semibold text-[var(--color-text-primary)]">
+                Phạm vi áp dụng thay đổi
               </div>
+              <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Phạm vi cập nhật sự kiện lặp">
+                <label className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2.5 text-xs transition ${
+                  editScope === 'SINGLE'
+                    ? 'border-[var(--color-primary)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)]'
+                    : 'border-[var(--color-border)] bg-transparent text-[var(--color-text-secondary)]'
+                }`}>
+                  <input
+                    type="radio"
+                    name="edit-recurrence-scope"
+                    checked={editScope === 'SINGLE'}
+                    onChange={() => setEditScope('SINGLE')}
+                    className="mt-0.5 accent-[var(--color-primary)]"
+                  />
+                  <span>
+                    <strong className="block font-medium text-[var(--color-text-primary)]">Chỉ sự kiện này</strong>
+                    Không làm thay đổi các buổi khác trong chuỗi.
+                  </span>
+                </label>
+                <label className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2.5 text-xs transition ${
+                  editScope === 'SERIES'
+                    ? 'border-[var(--color-primary)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)]'
+                    : 'border-[var(--color-border)] bg-transparent text-[var(--color-text-secondary)]'
+                }`}>
+                  <input
+                    type="radio"
+                    name="edit-recurrence-scope"
+                    checked={editScope === 'SERIES'}
+                    onChange={() => setEditScope('SERIES')}
+                    className="mt-0.5 accent-[var(--color-primary)]"
+                  />
+                  <span>
+                    <strong className="block font-medium text-[var(--color-text-primary)]">
+                      Toàn bộ chuỗi{editingEvent.seriesCount ? ` (${editingEvent.seriesCount} buổi)` : ''}
+                    </strong>
+                    Chỉ cập nhật các buổi tương lai đang lên lịch; buổi đã diễn ra, hoàn thành hoặc đã hủy được giữ nguyên.
+                  </span>
+                </label>
+              </div>
+            </div>
+          )}
+
+          <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-elevated)]/40 p-3">
+            {!canEditRecurrenceConfig ? (
+              <div className="flex items-start gap-2 text-xs text-[var(--color-text-secondary)]">
+                <Repeat className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" />
+                <span>
+                  {editingEvent?.recurrenceRule
+                    ? `Thuộc chuỗi: ${formatRecurrenceSummary(editingEvent.recurrenceRule, editingEvent.seriesCount, editingEvent.timezone)}. Chọn "Toàn bộ chuỗi" phía trên để đổi quy tắc lặp hoặc ngừng lặp.`
+                    : 'Chọn "Toàn bộ chuỗi" phía trên để thay đổi quy tắc lặp.'}
+                </span>
+              </div>
+            ) : (
+              <>
+                <Switch
+                  checked={isRecurring}
+                  onChange={(checked) => {
+                    setIsRecurring(checked);
+                    if (checked && !daysOfWeekTouched && eventDate) {
+                      setDaysOfWeek([getDayCodeFromDateString(eventDate)]);
+                    }
+                  }}
+                  label="Lặp lại sự kiện định kỳ"
+                />
+                {isRecurring && (
+                  <div className="mt-3 space-y-3 border-t border-[var(--color-border)] pt-3">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <FormField label="Tần suất" htmlFor="event-recurrence-frequency">
+                        <Select
+                          id="event-recurrence-frequency"
+                          value={frequency}
+                          onChange={(e) => setFrequency(e.target.value as 'DAILY' | 'WEEKLY')}
+                          options={[
+                            { value: 'DAILY', label: 'Hằng ngày' },
+                            { value: 'WEEKLY', label: 'Hằng tuần' },
+                          ]}
+                        />
+                      </FormField>
+                      <FormField
+                        label={frequency === 'WEEKLY' ? 'Lặp mỗi (tuần)' : 'Lặp mỗi (ngày)'}
+                        htmlFor="event-recurrence-interval"
+                      >
+                        <Input
+                          id="event-recurrence-interval"
+                          type="number"
+                          min={1}
+                          max={RECURRENCE_MAX_INTERVAL}
+                          value={intervalValue}
+                          onChange={(e) => setIntervalValue(e.target.value)}
+                        />
+                      </FormField>
+                    </div>
+
+                    {frequency === 'WEEKLY' && (
+                      <div className="space-y-1.5">
+                        <div className="text-xs font-medium text-[var(--color-text-primary)]">
+                          Chọn thứ trong tuần
+                        </div>
+                        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Chọn thứ trong tuần">
+                          {WEEKDAY_OPTIONS.map((day) => {
+                            const active = daysOfWeek.includes(day.code);
+                            return (
+                              <button
+                                key={day.code}
+                                type="button"
+                                aria-pressed={active}
+                                aria-label={day.label}
+                                onClick={() => {
+                                  setDaysOfWeekTouched(true);
+                                  setDaysOfWeek((prev) =>
+                                    prev.includes(day.code)
+                                      ? prev.filter((item) => item !== day.code)
+                                      : sortWeekdayCodes([...prev, day.code]),
+                                  );
+                                }}
+                                className={`min-w-[38px] rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                                  active
+                                    ? 'border-[var(--color-brand-action)] bg-[var(--color-brand-action)] text-white'
+                                    : 'border-[var(--color-border)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+                                }`}
+                              >
+                                {day.short}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <FormField label="Giới hạn kết thúc">
+                        <div className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-1">
+                          <button
+                            type="button"
+                            onClick={() => setRecurrenceEndMode('COUNT')}
+                            className={`rounded-md px-2 py-1.5 text-xs font-medium transition ${
+                              recurrenceEndMode === 'COUNT'
+                                ? 'bg-[var(--color-brand-action)] text-white'
+                                : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+                            }`}
+                          >
+                            Theo số lần
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRecurrenceEndMode('UNTIL')}
+                            className={`rounded-md px-2 py-1.5 text-xs font-medium transition ${
+                              recurrenceEndMode === 'UNTIL'
+                                ? 'bg-[var(--color-brand-action)] text-white'
+                                : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+                            }`}
+                          >
+                            Theo ngày
+                          </button>
+                        </div>
+                      </FormField>
+
+                      {recurrenceEndMode === 'COUNT' ? (
+                        <FormField
+                          label={`Số lần lặp (${RECURRENCE_MIN_OCCURRENCES}–${RECURRENCE_MAX_OCCURRENCES})`}
+                          htmlFor="event-recurrence-count"
+                        >
+                          <Input
+                            id="event-recurrence-count"
+                            type="number"
+                            min={RECURRENCE_MIN_OCCURRENCES}
+                            max={RECURRENCE_MAX_OCCURRENCES}
+                            value={maxOccurrences}
+                            onChange={(e) => setMaxOccurrences(e.target.value)}
+                          />
+                        </FormField>
+                      ) : (
+                        <FormField
+                          label={`Đến hết ngày (tối đa ${RECURRENCE_MAX_SPAN_DAYS} ngày)`}
+                          htmlFor="event-recurrence-until"
+                        >
+                          <Input
+                            id="event-recurrence-until"
+                            type="date"
+                            min={eventDate}
+                            max={addDaysToDateString(eventDate, RECURRENCE_MAX_SPAN_DAYS)}
+                            value={untilDate}
+                            onChange={(e) => setUntilDate(e.target.value)}
+                          />
+                        </FormField>
+                      )}
+                    </div>
+
+                    {recurrencePreview?.error ? (
+                      <Alert tone="danger">{recurrencePreview.error}</Alert>
+                    ) : recurrencePreview && recurrencePreview.dates.length > 0 ? (
+                      <div className="flex items-start gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs text-[var(--color-text-secondary)]">
+                        <Repeat className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" />
+                        <span>
+                          Dự kiến tạo{' '}
+                          <strong className="text-[var(--color-text-primary)]">
+                            {recurrencePreview.dates.length} buổi
+                          </strong>{' '}
+                          ({formatShortDateVi(recurrencePreview.dates[0])}
+                          {recurrencePreview.dates.length > 1
+                            ? ` – ${formatShortDateVi(recurrencePreview.dates[recurrencePreview.dates.length - 1])}`
+                            : ''})
+                          , tối đa {RECURRENCE_MAX_OCCURRENCES} buổi.
+                        </span>
+                      </div>
+                    ) : null}
+                  </div>
+                )}
+              </>
             )}
-          </div> : <p className="text-xs text-[var(--color-text-secondary)]">
-            Lịch lặp, định tuyến và nhắc giờ xuất phát chưa khả dụng.
-          </p>}
+          </div>
+          {!preview && (
+            <p className="text-xs text-[var(--color-text-secondary)]">
+              Định tuyến di chuyển và nhắc giờ xuất phát chưa khả dụng.
+            </p>
+          )}
         </form>
       </Modal>
 
@@ -1465,6 +2257,11 @@ export function CalendarPage() {
       >
         {conflictResult && (
           <div className="space-y-4 text-sm">
+            {isRecurring && conflictResult.conflictingOccurrenceCount && conflictResult.conflictingOccurrenceCount > 0 && (
+              <p className="text-xs font-medium text-[var(--color-text-secondary)]">
+                Có {conflictResult.conflictingOccurrenceCount} buổi trong chuỗi lịch lặp trùng với các sự kiện sau:
+              </p>
+            )}
             {conflictResult.conflicts.length > 0 && (
               <ul className="list-disc pl-5 text-[var(--color-text-primary)]">
                 {conflictResult.conflicts.map((c) => (
@@ -1511,32 +2308,36 @@ export function CalendarPage() {
                   Dời sang {formatEventTimeRange(slot.startTimeUtc, slot.endTimeUtc)}
                 </Button>
               ))}
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={savingEvent}
-                onClick={() => {
-                  setFormatType('ONLINE');
-                  setTravelEnabled(false);
-                  closeConflictDialog();
-                }}
-              >
-                Chuyển sang trực tuyến
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={savingEvent}
-                onClick={() => {
-                  setTransportMode('MOTORBIKE');
-                  setBufferMinutes(0);
-                  closeConflictDialog();
-                }}
-              >
-                Đổi sang xe máy và đặt dự phòng về 0 phút
-              </Button>
+              {preview && (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={savingEvent}
+                    onClick={() => {
+                      setFormatType('ONLINE');
+                      setTravelEnabled(false);
+                      closeConflictDialog();
+                    }}
+                  >
+                    Chuyển sang trực tuyến
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={savingEvent}
+                    onClick={() => {
+                      setTransportMode('MOTORBIKE');
+                      setBufferMinutes(0);
+                      closeConflictDialog();
+                    }}
+                  >
+                    Đổi sang xe máy và đặt dự phòng về 0 phút
+                  </Button>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -1567,7 +2368,7 @@ export function CalendarPage() {
               {selectedEvent.recurrenceRule && (
                 <Badge tone="neutral">
                   <Repeat className="mr-1 h-3 w-3" />
-                  Lặp {selectedEvent.recurrenceRule.frequency === 'WEEKLY' ? 'hàng tuần' : 'hàng ngày'}
+                  {formatRecurrenceSummary(selectedEvent.recurrenceRule, selectedEvent.seriesCount, selectedEvent.timezone)}
                 </Badge>
               )}
             </div>
@@ -1722,7 +2523,15 @@ export function CalendarPage() {
                 )}
               </div>
 
-              <Button variant="danger" size="sm" onClick={() => setDeleteTarget(selectedEvent)}>
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={() => {
+                  setDeleteError('');
+                  setDeleteScope('SINGLE');
+                  setDeleteTarget(selectedEvent);
+                }}
+              >
                 <Trash2 className="h-3.5 w-3.5" />
                 Xóa
               </Button>
@@ -1863,15 +2672,154 @@ export function CalendarPage() {
         </div>
       </Modal>
 
+      <Modal
+        open={Boolean(regenerateConfirmPending)}
+        onClose={() => {
+          if (!savingEvent) setRegenerateConfirmPending(null);
+        }}
+        preventClose={savingEvent}
+        closeOnBackdrop={false}
+        title="Xác nhận cập nhật quy tắc lịch lặp"
+        size="sm"
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={savingEvent}
+              onClick={() => setRegenerateConfirmPending(null)}
+            >
+              Quay lại
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              loading={savingEvent}
+              onClick={() => void confirmRegenerateUpdate()}
+            >
+              Xác nhận cập nhật
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-[var(--color-text-secondary)]">
+          Bạn đã từng xóa một số buổi trong chuỗi này. Việc thay đổi quy tắc lặp có thể tạo lại các buổi đó. Bạn có muốn tiếp tục không?
+        </p>
+      </Modal>
+
       <ConfirmDialog
-        open={Boolean(deleteTarget)}
+        open={Boolean(deleteTarget) && !deleteTarget?.recurrenceRuleId}
         title={`Xóa sự kiện “${deleteTarget?.title ?? ''}”?`}
-        description="Sự kiện này sẽ bị xóa khỏi lịch cá nhân của bạn."
+        description={
+          deleteError
+            ? deleteError
+            : 'Sự kiện này sẽ bị xóa khỏi lịch cá nhân của bạn.'
+        }
         confirmLabel="Xóa sự kiện"
         danger
-        onCancel={() => setDeleteTarget(null)}
-        onConfirm={async () => { if (deleteTarget) await deleteMutation.mutateAsync(deleteTarget.id); }}
+        onCancel={() => {
+          setDeleteError('');
+          setDeleteTarget(null);
+        }}
+        onConfirm={async () => {
+          if (!deleteTarget) return;
+          setDeleteError('');
+          try {
+            await deleteMutation.mutateAsync({ id: deleteTarget.id, scope: 'SINGLE' });
+          } catch (error) {
+            const msg = formatApiErrorMessage(error, 'Không thể xóa sự kiện. Vui lòng thử lại.');
+            setDeleteError(msg);
+            toast.error(msg);
+          }
+        }}
       />
+
+      <Modal
+        open={Boolean(deleteTarget?.recurrenceRuleId)}
+        onClose={() => {
+          if (!deleteMutation.isPending) {
+            setDeleteError('');
+            setDeleteTarget(null);
+            setDeleteScope('SINGLE');
+          }
+        }}
+        preventClose={deleteMutation.isPending}
+        title={`Xóa sự kiện lặp “${deleteTarget?.title ?? ''}”?`}
+        size="sm"
+        footer={
+          <>
+            <ModalCancelButton>Hủy</ModalCancelButton>
+            <Button
+              variant="danger"
+              loading={deleteMutation.isPending}
+              onClick={async () => {
+                if (!deleteTarget) return;
+                setDeleteError('');
+                try {
+                  await deleteMutation.mutateAsync({ id: deleteTarget.id, scope: deleteScope });
+                } catch (error) {
+                  setDeleteError(formatApiErrorMessage(error, 'Không thể xóa sự kiện lặp. Vui lòng thử lại.'));
+                }
+              }}
+            >
+              {deleteScope === 'SERIES' ? 'Xóa toàn bộ chuỗi' : 'Xóa sự kiện này'}
+            </Button>
+          </>
+        }
+      >
+        {deleteTarget && (
+          <div className="space-y-3 text-sm">
+            {deleteError && <Alert tone="danger">{deleteError}</Alert>}
+            <p className="text-xs text-[var(--color-text-secondary)]">
+              Chọn phạm vi xóa để tránh làm mất ngoài ý muốn các buổi khác trong chuỗi.
+            </p>
+            <div className="space-y-2" role="radiogroup" aria-label="Phạm vi xóa sự kiện lặp">
+              <label className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 text-xs transition ${
+                deleteScope === 'SINGLE'
+                  ? 'border-[var(--color-primary)] bg-[var(--color-bg-elevated)]/60'
+                  : 'border-[var(--color-border)]'
+              }`}>
+                <input
+                  type="radio"
+                  name="delete-recurrence-scope"
+                  checked={deleteScope === 'SINGLE'}
+                  onChange={() => {
+                    setDeleteScope('SINGLE');
+                    setDeleteError('');
+                  }}
+                  className="mt-0.5 accent-[var(--color-primary)]"
+                />
+                <span>
+                  <strong className="block font-medium text-[var(--color-text-primary)]">Chỉ xóa sự kiện này</strong>
+                  Các buổi còn lại trong chuỗi vẫn được giữ nguyên.
+                </span>
+              </label>
+              <label className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 text-xs transition ${
+                deleteScope === 'SERIES'
+                  ? 'border-[var(--color-danger)] bg-[var(--color-danger-soft)]/40'
+                  : 'border-[var(--color-border)]'
+              }`}>
+                <input
+                  type="radio"
+                  name="delete-recurrence-scope"
+                  checked={deleteScope === 'SERIES'}
+                  onChange={() => {
+                    setDeleteScope('SERIES');
+                    setDeleteError('');
+                  }}
+                  className="mt-0.5 accent-[var(--color-danger)]"
+                />
+                <span>
+                  <strong className="block font-medium text-[var(--color-text-primary)]">
+                    Xóa toàn bộ chuỗi{deleteTarget.seriesCount ? ` (${deleteTarget.seriesCount} buổi)` : ''}
+                  </strong>
+                  Chỉ xóa các buổi tương lai đang lên lịch; các buổi đã diễn ra, hoàn thành hoặc đã hủy được giữ nguyên.
+                </span>
+              </label>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

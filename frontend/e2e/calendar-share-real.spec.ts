@@ -76,7 +76,9 @@ test('chủ lịch chia sẻ theo quyền qua link và QR, khách tải ICS và 
   const title = `Cuộc họp riêng ${tag}`;
   const description = `Ghi chú riêng ${tag}`;
   const location = `Phòng riêng ${tag}`;
-  const eventDate = new Intl.DateTimeFormat('sv-SE', { timeZone: timezoneId }).format(new Date());
+  const eventDate = new Intl.DateTimeFormat('sv-SE', { timeZone: timezoneId }).format(
+    new Date(Date.now() + 86_400_000),
+  );
   const icsDate = eventDate.replaceAll('-', '');
   const register = await request.post(`${api}/auth/register`, {
     data: { email, password, fullName: 'Kiểm thử chia sẻ lịch' },

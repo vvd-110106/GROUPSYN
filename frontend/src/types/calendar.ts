@@ -3,13 +3,15 @@ import type { EventFormat, TravelPlanDto } from '@/types/travel';
 export type EventCategory = 'WORK' | 'STUDY' | 'PERSONAL' | 'GROUP' | 'HEALTH' | 'OTHER';
 export type EventStatus = 'SCHEDULED' | 'COMPLETED' | 'CANCELLED';
 export type RecurrenceFrequency = 'DAILY' | 'WEEKLY';
+export type RecurrenceScope = 'SINGLE' | 'SERIES';
+export type RecurrenceDayCode = 'MON' | 'TUE' | 'WED' | 'THU' | 'FRI' | 'SAT' | 'SUN';
 
 export interface RecurrenceRuleDto {
   frequency: RecurrenceFrequency;
   intervalValue: number;
-  daysOfWeek?: string[];
-  maxOccurrences?: number;
-  untilDateUtc?: string;
+  daysOfWeek?: RecurrenceDayCode[] | null;
+  maxOccurrences?: number | null;
+  untilDateUtc?: string | null;
 }
 
 export interface CalendarEventDto {
@@ -28,7 +30,9 @@ export interface CalendarEventDto {
   departureReminderMinutes?: number | null;
   travelPlan?: TravelPlanDto;
   groupId?: number;
-  recurrenceRule?: RecurrenceRuleDto;
+  recurrenceRuleId?: number | null;
+  recurrenceRule?: RecurrenceRuleDto | null;
+  seriesCount?: number | null;
 }
 
 export interface TravelConflictDto {
@@ -46,6 +50,7 @@ export interface ConflictCheckResponse {
   conflicts: CalendarEventDto[];
   travelConflicts?: TravelConflictDto[];
   suggestedSlots: Array<{ startTimeUtc: string; endTimeUtc: string }>;
+  conflictingOccurrenceCount?: number;
 }
 
 export interface CalendarShareDto {

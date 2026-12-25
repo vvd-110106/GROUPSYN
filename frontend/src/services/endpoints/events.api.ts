@@ -5,6 +5,8 @@ import type {
   CalendarShareDto,
   CalendarSharePermission,
   ConflictCheckResponse,
+  RecurrenceRuleDto,
+  RecurrenceScope,
   SharedCalendarDto,
 } from '@/types/calendar';
 
@@ -17,16 +19,38 @@ export const eventsApi = {
     const res = await apiClient.get<ApiResponse<CalendarEventDto[]>>('/events', { params });
     return res.data.data;
   },
-  async create(payload: Omit<CalendarEventDto, 'id'>): Promise<CalendarEventDto> {
-    const res = await apiClient.post<ApiResponse<CalendarEventDto>>('/events', payload);
+  async create(
+    payload: Omit<CalendarEventDto, 'id'>,
+    options?: { idempotencyKey?: string },
+  ): Promise<CalendarEventDto> {
+    const res = await apiClient.post<ApiResponse<CalendarEventDto>>('/events', payload, {
+      headers: options?.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : undefined,
+    });
     return res.data.data;
   },
-  async update(id: number, payload: Partial<CalendarEventDto>): Promise<CalendarEventDto> {
-    const res = await apiClient.put<ApiResponse<CalendarEventDto>>(`/events/${id}`, payload);
+  async update(
+    id: number,
+    payload: Partial<CalendarEventDto>,
+    scope: RecurrenceScope = 'SINGLE',
+    options?: { confirmRegenerate?: boolean },
+  ): Promise<CalendarEventDto> {
+    const params: Record<string, string | boolean> = {};
+    if (scope === 'SERIES') params.scope = scope;
+    if (options?.confirmRegenerate) params.confirmRegenerate = true;
+    const res = await apiClient.put<ApiResponse<CalendarEventDto>>(`/events/${id}`, payload, {
+      params: Object.keys(params).length > 0 ? params : undefined,
+    });
     return res.data.data;
   },
-  async remove(id: number): Promise<void> {
-    await apiClient.delete(`/events/${id}`);
+  async remove(
+    id: number,
+    scope: RecurrenceScope = 'SINGLE',
+  ): Promise<{ deletedId: number; deletedCount?: number }> {
+    const res = await apiClient.delete<ApiResponse<{ deletedId: number; deletedCount?: number }>>(
+      `/events/${id}`,
+      { params: scope === 'SERIES' ? { scope } : undefined },
+    );
+    return res.data.data ?? { deletedId: id };
   },
   async checkConflicts(
     startTimeUtc: string,
@@ -36,6 +60,9 @@ export const eventsApi = {
       travelDurationMinutes?: number;
       bufferMinutes?: number;
       excludeEventId?: number;
+      timezone?: string;
+      recurrenceRule?: RecurrenceRuleDto;
+      excludeRecurrenceRuleId?: number;
     },
   ): Promise<ConflictCheckResponse> {
     const res = await apiClient.post<ApiResponse<ConflictCheckResponse>>('/events/check-conflicts', {

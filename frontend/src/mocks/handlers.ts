@@ -1,5 +1,15 @@
 import { delay, http, HttpResponse } from 'msw';
 import { env } from '@/app/env';
+import {
+  getDayCodeFromDateString,
+  MAX_EVENT_DURATION_MS,
+  previewRecurrenceDates,
+} from '@/features/calendar/recurrenceUtils';
+import {
+  formatDatePartInTimeZone,
+  formatTimePartInTimeZone,
+  resolveDisplayTimeZone,
+} from '@/utils/format';
 import { mockDb } from '@/mocks/db';
 import type { PilotFeedbackDto } from '@/types/admin';
 import type { PageResponse } from '@/types/api';
@@ -14,6 +24,43 @@ const API = env.apiBaseUrl;
 const profilePreferences = new Map<number, { timezone: string; themePreference: ThemePreference }>();
 const mockResetCodes = new Map<string, number>();
 const mockResetTokens = new Map<string, number>();
+const mockEventIdempotency = new Map<string, { payloadHash: string; eventId: number }>();
+const mockSeriesDeletedFlags = new Set<number>();
+
+function hashMockEventPayload(body: Omit<CalendarEventDto, 'id'>): string {
+  return JSON.stringify({
+    title: (body.title ?? '').trim(),
+    description: body.description ?? null,
+    location: body.location ?? null,
+    category: body.category ?? null,
+    startTimeUtc: body.startTimeUtc,
+    endTimeUtc: body.endTimeUtc,
+    timezone: body.timezone ?? 'Asia/Ho_Chi_Minh',
+    allDay: Boolean(body.allDay),
+    status: body.status ?? 'SCHEDULED',
+    reminderMinutes: body.reminderMinutes ?? null,
+    format: body.format ?? null,
+    recurrenceRule: body.recurrenceRule ?? null,
+  });
+}
+
+function isEditableFutureMockEvent(ev: CalendarEventDto, nowMs: number): boolean {
+  return Date.parse(ev.startTimeUtc) > nowMs && ev.status === 'SCHEDULED';
+}
+
+function sameMockRecurrenceRule(
+  a: CalendarEventDto['recurrenceRule'],
+  b: CalendarEventDto['recurrenceRule'],
+): boolean {
+  if (!a || !b) return false;
+  return (
+    a.frequency === b.frequency &&
+    (a.intervalValue || 1) === (b.intervalValue || 1) &&
+    JSON.stringify(a.daysOfWeek ?? null) === JSON.stringify(b.daysOfWeek ?? null) &&
+    (a.maxOccurrences ?? null) === (b.maxOccurrences ?? null) &&
+    (a.untilDateUtc ?? null) === (b.untilDateUtc ?? null)
+  );
+}
 
 const mockAvailability = new Map<string, AvailabilitySlotDto[]>();
 
@@ -436,6 +483,22 @@ export const handlers = [
     if (url.searchParams.get('mockScenario') === 'empty') return ok([]);
     const from = url.searchParams.get('from');
     const to = url.searchParams.get('to');
+    if (from && Number.isNaN(Date.parse(from))) {
+      return fail('VALIDATION_ERROR', 'Mốc thời gian truy vấn không hợp lệ.', 400);
+    }
+    if (to && Number.isNaN(Date.parse(to))) {
+      return fail('VALIDATION_ERROR', 'Mốc thời gian truy vấn không hợp lệ.', 400);
+    }
+    if (from && to) {
+      const fromMs = Date.parse(from);
+      const toMs = Date.parse(to);
+      if (toMs <= fromMs) {
+        return fail('VALIDATION_ERROR', 'Thời gian kết thúc phải sau thời gian bắt đầu.', 400);
+      }
+      if (toMs - fromMs > 366 * 5 * 86_400_000) {
+        return fail('VALIDATION_ERROR', 'Khoảng thời gian truy vấn tối đa là 5 năm.', 400);
+      }
+    }
     return ok(mockDb.events.filter((event) =>
       (!from || new Date(event.endTimeUtc) > new Date(from))
       && (!to || new Date(event.startTimeUtc) < new Date(to)),
@@ -444,24 +507,319 @@ export const handlers = [
 
   http.post(`${API}/events`, async ({ request }) => {
     const body = (await request.json()) as Omit<CalendarEventDto, 'id'>;
-    const created: CalendarEventDto = { ...body, id: Date.now() };
-    mockDb.events.push(created);
-    return ok(created, 'Tạo sự kiện thành công', 201);
+    const nowMs = Date.now();
+    const idempotencyKey = request.headers.get('Idempotency-Key')?.trim() || null;
+    if (request.headers.has('Idempotency-Key') && (!idempotencyKey || idempotencyKey.length > 128)) {
+      return fail('VALIDATION_ERROR', 'Khóa chống tạo trùng (Idempotency-Key) không hợp lệ.', 400);
+    }
+    const payloadHash = idempotencyKey ? hashMockEventPayload(body) : null;
+    if (idempotencyKey && mockEventIdempotency.has(idempotencyKey)) {
+      const stored = mockEventIdempotency.get(idempotencyKey)!;
+      if (stored.payloadHash !== payloadHash) {
+        return fail(
+          'IDEMPOTENCY_CONFLICT',
+          'Khóa chống tạo trùng đã được dùng cho một yêu cầu có nội dung khác.',
+          409,
+        );
+      }
+      const existing = mockDb.events.find((e) => e.id === stored.eventId);
+      if (!existing) {
+        return fail('CONFLICT', 'Yêu cầu tạo sự kiện trước đó đã được xử lý nhưng sự kiện tương ứng đã bị xóa.', 409);
+      }
+      return ok(existing, 'Đã tạo sự kiện.', 201);
+    }
+
+    if ((body.title ?? '').trim().length < 2) {
+      return fail('VALIDATION_ERROR', 'Tiêu đề sự kiện phải có ít nhất 2 ký tự.', 400);
+    }
+    if (body.status && body.status !== 'SCHEDULED') {
+      return fail('VALIDATION_ERROR', 'Sự kiện tạo mới phải ở trạng thái đã lên lịch (SCHEDULED).', 400);
+    }
+    const startMs = Date.parse(body.startTimeUtc);
+    const endMs = Date.parse(body.endTimeUtc);
+    if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) {
+      return fail('VALIDATION_ERROR', 'Thời gian kết thúc phải sau thời gian bắt đầu.', 400);
+    }
+    if (endMs - startMs > MAX_EVENT_DURATION_MS) {
+      return fail('VALIDATION_ERROR', 'Thời lượng một sự kiện không được vượt quá 30 ngày (720 giờ).', 400);
+    }
+    if (startMs <= nowMs) {
+      return fail('VALIDATION_ERROR', 'Không thể tạo sự kiện với thời gian bắt đầu ở quá khứ hoặc hiện tại.', 400);
+    }
+    if (body.reminderMinutes !== undefined && body.reminderMinutes !== null) {
+      if (!Number.isInteger(body.reminderMinutes) || body.reminderMinutes < 0 || body.reminderMinutes > 10_080) {
+        return fail('VALIDATION_ERROR', 'Số phút nhắc sự kiện phải là số nguyên từ 0 đến 10080 phút.', 400);
+      }
+      if (startMs - body.reminderMinutes * 60_000 <= nowMs) {
+        return fail(
+          'VALIDATION_ERROR',
+          'Thời điểm nhắc nhở đã trôi qua. Vui lòng chọn số phút nhắc nhỏ hơn, nhắc đúng giờ (0 phút) hoặc chọn không nhắc nhở.',
+          400,
+        );
+      }
+    }
+
+    if (!body.recurrenceRule) {
+      const created: CalendarEventDto = {
+        ...body,
+        title: body.title.trim(),
+        status: 'SCHEDULED',
+        id: Date.now(),
+      };
+      mockDb.events.push(created);
+      if (idempotencyKey && payloadHash) {
+        mockEventIdempotency.set(idempotencyKey, { payloadHash, eventId: created.id });
+      }
+      return ok(created, 'Đã tạo sự kiện.', 201);
+    }
+
+    const tz = resolveDisplayTimeZone(body.timezone);
+    const startDate = formatDatePartInTimeZone(body.startTimeUtc, tz);
+    const endDate = formatDatePartInTimeZone(body.endTimeUtc, tz);
+    const startTime = formatTimePartInTimeZone(body.startTimeUtc, tz);
+    const endTime = formatTimePartInTimeZone(body.endTimeUtc, tz);
+    const rule = body.recurrenceRule;
+    const endMode = rule.untilDateUtc && !rule.maxOccurrences ? 'UNTIL' : 'COUNT';
+    const preview = previewRecurrenceDates({
+      startDate,
+      frequency: rule.frequency,
+      intervalValue: rule.intervalValue || 1,
+      daysOfWeek:
+        rule.frequency === 'WEEKLY'
+          ? (rule.daysOfWeek?.length ? rule.daysOfWeek : [getDayCodeFromDateString(startDate)])
+          : [],
+      endMode,
+      maxOccurrences: rule.maxOccurrences ?? 4,
+      untilDate: rule.untilDateUtc ? formatDatePartInTimeZone(rule.untilDateUtc, tz) : startDate,
+      startTime,
+      endDate,
+      endTime,
+      timeZone: tz,
+    });
+    if (preview.error || !preview.slots?.length) {
+      return fail('VALIDATION_ERROR', preview.error || 'Cấu hình lịch lặp không hợp lệ.', 400);
+    }
+    const baseId = Date.now();
+    const ruleId = baseId;
+    const createdEvents: CalendarEventDto[] = preview.slots.map((slot, index) => ({
+      ...body,
+      title: body.title.trim(),
+      status: 'SCHEDULED',
+      timezone: tz,
+      id: baseId + index + 1,
+      startTimeUtc: slot.startTimeUtc,
+      endTimeUtc: slot.endTimeUtc,
+      recurrenceRuleId: ruleId,
+      seriesCount: preview.slots!.length,
+    }));
+    mockDb.events.push(...createdEvents);
+    if (idempotencyKey && payloadHash) {
+      mockEventIdempotency.set(idempotencyKey, { payloadHash, eventId: createdEvents[0].id });
+    }
+    return ok(createdEvents[0], `Đã tạo chuỗi ${createdEvents.length} sự kiện lặp.`, 201);
   }),
 
   http.put(`${API}/events/:id`, async ({ params, request }) => {
     const id = Number(params.id);
+    const url = new URL(request.url);
+    const scope = url.searchParams.get('scope') ?? 'SINGLE';
+    const confirmRegenerate = url.searchParams.get('confirmRegenerate') === 'true';
     const patch = (await request.json()) as Partial<CalendarEventDto>;
     const idx = mockDb.events.findIndex((e) => e.id === id);
     if (idx === -1) return fail('NOT_FOUND', 'Không tìm thấy sự kiện', 404);
-    mockDb.events[idx] = { ...mockDb.events[idx], ...patch };
-    return ok(mockDb.events[idx], 'Cập nhật sự kiện thành công');
+    const target = mockDb.events[idx];
+    const nowMs = Date.now();
+
+    if (patch.reminderMinutes !== undefined && patch.reminderMinutes !== null) {
+      if (!Number.isInteger(patch.reminderMinutes) || patch.reminderMinutes < 0 || patch.reminderMinutes > 10_080) {
+        return fail('VALIDATION_ERROR', 'Số phút nhắc sự kiện phải là số nguyên từ 0 đến 10080 phút.', 400);
+      }
+    }
+
+    if (scope === 'SERIES' && target.recurrenceRuleId) {
+      const ruleId = target.recurrenceRuleId;
+      const series = mockDb.events
+        .filter((e) => e.recurrenceRuleId === ruleId)
+        .sort((a, b) => Date.parse(a.startTimeUtc) - Date.parse(b.startTimeUtc));
+      const editableFuture = series.filter((e) => isEditableFutureMockEvent(e, nowMs));
+      const protectedIds = new Set(series.filter((e) => !isEditableFutureMockEvent(e, nowMs)).map((e) => e.id));
+      if (editableFuture.length === 0) {
+        return fail('NO_FUTURE_OCCURRENCES', 'Không còn buổi tương lai hợp lệ nào trong chuỗi để cập nhật.', 409);
+      }
+
+      if (patch.recurrenceRule === null) {
+        const kept = isEditableFutureMockEvent(target, nowMs) ? target : editableFuture[0];
+        const futureDeleteIds = new Set(editableFuture.filter((e) => e.id !== kept.id).map((e) => e.id));
+        mockDb.events = mockDb.events
+          .filter((e) => !futureDeleteIds.has(e.id))
+          .map((e) => {
+            if (protectedIds.has(e.id)) return { ...e, recurrenceRuleId: null, recurrenceRule: null, seriesCount: null };
+            if (e.id === kept.id) {
+              return { ...e, ...patch, recurrenceRuleId: null, recurrenceRule: null, seriesCount: null };
+            }
+            return e;
+          });
+        mockSeriesDeletedFlags.delete(ruleId);
+        return ok(mockDb.events.find((e) => e.id === kept.id)!, 'Đã cập nhật sự kiện.');
+      }
+
+      const changingRule =
+        patch.recurrenceRule !== undefined &&
+        patch.recurrenceRule !== null &&
+        !sameMockRecurrenceRule(target.recurrenceRule, patch.recurrenceRule);
+
+      if (changingRule) {
+        if (mockSeriesDeletedFlags.has(ruleId) && !confirmRegenerate) {
+          return fail(
+            'RECURRENCE_REGENERATE_CONFIRMATION_REQUIRED',
+            'Bạn đã từng xóa một số buổi trong chuỗi này. Việc thay đổi quy tắc lặp có thể tạo lại các buổi đó.',
+            409,
+          );
+        }
+        const firstFuture = editableFuture[0];
+        const tz = resolveDisplayTimeZone(patch.timezone ?? firstFuture.timezone);
+        const anchorStart = patch.startTimeUtc ?? firstFuture.startTimeUtc;
+        const anchorEnd = patch.endTimeUtc ?? firstFuture.endTimeUtc;
+        const preview = previewRecurrenceDates({
+          startDate: formatDatePartInTimeZone(anchorStart, tz),
+          frequency: patch.recurrenceRule!.frequency,
+          intervalValue: patch.recurrenceRule!.intervalValue || 1,
+          daysOfWeek:
+            patch.recurrenceRule!.frequency === 'WEEKLY'
+              ? (patch.recurrenceRule!.daysOfWeek?.length
+                  ? patch.recurrenceRule!.daysOfWeek
+                  : [getDayCodeFromDateString(formatDatePartInTimeZone(anchorStart, tz))])
+              : [],
+          endMode: patch.recurrenceRule!.untilDateUtc && !patch.recurrenceRule!.maxOccurrences ? 'UNTIL' : 'COUNT',
+          maxOccurrences: patch.recurrenceRule!.maxOccurrences ?? 4,
+          untilDate: patch.recurrenceRule!.untilDateUtc
+            ? formatDatePartInTimeZone(patch.recurrenceRule!.untilDateUtc, tz)
+            : formatDatePartInTimeZone(anchorStart, tz),
+          startTime: formatTimePartInTimeZone(anchorStart, tz),
+          endDate: formatDatePartInTimeZone(anchorEnd, tz),
+          endTime: formatTimePartInTimeZone(anchorEnd, tz),
+          timeZone: tz,
+        });
+        if (preview.error || !preview.slots?.length) {
+          return fail('VALIDATION_ERROR', preview.error || 'Cấu hình lịch lặp không hợp lệ.', 400);
+        }
+        const obsoleteFutureIds = new Set(editableFuture.filter((e) => e.id !== firstFuture.id).map((e) => e.id));
+        const baseId = Date.now();
+        const rebuilt: CalendarEventDto[] = preview.slots.map((slot, index) => ({
+          ...firstFuture,
+          title: patch.title?.trim() ?? firstFuture.title,
+          description: patch.description ?? firstFuture.description,
+          location: patch.location ?? firstFuture.location,
+          category: patch.category ?? firstFuture.category,
+          reminderMinutes: patch.reminderMinutes !== undefined ? patch.reminderMinutes : firstFuture.reminderMinutes,
+          timezone: tz,
+          id: index === 0 ? firstFuture.id : baseId + index,
+          startTimeUtc: slot.startTimeUtc,
+          endTimeUtc: slot.endTimeUtc,
+          recurrenceRuleId: ruleId,
+          recurrenceRule: patch.recurrenceRule!,
+          seriesCount: preview.slots!.length,
+        }));
+        mockDb.events = [
+          ...mockDb.events
+            .filter((e) => !obsoleteFutureIds.has(e.id) && e.id !== firstFuture.id)
+            .map((e) => (protectedIds.has(e.id) ? { ...e, recurrenceRuleId: null, recurrenceRule: null, seriesCount: null } : e)),
+          ...rebuilt,
+        ];
+        mockSeriesDeletedFlags.delete(ruleId);
+        return ok(rebuilt[0], 'Đã cập nhật sự kiện.');
+      }
+
+      const editableIds = new Set(editableFuture.map((e) => e.id));
+      mockDb.events = mockDb.events.map((e) =>
+        editableIds.has(e.id)
+          ? {
+              ...e,
+              title: patch.title?.trim() ?? e.title,
+              description: patch.description ?? e.description,
+              location: patch.location ?? e.location,
+              category: patch.category ?? e.category,
+              reminderMinutes: patch.reminderMinutes !== undefined ? patch.reminderMinutes : e.reminderMinutes,
+            }
+          : e,
+      );
+      const updated = mockDb.events.find((e) => e.id === (editableIds.has(id) ? id : editableFuture[0].id))!;
+      return ok(updated, 'Đã cập nhật sự kiện.');
+    }
+
+    const oldStartMs = Date.parse(target.startTimeUtc);
+    const nextStart = patch.startTimeUtc ?? target.startTimeUtc;
+    const nextEnd = patch.endTimeUtc ?? target.endTimeUtc;
+    const nextStartMs = Date.parse(nextStart);
+    const nextEndMs = Date.parse(nextEnd);
+    const timeChanged = nextStart !== target.startTimeUtc || nextEnd !== target.endTimeUtc;
+    if (nextEndMs <= nextStartMs) {
+      return fail('VALIDATION_ERROR', 'Thời gian kết thúc phải sau thời gian bắt đầu.', 400);
+    }
+    if (nextEndMs - nextStartMs > MAX_EVENT_DURATION_MS) {
+      return fail('VALIDATION_ERROR', 'Thời lượng một sự kiện không được vượt quá 30 ngày (720 giờ).', 400);
+    }
+    if (oldStartMs <= nowMs && timeChanged) {
+      return fail('VALIDATION_ERROR', 'Không thể thay đổi thời gian của sự kiện đã bắt đầu hoặc đã diễn ra.', 400);
+    }
+    if (oldStartMs > nowMs && timeChanged && nextStartMs <= nowMs) {
+      return fail('VALIDATION_ERROR', 'Không thể dời sự kiện tương lai về thời điểm quá khứ hoặc hiện tại.', 400);
+    }
+    if (target.recurrenceRuleId && timeChanged) {
+      const siblingOverlap = mockDb.events.some(
+        (e) =>
+          e.recurrenceRuleId === target.recurrenceRuleId &&
+          e.id !== target.id &&
+          e.status !== 'CANCELLED' &&
+          nextStartMs < Date.parse(e.endTimeUtc) &&
+          nextEndMs > Date.parse(e.startTimeUtc),
+      );
+      if (siblingOverlap) {
+        return fail('VALIDATION_ERROR', 'Thời gian mới làm buổi này chồng lấn với một buổi khác trong cùng chuỗi lịch lặp.', 400);
+      }
+    }
+    mockDb.events[idx] = { ...target, ...patch };
+    return ok(mockDb.events[idx], 'Đã cập nhật sự kiện.');
   }),
 
-  http.delete(`${API}/events/:id`, ({ params }) => {
+  http.delete(`${API}/events/:id`, ({ params, request }) => {
     const id = Number(params.id);
+    const scope = new URL(request.url).searchParams.get('scope') ?? 'SINGLE';
+    const target = mockDb.events.find((e) => e.id === id);
+    if (!target) return fail('NOT_FOUND', 'Không tìm thấy sự kiện', 404);
+    const nowMs = Date.now();
+
+    if (scope === 'SERIES' && target.recurrenceRuleId) {
+      const ruleId = target.recurrenceRuleId;
+      const series = mockDb.events.filter((e) => e.recurrenceRuleId === ruleId);
+      const deletableIds = new Set(series.filter((e) => isEditableFutureMockEvent(e, nowMs)).map((e) => e.id));
+      if (deletableIds.size === 0) {
+        return fail('NO_FUTURE_OCCURRENCES', 'Không còn buổi tương lai hợp lệ nào trong chuỗi để xóa.', 409);
+      }
+      mockDb.events = mockDb.events
+        .filter((e) => !deletableIds.has(e.id))
+        .map((e) =>
+          e.recurrenceRuleId === ruleId
+            ? { ...e, recurrenceRuleId: null, recurrenceRule: null, seriesCount: null }
+            : e,
+        );
+      mockSeriesDeletedFlags.delete(ruleId);
+      return ok({ deletedId: id, deletedCount: deletableIds.size }, 'Đã xóa sự kiện.');
+    }
+
     mockDb.events = mockDb.events.filter((e) => e.id !== id);
-    return ok({ deletedId: id }, 'Đã xóa sự kiện');
+    if (target.recurrenceRuleId) {
+      const remaining = mockDb.events.filter((e) => e.recurrenceRuleId === target.recurrenceRuleId).length;
+      if (remaining > 0) {
+        mockSeriesDeletedFlags.add(target.recurrenceRuleId);
+        mockDb.events = mockDb.events.map((e) =>
+          e.recurrenceRuleId === target.recurrenceRuleId ? { ...e, seriesCount: remaining } : e,
+        );
+      } else {
+        mockSeriesDeletedFlags.delete(target.recurrenceRuleId);
+      }
+    }
+    return ok({ deletedId: id, deletedCount: 1 }, 'Đã xóa sự kiện.');
   }),
 
   http.post(`${API}/events/check-conflicts`, async ({ request }) => {
@@ -471,33 +829,98 @@ export const handlers = [
       travelDurationMinutes = 0,
       bufferMinutes = 0,
       excludeEventId,
+      excludeRecurrenceRuleId,
+      timezone,
+      recurrenceRule,
     } = (await request.json()) as {
-      startTimeUtc: string;
-      endTimeUtc: string;
+      startTimeUtc?: string;
+      endTimeUtc?: string;
       travelDurationMinutes?: number;
       bufferMinutes?: number;
       excludeEventId?: number;
+      excludeRecurrenceRuleId?: number;
+      timezone?: string;
+      recurrenceRule?: CalendarEventDto['recurrenceRule'];
     };
-    const start = new Date(startTimeUtc).getTime();
-    const end = new Date(endTimeUtc).getTime();
+    if (!startTimeUtc || !endTimeUtc) {
+      return fail('VALIDATION_ERROR', 'Thời gian bắt đầu và kết thúc không được để trống.', 400);
+    }
+    const start = Date.parse(startTimeUtc);
+    const end = Date.parse(endTimeUtc);
+    if (Number.isNaN(start) || Number.isNaN(end) || end <= start) {
+      return fail('VALIDATION_ERROR', 'Thời gian kết thúc phải sau thời gian bắt đầu.', 400);
+    }
+    if (end - start > MAX_EVENT_DURATION_MS) {
+      return fail('VALIDATION_ERROR', 'Thời lượng một sự kiện không được vượt quá 30 ngày (720 giờ).', 400);
+    }
+
+    let slotsToCheck: Array<{ startMs: number; endMs: number }> = [{ startMs: start, endMs: end }];
+    if (recurrenceRule) {
+      const tz = resolveDisplayTimeZone(timezone);
+      const startDate = formatDatePartInTimeZone(startTimeUtc, tz);
+      const preview = previewRecurrenceDates({
+        startDate,
+        frequency: recurrenceRule.frequency,
+        intervalValue: recurrenceRule.intervalValue || 1,
+        daysOfWeek:
+          recurrenceRule.frequency === 'WEEKLY'
+            ? (recurrenceRule.daysOfWeek?.length
+                ? recurrenceRule.daysOfWeek
+                : [getDayCodeFromDateString(startDate)])
+            : [],
+        endMode: recurrenceRule.untilDateUtc && !recurrenceRule.maxOccurrences ? 'UNTIL' : 'COUNT',
+        maxOccurrences: recurrenceRule.maxOccurrences ?? 4,
+        untilDate: recurrenceRule.untilDateUtc
+          ? formatDatePartInTimeZone(recurrenceRule.untilDateUtc, tz)
+          : startDate,
+        startTime: formatTimePartInTimeZone(startTimeUtc, tz),
+        endDate: formatDatePartInTimeZone(endTimeUtc, tz),
+        endTime: formatTimePartInTimeZone(endTimeUtc, tz),
+        timeZone: tz,
+      });
+      if (preview.error || !preview.slots?.length) {
+        return fail('VALIDATION_ERROR', preview.error || 'Cấu hình lịch lặp không hợp lệ.', 400);
+      }
+      slotsToCheck = preview.slots.map((s) => ({
+        startMs: Date.parse(s.startTimeUtc),
+        endMs: Date.parse(s.endTimeUtc),
+      }));
+    }
+
     const activeEvents = mockDb.events.filter(
-      (ev) => ev.status !== 'CANCELLED' && ev.id !== excludeEventId,
+      (ev) =>
+        ev.status !== 'CANCELLED' &&
+        ev.id !== excludeEventId &&
+        (!excludeRecurrenceRuleId || ev.recurrenceRuleId !== excludeRecurrenceRuleId),
     );
 
-    const conflicts = activeEvents.filter((ev) => {
-      const s = new Date(ev.startTimeUtc).getTime();
-      const e = new Date(ev.endTimeUtc).getTime();
-      return start < e && end > s;
-    });
+    const uniqueConflicts = new Map<number, CalendarEventDto>();
+    let conflictingOccurrenceCount = 0;
+    let firstConflictSlot: { startMs: number; endMs: number } | null = null;
+    for (const slot of slotsToCheck) {
+      let slotHit = false;
+      for (const ev of activeEvents) {
+        const s = Date.parse(ev.startTimeUtc);
+        const e = Date.parse(ev.endTimeUtc);
+        if (slot.startMs < e && slot.endMs > s) {
+          uniqueConflicts.set(ev.id, ev);
+          slotHit = true;
+        }
+      }
+      if (slotHit) {
+        conflictingOccurrenceCount += 1;
+        if (!firstConflictSlot) firstConflictSlot = slot;
+      }
+    }
+    const conflicts = [...uniqueConflicts.values()];
 
     const requiredMinutes = Math.max(0, travelDurationMinutes + bufferMinutes);
     const travelConflicts: TravelConflictDto[] = [];
     if (requiredMinutes > 0 && conflicts.length === 0) {
       for (const prev of activeEvents) {
         if (prev.format === 'ONLINE' || prev.format === 'NO_LOCATION') continue;
-        const prevEnd = new Date(prev.endTimeUtc).getTime();
+        const prevEnd = Date.parse(prev.endTimeUtc);
         const gapMinutes = Math.round((start - prevEnd) / 60_000);
-        // Nếu sự kiện mới bắt đầu ngay sau sự kiện trực tiếp trước đó trong vòng 120 phút nhưng gap < requiredMinutes
         if (gapMinutes >= 0 && gapMinutes <= 120 && gapMinutes < requiredMinutes) {
           travelConflicts.push({
             previousEventId: prev.id,
@@ -513,20 +936,24 @@ export const handlers = [
     }
 
     const hasAny = conflicts.length > 0 || travelConflicts.length > 0;
-    const latestPrevEnd =
+    const nowMs = Date.now();
+    const baseSlot = firstConflictSlot ?? { startMs: start, endMs: end };
+    const durationMs = baseSlot.endMs - baseSlot.startMs;
+    const rawSuggestStart =
       travelConflicts.length > 0
-        ? new Date(travelConflicts[0].previousEndTimeUtc).getTime() + requiredMinutes * 60_000
-        : end + 30 * 60_000;
+        ? Date.parse(travelConflicts[0].previousEndTimeUtc) + (requiredMinutes + 5) * 60_000
+        : baseSlot.endMs + 30 * 60_000;
+    const earliestFutureSuggest = Math.max(rawSuggestStart, nowMs + 60_000);
 
     const suggestedSlots = hasAny
       ? [
           {
-            startTimeUtc: new Date(latestPrevEnd + 5 * 60_000).toISOString(),
-            endTimeUtc: new Date(latestPrevEnd + 5 * 60_000 + (end - start)).toISOString(),
+            startTimeUtc: new Date(earliestFutureSuggest).toISOString(),
+            endTimeUtc: new Date(earliestFutureSuggest + durationMs).toISOString(),
           },
           {
-            startTimeUtc: new Date(start + 24 * 60 * 60_000).toISOString(),
-            endTimeUtc: new Date(end + 24 * 60 * 60_000).toISOString(),
+            startTimeUtc: new Date(Math.max(baseSlot.startMs + 86_400_000, earliestFutureSuggest + durationMs)).toISOString(),
+            endTimeUtc: new Date(Math.max(baseSlot.startMs + 86_400_000, earliestFutureSuggest + durationMs) + durationMs).toISOString(),
           },
         ]
       : [];
@@ -536,6 +963,7 @@ export const handlers = [
       conflicts,
       travelConflicts,
       suggestedSlots,
+      conflictingOccurrenceCount,
     });
   }),
 
