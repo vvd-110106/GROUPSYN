@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, ExternalLink, Eye, Link2, Lock, Plus, QrCode, ShieldCheck, Trash2 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Badge,
@@ -47,11 +47,41 @@ export function CalendarSharePage() {
   const [expiresAtError, setExpiresAtError] = useState('');
   const [revokeTarget, setRevokeTarget] = useState<CalendarShareDto | null>(null);
   const [qrUrl, setQrUrl] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const { data: shares = [], isPending, isError, refetch } = useQuery({
     queryKey: shareQueryKey,
     queryFn: eventsApi.listShares,
   });
+
+  const todayInDisplayTz = formatDatePartInTimeZone(new Date(nowMs).toISOString(), displayTimeZone);
+
+  // Hẹn đúng một timer cho mốc chuyển ngày kế tiếp theo múi giờ hồ sơ hoặc mốc hết hạn sớm nhất của liên kết đang hoạt động.
+  useEffect(() => {
+    const endOfTodayMs = Date.parse(localDateToUtcRange(todayInDisplayTz, 'end', displayTimeZone));
+    let nextTransitionMs = Number.isNaN(endOfTodayMs) ? nowMs + 60_000 : endOfTodayMs + 1;
+    for (const share of shares) {
+      if (!share.expiresAt) continue;
+      const expiryMs = Date.parse(share.expiresAt);
+      if (!Number.isNaN(expiryMs) && expiryMs > nowMs && expiryMs < nextTransitionMs) {
+        nextTransitionMs = expiryMs;
+      }
+    }
+    const delayMs = Math.max(50, Math.min(nextTransitionMs - nowMs, 3_600_000));
+    const timer = window.setTimeout(() => setNowMs(Date.now()), delayMs);
+
+    function syncClock() {
+      if (document.visibilityState === 'hidden') return;
+      setNowMs(Date.now());
+    }
+    window.addEventListener('focus', syncClock);
+    document.addEventListener('visibilitychange', syncClock);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', syncClock);
+      document.removeEventListener('visibilitychange', syncClock);
+    };
+  }, [nowMs, todayInDisplayTz, displayTimeZone, shares]);
 
   const createMutation = useMutation<CalendarShareDto, NormalizedApiError, Parameters<typeof eventsApi.createShare>[0]>({
     mutationFn: eventsApi.createShare,
@@ -157,8 +187,6 @@ export function CalendarSharePage() {
     });
   }
 
-  const todayInDisplayTz = formatDatePartInTimeZone(new Date().toISOString(), displayTimeZone);
-
   async function copyUrl(url: string) {
     try {
       await navigator.clipboard.writeText(url);
@@ -224,7 +252,7 @@ export function CalendarSharePage() {
             const path = new URL(share.shareUrl, window.location.origin).pathname;
             const url = new URL(path, window.location.origin).href;
             const isFreeBusy = share.permission === 'FREE_BUSY';
-            const isExpired = Boolean(share.expiresAt && Date.parse(share.expiresAt) <= Date.now());
+            const isExpired = Boolean(share.expiresAt && Date.parse(share.expiresAt) <= nowMs);
             return (
               <section
                 key={share.id}
@@ -264,11 +292,23 @@ export function CalendarSharePage() {
                   </div>
 
                   <div className="flex shrink-0 flex-wrap gap-2">
-                    <Button variant="secondary" size="sm" onClick={() => void copyUrl(url)}>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={isExpired}
+                      title={isExpired ? 'Liên kết đã hết hạn' : undefined}
+                      onClick={() => void copyUrl(url)}
+                    >
                       <Copy className="h-3.5 w-3.5" />
                       Sao chép
                     </Button>
-                    <Button variant="secondary" size="sm" onClick={() => openQr(url)}>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={isExpired}
+                      title={isExpired ? 'Liên kết đã hết hạn' : undefined}
+                      onClick={() => openQr(url)}
+                    >
                       <QrCode className="h-3.5 w-3.5" />
                       Mã QR
                     </Button>

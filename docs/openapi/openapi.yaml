@@ -2,7 +2,12 @@ openapi: 3.0.3
 info:
   title: GROUPSYNC REST API Contract
   version: 1.0.0
-  description: Các thao tác đã có controller. Các đề xuất chưa có backend được theo dõi trong docs/05.
+  description: >-
+    Hợp đồng REST API chính thức cho toàn bộ 14 controller (64 paths / 82 operations) đã triển khai
+    trong Backend GROUPSYNC. Mọi API JSON trả bọc chuẩn success/data/message/timestamp/traceId
+    (ngoại trừ tải lịch .ics trả text/calendar). Quyền sở hữu tài nguyên (Owner/Member) được kiểm tra
+    tại tầng Service; toàn bộ /admin/** yêu cầu JWT có vai trò ROLE_ADMIN. Các đề xuất chưa có backend
+    (T49–T54, F35, F36) được theo dõi riêng trong docs/05.
 servers:
   - url: /api/v1
     description: Cùng nguồn với ứng dụng
@@ -14,39 +19,103 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+      description: Access JWT cấp qua đăng nhập/đăng ký/làm mới phiên. Các đường dẫn /admin/** bắt buộc vai trò ROLE_ADMIN.
     guestToken:
       type: apiKey
       in: header
       name: X-Guest-Token
+      description: Token lời mời dành cho khách tham gia bình chọn (kết hợp cookie phiên poll_guest_{pollId} HttpOnly khi bỏ phiếu).
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: refresh_token
+      description: Refresh token lưu trong cookie HttpOnly; Secure; SameSite=Lax; Path=/api/v1/auth.
+  responses:
+    BadRequestError:
+      description: Dữ liệu đầu vào hoặc tham số truy vấn không hợp lệ (VALIDATION_ERROR)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    UnauthorizedError:
+      description: Chưa xác thực hoặc token/phiên đã hết hạn (UNAUTHORIZED / TOKEN_EXPIRED)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    ForbiddenError:
+      description: Không đủ quyền hoặc tài khoản bị khóa (FORBIDDEN / ACCOUNT_LOCKED)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    NotFoundError:
+      description: Không tìm thấy tài nguyên (NOT_FOUND)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    MethodNotAllowedError:
+      description: Phương thức HTTP không được hỗ trợ (METHOD_NOT_ALLOWED)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    ConflictError:
+      description: Xung đột trạng thái nghiệp vụ (CONFLICT / POLL_CLOSED / IDEMPOTENCY_CONFLICT / NO_FUTURE_OCCURRENCES / RECURRENCE_REGENERATE_CONFIRMATION_REQUIRED)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    GoneError:
+      description: Liên kết chia sẻ hoặc lời mời đã bị thu hồi hoặc đã hết hạn (SHARE_REVOKED / SHARE_EXPIRED)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    UnsupportedMediaTypeError:
+      description: Content-Type không phải application/json (UNSUPPORTED_MEDIA_TYPE)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    RateLimitedError:
+      description: Vượt giới hạn tần suất hoặc hạn mức AI (RATE_LIMITED / AI_QUOTA_EXCEEDED)
+      headers:
+        Retry-After:
+          description: Số giây cần chờ trước khi thử lại
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    ServiceUnavailableError:
+      description: Dịch vụ phụ thuộc hoặc dịch vụ bên ngoài chưa sẵn sàng (EXTERNAL_SERVICE_UNAVAILABLE)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
   schemas:
-    BudgetResponse:
+    # --- Common Envelopes & Error ---
+    ApiSuccessVoid:
       type: object
+      required: [success, timestamp, traceId]
       properties:
-        data:
-          type: object
-          required: [remainingVnd, excessVnd, actualOverBudget, actualRemainingVnd, actualExcessVnd]
-          properties:
-            remainingVnd: { type: integer, format: int64, minimum: 0, nullable: false, description: 'Hạn mức trừ tổng dự kiến, tối thiểu 0 đồng.' }
-            excessVnd: { type: integer, format: int64, minimum: 0, nullable: false, description: 'Tổng dự kiến trừ hạn mức, tối thiểu 0 đồng.' }
-            usagePercent: { type: number, nullable: true, minimum: 0, description: 'Tỷ lệ tổng dự kiến trên hạn mức (%), làm tròn HALF_UP đến hai chữ số thập phân. Bằng null nếu hạn mức bằng 0.' }
-            actualOverBudget: { type: boolean, nullable: false, description: 'Cảnh báo vượt hạn mức theo tổng chi tiêu thực tế (DEC-08); chỉ bật khi totalActual > budgetLimit (totalActual == budgetLimit không vượt, không chặn lưu khoản chi).' }
-            actualRemainingVnd: { type: integer, format: int64, minimum: 0, nullable: false, description: 'Hạn mức trừ tổng chi tiêu thực tế, tối thiểu 0 đồng.' }
-            actualExcessVnd: { type: integer, format: int64, minimum: 0, nullable: false, description: 'Tổng chi tiêu thực tế trừ hạn mức, tối thiểu 0 đồng.' }
-            actualUsagePercent: { type: number, nullable: true, minimum: 0, description: 'Tỷ lệ tổng chi tiêu thực tế trên hạn mức (%), làm tròn HALF_UP đến hai chữ số thập phân. Bằng null nếu hạn mức bằng 0.' }
+        success: { type: boolean, example: true }
+        data: { nullable: true }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
     ErrorResponse:
       type: object
       description: 'Cấu trúc lỗi chuẩn toàn hệ thống cho các mã HTTP 400/401/403/404/405/409/410/415/429/500/503 (không trả stack trace hay chi tiết nội bộ).'
+      required: [success, error, timestamp, traceId]
       properties:
         success: { type: boolean, example: false }
         error:
           type: object
+          required: [code, message]
           properties:
-            code: { type: string, example: VALIDATION_ERROR, description: 'Mã lỗi chuẩn gồm VALIDATION_ERROR (400), UNAUTHORIZED/TOKEN_EXPIRED (401), ACCOUNT_LOCKED/FORBIDDEN (403), NOT_FOUND (404), METHOD_NOT_ALLOWED (405), CONFLICT/POLL_CLOSED (409), SHARE_EXPIRED/SHARE_REVOKED (410), UNSUPPORTED_MEDIA_TYPE (415), RATE_LIMITED/AI_QUOTA_EXCEEDED (429), EXTERNAL_SERVICE_UNAVAILABLE (503), INTERNAL_ERROR (500).' }
+            code:
+              type: string
+              example: VALIDATION_ERROR
+              description: 'VALIDATION_ERROR (400), UNAUTHORIZED/TOKEN_EXPIRED (401), ACCOUNT_LOCKED/FORBIDDEN (403), NOT_FOUND (404), METHOD_NOT_ALLOWED (405), CONFLICT/POLL_CLOSED/IDEMPOTENCY_CONFLICT/NO_FUTURE_OCCURRENCES/RECURRENCE_REGENERATE_CONFIRMATION_REQUIRED (409), SHARE_EXPIRED/SHARE_REVOKED (410), UNSUPPORTED_MEDIA_TYPE (415), RATE_LIMITED/AI_QUOTA_EXCEEDED (429), EXTERNAL_SERVICE_UNAVAILABLE (503), INTERNAL_ERROR (500).'
             message: { type: string }
             fieldErrors:
               type: array
               items:
                 type: object
+                required: [field, message]
                 properties:
                   field: { type: string }
                   message: { type: string }
@@ -54,254 +123,2593 @@ components:
         traceId: { type: string }
     PageMeta:
       type: object
+      required: [page, size, totalItems, totalPages]
       properties:
-        page: { type: integer }
-        size: { type: integer }
-        totalItems: { type: integer }
-        totalPages: { type: integer }
+        page: { type: integer, minimum: 0 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        totalItems: { type: integer, format: int64, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
+
+    # --- Health ---
+    HealthStatusData:
+      type: object
+      required: [service, status, timezone, serverTimeUtc]
+      properties:
+        service: { type: string, example: groupsync-backend }
+        status: { type: string, enum: [UP, DOWN] }
+        timezone: { type: string, example: UTC }
+        serverTimeUtc: { type: string, format: date-time }
+    HealthStatusEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean }
+        data: { $ref: '#/components/schemas/HealthStatusData' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    AdminPingEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [scope, status]
+          properties:
+            scope: { type: string, example: ADMIN }
+            status: { type: string, example: OK }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+
+    # --- Auth & User ---
+    UserProfile:
+      type: object
+      required: [id, email, fullName, role, timezone]
+      properties:
+        id: { type: integer, format: int64 }
+        email: { type: string, format: email }
+        fullName: { type: string, minLength: 2, maxLength: 120 }
+        role: { type: string, enum: [USER, ADMIN] }
+        timezone: { type: string, example: Asia/Ho_Chi_Minh }
+        themePreference: { type: string, enum: [LIGHT, DARK, SYSTEM], nullable: true }
+    AuthResponseData:
+      type: object
+      required: [accessToken, user]
+      properties:
+        accessToken: { type: string }
+        user: { $ref: '#/components/schemas/UserProfile' }
+    AuthEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data: { $ref: '#/components/schemas/AuthResponseData' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    UserProfileEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data: { $ref: '#/components/schemas/UserProfile' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    ResetRequestResponseEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [retryAfterSeconds]
+          properties:
+            retryAfterSeconds: { type: integer, format: int64, minimum: 0 }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    ResetCodeResponseEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [token]
+          properties:
+            token: { type: string }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    RegisterRequest:
+      type: object
+      required: [email, password, fullName]
+      properties:
+        email: { type: string, format: email, maxLength: 255, description: 'Tự động cắt khoảng trắng đầu/cuối và chuẩn hóa chữ thường.' }
+        password: { type: string, minLength: 8, maxLength: 72, writeOnly: true, description: 'Không tự trim; tối thiểu 8 ký tự và tối đa 72 byte UTF-8 (giới hạn BCrypt).' }
+        fullName: { type: string, minLength: 2, maxLength: 120, description: 'Tối thiểu 2 và tối đa 120 ký tự sau trim.' }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 255, description: 'Tự động cắt khoảng trắng đầu/cuối.' }
+        password: { type: string, maxLength: 128, writeOnly: true, description: 'Không tự trim; cho phép đăng nhập tài khoản hiện có.' }
+    ForgotPasswordRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email, maxLength: 255 }
+    VerifyResetCodeRequest:
+      type: object
+      required: [email, code]
+      properties:
+        email: { type: string, format: email, maxLength: 255 }
+        code: { type: string, pattern: '^[0-9]{6}$' }
+    ResetPasswordRequest:
+      type: object
+      required: [token, newPassword]
+      properties:
+        token: { type: string, maxLength: 64, writeOnly: true }
+        newPassword: { type: string, minLength: 8, maxLength: 72, writeOnly: true, description: 'Không tự trim; tối thiểu 8 ký tự và tối đa 72 byte UTF-8.' }
+    UpdateProfileRequest:
+      type: object
+      required: [fullName, timezone]
+      properties:
+        fullName: { type: string, minLength: 2, maxLength: 120, description: 'Tối thiểu 2 và tối đa 120 ký tự sau trim.' }
+        timezone: { type: string, maxLength: 64, example: Asia/Ho_Chi_Minh }
+        themePreference: { type: string, enum: [LIGHT, DARK, SYSTEM], nullable: true }
+    ChangePasswordRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: { type: string, maxLength: 128, writeOnly: true }
+        newPassword: { type: string, minLength: 8, maxLength: 72, writeOnly: true, description: 'Tối thiểu 8 ký tự, tối đa 72 byte UTF-8 và phải khác mật khẩu hiện tại.' }
+
+    # --- Calendar, Recurring & Conflict ---
+    RecurrenceRule:
+      type: object
+      required: [frequency]
+      description: 'Quy tắc lặp có giới hạn: bắt buộc maxOccurrences (2..52, tối đa 366 ngày địa phương) hoặc untilDateUtc (tối đa +90 ngày địa phương); không cho lặp vô hạn; cấm tự chồng lấn.'
+      properties:
+        frequency: { type: string, enum: [DAILY, WEEKLY] }
+        intervalValue: { type: integer, minimum: 1, maximum: 30, default: 1 }
+        daysOfWeek:
+          type: array
+          nullable: true
+          items: { type: string, enum: [MON, TUE, WED, THU, FRI, SAT, SUN] }
+        maxOccurrences: { type: integer, minimum: 2, maximum: 52, nullable: true }
+        untilDateUtc: { type: string, format: date-time, nullable: true }
+    EventRequest:
+      type: object
+      required: [title, startTimeUtc, endTimeUtc]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 2000, nullable: true }
+        location: { type: string, maxLength: 255, nullable: true }
+        category: { type: string, enum: [WORK, STUDY, PERSONAL, GROUP, HEALTH, OTHER], nullable: true }
+        startTimeUtc: { type: string, format: date-time }
+        endTimeUtc: { type: string, format: date-time }
+        timezone: { type: string, maxLength: 64, default: Asia/Ho_Chi_Minh }
+        allDay: { type: boolean, default: false }
+        status: { type: string, enum: [SCHEDULED, COMPLETED, CANCELLED], nullable: true }
+        reminderMinutes: { type: integer, minimum: 0, maximum: 10080, nullable: true, description: '0 = nhắc đúng giờ; tối đa 10080 phút (7 ngày).' }
+        format: { type: string, enum: [IN_PERSON, ONLINE], nullable: true, description: 'Chế độ dữ liệu thật hiện chỉ hỗ trợ IN_PERSON (hoặc bỏ trống).' }
+        recurrenceRule:
+          allOf:
+            - { $ref: '#/components/schemas/RecurrenceRule' }
+          nullable: true
+    EventResponse:
+      type: object
+      required: [id, title, startTimeUtc, endTimeUtc, timezone, allDay, status]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        description: { type: string, nullable: true }
+        location: { type: string, nullable: true }
+        category: { type: string, enum: [WORK, STUDY, PERSONAL, GROUP, HEALTH, OTHER], nullable: true }
+        startTimeUtc: { type: string, format: date-time }
+        endTimeUtc: { type: string, format: date-time }
+        timezone: { type: string }
+        allDay: { type: boolean }
+        status: { type: string, enum: [SCHEDULED, COMPLETED, CANCELLED] }
+        reminderMinutes: { type: integer, nullable: true }
+        groupId: { type: integer, format: int64, nullable: true }
+        recurrenceRuleId: { type: integer, format: int64, nullable: true }
+        recurrenceRule:
+          allOf:
+            - { $ref: '#/components/schemas/RecurrenceRule' }
+          nullable: true
+        seriesCount: { type: integer, nullable: true }
+    EventEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data: { $ref: '#/components/schemas/EventResponse' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    EventListEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/EventResponse' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    DeleteEventEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [deletedId, deletedCount]
+          properties:
+            deletedId: { type: integer, format: int64 }
+            deletedCount: { type: integer, minimum: 0 }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    ConflictRequest:
+      type: object
+      required: [startTimeUtc, endTimeUtc]
+      properties:
+        startTimeUtc: { type: string, format: date-time }
+        endTimeUtc: { type: string, format: date-time }
+        excludeEventId: { type: integer, format: int64, nullable: true }
+        timezone: { type: string, maxLength: 64, nullable: true }
+        recurrenceRule:
+          allOf:
+            - { $ref: '#/components/schemas/RecurrenceRule' }
+          nullable: true
+        excludeRecurrenceRuleId: { type: integer, format: int64, nullable: true }
+    TimeSlot:
+      type: object
+      required: [startTimeUtc, endTimeUtc]
+      properties:
+        startTimeUtc: { type: string, format: date-time }
+        endTimeUtc: { type: string, format: date-time }
+    ConflictResponse:
+      type: object
+      required: [hasConflict, conflicts, suggestedSlots, conflictingOccurrenceCount]
+      properties:
+        hasConflict: { type: boolean }
+        conflicts:
+          type: array
+          items: { $ref: '#/components/schemas/EventResponse' }
+        suggestedSlots:
+          type: array
+          items: { $ref: '#/components/schemas/TimeSlot' }
+        conflictingOccurrenceCount: { type: integer, minimum: 0 }
+    ConflictEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data: { $ref: '#/components/schemas/ConflictResponse' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+
+    # --- Sharing ---
+    CreateShareRequest:
+      type: object
+      required: [permission]
+      properties:
+        permission: { type: string, enum: [FREE_BUSY, READ_DETAILS] }
+        expiresAt: { type: string, format: date-time, nullable: true, description: 'Tùy chọn; nếu truyền phải lớn hơn hiện tại (Clock UTC).' }
+    ShareResponse:
+      type: object
+      required: [id, shareUrl, permission, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        shareUrl: { type: string }
+        permission: { type: string, enum: [FREE_BUSY, READ_DETAILS] }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+    ShareEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data: { $ref: '#/components/schemas/ShareResponse' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    ShareListEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/ShareResponse' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    RevokeShareEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [revokedId]
+          properties:
+            revokedId: { type: integer, format: int64 }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    SharedCalendarResponse:
+      type: object
+      required: [permission, timezone, events]
+      properties:
+        permission: { type: string, enum: [FREE_BUSY, READ_DETAILS] }
+        timezone: { type: string }
+        events:
+          type: array
+          items:
+            type: object
+            required: [uid, startTimeUtc, endTimeUtc, allDay]
+            properties:
+              uid: { type: string }
+              startTimeUtc: { type: string, format: date-time }
+              endTimeUtc: { type: string, format: date-time }
+              allDay: { type: boolean }
+              title: { type: string, nullable: true, description: 'Ẩn hoàn toàn khi permission = FREE_BUSY.' }
+              description: { type: string, nullable: true, description: 'Ẩn hoàn toàn khi permission = FREE_BUSY.' }
+              location: { type: string, nullable: true, description: 'Ẩn hoàn toàn khi permission = FREE_BUSY.' }
+    SharedCalendarEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data: { $ref: '#/components/schemas/SharedCalendarResponse' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+
+    # --- Groups, Availability & Polls ---
+    GroupRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 150 }
+        description: { type: string, maxLength: 500, nullable: true }
+    GroupMemberResponse:
+      type: object
+      required: [userId, fullName, email, role, joinedAt]
+      properties:
+        userId: { type: integer, format: int64 }
+        fullName: { type: string }
+        email: { type: string, format: email }
+        role: { type: string, enum: [OWNER, MEMBER] }
+        joinedAt: { type: string, format: date-time }
+    GroupResponse:
+      type: object
+      required: [id, name, ownerId, memberCount, myRole, status, createdAt, members]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        ownerId: { type: integer, format: int64 }
+        memberCount: { type: integer, minimum: 0 }
+        myRole: { type: string, enum: [OWNER, MEMBER] }
+        status: { type: string, enum: [ACTIVE, ARCHIVED] }
+        createdAt: { type: string, format: date-time }
+        members:
+          type: array
+          items: { $ref: '#/components/schemas/GroupMemberResponse' }
+    GroupEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data: { $ref: '#/components/schemas/GroupResponse' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    GroupListEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/GroupResponse' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    GroupMemberListEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/GroupMemberResponse' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    GroupInviteRequest:
+      type: object
+      required: [inviteType, expiresAt]
+      properties:
+        inviteType: { type: string, enum: [MEMBER_JOIN, GUEST_ACCESS] }
+        expiresAt: { type: string, format: date-time }
+        maxUses: { type: integer, minimum: 1, nullable: true }
+    GroupInviteResponse:
+      type: object
+      required: [id, inviteType, expiresAt, usedCount]
+      properties:
+        id: { type: integer, format: int64 }
+        inviteType: { type: string, enum: [MEMBER_JOIN, GUEST_ACCESS] }
+        inviteUrl: { type: string, nullable: true }
+        expiresAt: { type: string, format: date-time }
+        usedCount: { type: integer, minimum: 0 }
+        maxUses: { type: integer, minimum: 1, nullable: true }
+    GroupInviteEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data: { $ref: '#/components/schemas/GroupInviteResponse' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    GroupInviteListEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/GroupInviteResponse' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    InvitePreviewEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [groupId, groupName, inviteType, expiresAt, hasRemainingUses]
+          properties:
+            groupId: { type: integer, format: int64 }
+            groupName: { type: string }
+            inviteType: { type: string, enum: [MEMBER_JOIN, GUEST_ACCESS] }
+            expiresAt: { type: string, format: date-time }
+            hasRemainingUses: { type: boolean }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    JoinGroupEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [groupId, alreadyMember]
+          properties:
+            groupId: { type: integer, format: int64 }
+            alreadyMember: { type: boolean }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    SaveAvailabilityRequest:
+      type: object
+      required: [date, slots]
+      properties:
+        date: { type: string, format: date, description: 'Ngày theo Asia/Ho_Chi_Minh (YYYY-MM-DD), không nhận ngày quá khứ.' }
+        slots:
+          type: array
+          maxItems: 1440
+          items: { $ref: '#/components/schemas/TimeSlot' }
+    CommonSlot:
+      type: object
+      required: [startTimeUtc, endTimeUtc, availableCount, totalParticipants, score]
+      properties:
+        startTimeUtc: { type: string, format: date-time }
+        endTimeUtc: { type: string, format: date-time }
+        availableCount: { type: integer, minimum: 0 }
+        totalParticipants: { type: integer, minimum: 0 }
+        score: { type: integer, minimum: 0, maximum: 100 }
+    AvailabilityResponse:
+      type: object
+      required: [date, timezone, totalParticipants, missingMembers, mySlots, heatmap, rankedSlots]
+      properties:
+        date: { type: string, format: date }
+        timezone: { type: string, example: Asia/Ho_Chi_Minh }
+        totalParticipants: { type: integer, minimum: 0 }
+        missingMembers:
+          type: array
+          items:
+            type: object
+            required: [userId, fullName]
+            properties:
+              userId: { type: integer, format: int64 }
+              fullName: { type: string }
+        mySlots:
+          type: array
+          items: { $ref: '#/components/schemas/TimeSlot' }
+        heatmap:
+          type: array
+          items: { $ref: '#/components/schemas/CommonSlot' }
+        rankedSlots:
+          type: array
+          items: { $ref: '#/components/schemas/CommonSlot' }
+    AvailabilityEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data: { $ref: '#/components/schemas/AvailabilityResponse' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    CreatePollRequest:
+      type: object
+      required: [title, closesAt, options]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 10000, nullable: true }
+        closesAt: { type: string, format: date-time }
+        options:
+          type: array
+          minItems: 2
+          maxItems: 50
+          items:
+            type: object
+            required: [startTimeUtc, endTimeUtc]
+            properties:
+              startTimeUtc: { type: string, format: date-time }
+              endTimeUtc: { type: string, format: date-time }
+              locationHint: { type: string, maxLength: 255, nullable: true }
+    PollOptionResponse:
+      type: object
+      required: [id, startTimeUtc, endTimeUtc, voteCount, votedByMe]
+      properties:
+        id: { type: integer, format: int64 }
+        startTimeUtc: { type: string, format: date-time }
+        endTimeUtc: { type: string, format: date-time }
+        locationHint: { type: string, nullable: true }
+        voteCount: { type: integer, minimum: 0 }
+        votedByMe: { type: boolean }
+    PollResponse:
+      type: object
+      required: [id, groupId, title, status, closesAt, votingOpen, options]
+      properties:
+        id: { type: integer, format: int64 }
+        groupId: { type: integer, format: int64 }
+        title: { type: string }
+        description: { type: string, nullable: true }
+        status: { type: string, enum: [OPEN, FINALIZED, CANCELLED] }
+        winningOptionId: { type: integer, format: int64, nullable: true }
+        closesAt: { type: string, format: date-time }
+        votingOpen: { type: boolean }
+        options:
+          type: array
+          items: { $ref: '#/components/schemas/PollOptionResponse' }
+    PollEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data: { $ref: '#/components/schemas/PollResponse' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    PollListEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/PollResponse' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    PollVoteRequest:
+      type: object
+      required: [optionIds]
+      properties:
+        optionIds:
+          type: array
+          maxItems: 50
+          items: { type: integer, format: int64, minimum: 1 }
+    PollFinalizeRequest:
+      type: object
+      required: [winningOptionId]
+      properties:
+        winningOptionId: { type: integer, format: int64, minimum: 1 }
+    PollInviteRequest:
+      type: object
+      required: [expiresAt]
+      properties:
+        expiresAt: { type: string, format: date-time }
+    PollInviteResponse:
+      type: object
+      required: [id, inviteUrl, expiresAt]
+      properties:
+        id: { type: integer, format: int64 }
+        inviteUrl: { type: string }
+        expiresAt: { type: string, format: date-time }
+    PollInviteEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data: { $ref: '#/components/schemas/PollInviteResponse' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    PollInviteListEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/PollInviteResponse' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    GuestPollSessionRequest:
+      type: object
+      required: [displayName]
+      properties:
+        displayName: { type: string, minLength: 2, maxLength: 100 }
+    GuestPollEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [poll]
+          properties:
+            poll: { $ref: '#/components/schemas/PollResponse' }
+            guestName: { type: string, nullable: true }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+
+    # --- Recommendations, Itineraries & Budget ---
+    RecommendationSearchRequest:
+      type: object
+      properties:
+        interest: { type: string, maxLength: 32, nullable: true }
+        maxDistanceKm: { type: number, exclusiveMinimum: 0, maximum: 10, nullable: true }
+        maxBudgetVnd: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991, nullable: true }
+        latitude: { type: number, minimum: -90, maximum: 90, nullable: true }
+        longitude: { type: number, minimum: -180, maximum: 180, nullable: true }
+    RecommendationSuggestion:
+      type: object
+      required: [id, name, category, costIsEstimated, score, dataSource, imageSource, aiSource]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        category: { type: string }
+        address: { type: string, nullable: true }
+        distanceKm: { type: number, nullable: true }
+        estimatedCostVnd: { type: integer, format: int64, nullable: true }
+        costIsEstimated: { type: boolean }
+        score: { type: integer }
+        dataSource: { type: string }
+        indoor: { type: boolean, nullable: true }
+        openHours: { type: string, nullable: true }
+        imageSource: { type: string }
+        aiReason: { type: string, nullable: true }
+        aiSource: { type: string, enum: [GEMINI, MOCK, FALLBACK] }
+        aiStatus: { type: string, nullable: true }
+    RecommendationListEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/RecommendationSuggestion' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    ItineraryActivityRequest:
+      type: object
+      required: [title, startTimeUtc, endTimeUtc]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        placeName: { type: string, maxLength: 200, nullable: true }
+        address: { type: string, maxLength: 300, nullable: true }
+        startTimeUtc: { type: string, format: date-time }
+        endTimeUtc: { type: string, format: date-time }
+        estimatedCost: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991, nullable: true }
+        costIsEstimated: { type: boolean, nullable: true }
+        dataSource: { type: string, maxLength: 100, nullable: true }
+        notes: { type: string, maxLength: 4000, nullable: true }
+    CreateItineraryRequest:
+      type: object
+      required: [title, planDate]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        destination: { type: string, maxLength: 200, nullable: true }
+        planDate: { type: string, format: date }
+        groupId: { type: integer, format: int64, minimum: 1, nullable: true }
+        items:
+          type: array
+          maxItems: 60
+          items: { $ref: '#/components/schemas/ItineraryActivityRequest' }
+    GenerateItineraryRequest:
+      type: object
+      required: [title, destination, planDate]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        destination: { type: string, minLength: 1, maxLength: 200 }
+        planDate: { type: string, format: date }
+        groupId: { type: integer, format: int64, minimum: 1, nullable: true }
+        budgetLimit: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991, nullable: true }
+        interests:
+          type: array
+          maxItems: 12
+          items: { type: string, minLength: 1, maxLength: 40 }
+        windowStart: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', nullable: true }
+        windowEnd: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', nullable: true }
+        participantCount: { type: integer, format: int64, minimum: 1, maximum: 32767, nullable: true }
+    UpdateItineraryRequest:
+      type: object
+      properties:
+        title: { type: string, maxLength: 200, nullable: true }
+        destination: { type: string, maxLength: 200, nullable: true }
+        status: { type: string, enum: [DRAFT, CONFIRMED, COMPLETED, CANCELLED], nullable: true }
+    LockItineraryItemRequest:
+      type: object
+      required: [locked]
+      properties:
+        locked: { type: boolean, description: 'Cũng hỗ trợ alias JSON isLocked để tương thích ngược.' }
+    ReorderItineraryItemsRequest:
+      type: object
+      required: [itemIds]
+      properties:
+        itemIds:
+          type: array
+          maxItems: 60
+          items: { type: integer, format: int64, minimum: 1 }
+    ItineraryItemResponse:
+      type: object
+      required: [id, sortOrder, title, startTimeUtc, endTimeUtc, costIsEstimated, locked]
+      properties:
+        id: { type: integer, format: int64 }
+        sortOrder: { type: integer }
+        title: { type: string }
+        placeName: { type: string, nullable: true }
+        address: { type: string, nullable: true }
+        startTimeUtc: { type: string, format: date-time }
+        endTimeUtc: { type: string, format: date-time }
+        estimatedCost: { type: integer, format: int64, nullable: true }
+        costIsEstimated: { type: boolean }
+        dataSource: { type: string, nullable: true }
+        locked: { type: boolean }
+        notes: { type: string, nullable: true }
+    ItineraryPlanResponse:
+      type: object
+      required: [id, title, planDate, status, aiGenerated, canConfirm, items]
+      properties:
+        id: { type: integer, format: int64 }
+        groupId: { type: integer, format: int64, nullable: true }
+        title: { type: string }
+        destination: { type: string, nullable: true }
+        planDate: { type: string, format: date }
+        status: { type: string, enum: [DRAFT, CONFIRMED, COMPLETED, CANCELLED] }
+        aiGenerated: { type: boolean }
+        promptVersion: { type: string, nullable: true }
+        canConfirm: { type: boolean }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ItineraryItemResponse' }
+    ItineraryPlanEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data: { $ref: '#/components/schemas/ItineraryPlanResponse' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    ItineraryPlanListEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/ItineraryPlanResponse' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    DeleteItineraryEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [deletedId]
+          properties:
+            deletedId: { type: integer, format: int64 }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    BudgetSettingsRequest:
+      type: object
+      properties:
+        budgetLimit: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991, nullable: true }
+        participantCount: { type: integer, format: int64, minimum: 1, maximum: 32767, nullable: true }
+    BudgetExpenseRequest:
+      type: object
+      required: [title, category]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        category: { type: string, enum: [FOOD, TRANSPORT, TICKET, ACCOMMODATION, OTHER] }
+        estimatedAmount: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991, nullable: true }
+        actualAmount: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991, nullable: true }
+    BudgetLine:
+      type: object
+      required: [id, title, category, estimated]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        category: { type: string, enum: [FOOD, TRANSPORT, TICKET, ACCOMMODATION, OTHER] }
+        estimatedAmount: { type: integer, format: int64, nullable: true }
+        actualAmount: { type: integer, format: int64, nullable: true }
+        estimated: { type: boolean }
+    BudgetResponse:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [itineraryId, currency, budgetLimit, participantCount, totalEstimated, totalActual, perPersonEstimated, remainderVnd, missingEstimateCount, overBudget, remainingVnd, excessVnd, actualOverBudget, actualRemainingVnd, actualExcessVnd, items]
+          properties:
+            itineraryId: { type: integer, format: int64 }
+            currency: { type: string, example: VND }
+            budgetLimit: { type: integer, format: int64, minimum: 0 }
+            participantCount: { type: integer, minimum: 1 }
+            totalEstimated: { type: integer, format: int64, minimum: 0 }
+            totalActual: { type: integer, format: int64, minimum: 0 }
+            perPersonEstimated: { type: integer, format: int64, minimum: 0 }
+            remainderVnd: { type: integer, format: int64, minimum: 0 }
+            missingEstimateCount: { type: integer, minimum: 0 }
+            overBudget: { type: boolean }
+            remainingVnd: { type: integer, format: int64, minimum: 0, nullable: false, description: 'Hạn mức trừ tổng dự kiến, tối thiểu 0 đồng.' }
+            excessVnd: { type: integer, format: int64, minimum: 0, nullable: false, description: 'Tổng dự kiến trừ hạn mức, tối thiểu 0 đồng.' }
+            usagePercent: { type: number, nullable: true, minimum: 0, description: 'Tỷ lệ tổng dự kiến trên hạn mức (%), làm tròn HALF_UP đến hai chữ số thập phân. Bằng null nếu hạn mức bằng 0.' }
+            actualOverBudget: { type: boolean, nullable: false, description: 'Cảnh báo vượt hạn mức theo tổng chi tiêu thực tế (DEC-08); chỉ bật khi totalActual > budgetLimit (totalActual == budgetLimit không vượt, không chặn lưu khoản chi).' }
+            actualRemainingVnd: { type: integer, format: int64, minimum: 0, nullable: false, description: 'Hạn mức trừ tổng thực chi, tối thiểu 0 đồng.' }
+            actualExcessVnd: { type: integer, format: int64, minimum: 0, nullable: false, description: 'Tổng thực chi trừ hạn mức, tối thiểu 0 đồng.' }
+            actualUsagePercent: { type: number, nullable: true, minimum: 0, description: 'Tỷ lệ tổng thực chi trên hạn mức (%), làm tròn HALF_UP đến hai chữ số thập phân. Bằng null nếu hạn mức bằng 0.' }
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/BudgetLine' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+
+    # --- Notifications, Feedback & Admin ---
+    NotificationItem:
+      type: object
+      required: [id, type, title, body, read, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        type: { type: string, enum: [EVENT_REMINDER, GROUP_INVITE, POLL_FINALIZED, CHECKLIST_ASSIGNED, SYSTEM] }
+        title: { type: string }
+        body: { type: string }
+        read: { type: boolean }
+        referenceType: { type: string, nullable: true }
+        referenceId: { type: integer, format: int64, nullable: true }
+        createdAt: { type: string, format: date-time }
+    NotificationInboxEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [items, unreadCount, totalItems, hasNext]
+          properties:
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/NotificationItem' }
+            unreadCount: { type: integer, format: int64, minimum: 0 }
+            totalItems: { type: integer, format: int64, minimum: 0 }
+            hasNext: { type: boolean }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    NotificationReadEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [id]
+          properties:
+            id: { type: integer, format: int64 }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    NotificationReadAllEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [updated]
+          properties:
+            updated: { type: integer, minimum: 0 }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    CreateFeedbackRequest:
+      type: object
+      required: [message]
+      properties:
+        category: { type: string, enum: [BUG, UX, FEATURE, PERFORMANCE, OTHER], default: OTHER }
+        rating: { type: integer, minimum: 1, maximum: 5, nullable: true }
+        message: { type: string, minLength: 10, maxLength: 2000 }
+        pagePath: { type: string, maxLength: 200, nullable: true }
+    PilotFeedbackItem:
+      type: object
+      required: [id, category, message, status, createdAt, updatedAt]
+      properties:
+        id: { type: integer, format: int64 }
+        userEmail: { type: string, nullable: true }
+        category: { type: string, enum: [BUG, UX, FEATURE, PERFORMANCE, OTHER] }
+        rating: { type: integer, minimum: 1, maximum: 5, nullable: true }
+        message: { type: string }
+        pagePath: { type: string, nullable: true }
+        status: { type: string, enum: [NEW, IN_REVIEW, RESOLVED, DISMISSED] }
+        adminNote: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    PilotFeedbackEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data: { $ref: '#/components/schemas/PilotFeedbackItem' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    PilotFeedbackPageEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          allOf:
+            - { $ref: '#/components/schemas/PageMeta' }
+            - type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  items: { $ref: '#/components/schemas/PilotFeedbackItem' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    UpdateAdminUserStatusRequest:
+      type: object
+      required: [status, reason]
+      properties:
+        status: { type: string, enum: [ACTIVE, LOCKED] }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    UpdateAdminFeedbackRequest:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [NEW, IN_REVIEW, RESOLVED, DISMISSED] }
+        adminNote: { type: string, maxLength: 500, nullable: true }
+    AdminUserSummary:
+      type: object
+      required: [id, email, fullName, role, status, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        email: { type: string, format: email }
+        fullName: { type: string }
+        role: { type: string, enum: [USER, ADMIN] }
+        status: { type: string, enum: [ACTIVE, LOCKED] }
+        lockReason: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    AdminUserEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data: { $ref: '#/components/schemas/AdminUserSummary' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    AdminUserPageEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          allOf:
+            - { $ref: '#/components/schemas/PageMeta' }
+            - type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  items: { $ref: '#/components/schemas/AdminUserSummary' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    AdminDashboardEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [totalUsers, activeUsers, lockedUsers, totalGroups, aiCallsToday, newFeedbackCount, dailyTrend]
+          properties:
+            totalUsers: { type: integer, format: int64 }
+            activeUsers: { type: integer, format: int64 }
+            lockedUsers: { type: integer, format: int64 }
+            totalGroups: { type: integer, format: int64 }
+            aiCallsToday: { type: integer, format: int64 }
+            newFeedbackCount: { type: integer, format: int64 }
+            dailyTrend:
+              type: array
+              items:
+                type: object
+                required: [date, newUsers, aiCalls]
+                properties:
+                  date: { type: string, format: date }
+                  newUsers: { type: integer, format: int64 }
+                  aiCalls: { type: integer, format: int64 }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    AdminGroupMetadata:
+      type: object
+      required: [id, name, ownerEmail, memberCount, status, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        ownerEmail: { type: string, format: email }
+        memberCount: { type: integer, format: int64, minimum: 0 }
+        status: { type: string, enum: [ACTIVE, ARCHIVED] }
+        createdAt: { type: string, format: date-time }
+    AdminGroupEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data: { $ref: '#/components/schemas/AdminGroupMetadata' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    AdminGroupPageEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          allOf:
+            - { $ref: '#/components/schemas/PageMeta' }
+            - type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  items: { $ref: '#/components/schemas/AdminGroupMetadata' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    AdminAuditLogItem:
+      type: object
+      required: [id, action, targetType, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        actorEmail: { type: string, nullable: true }
+        action: { type: string }
+        targetType: { type: string }
+        targetId: { type: integer, format: int64, nullable: true }
+        reason: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    AdminAuditLogPageEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          allOf:
+            - { $ref: '#/components/schemas/PageMeta' }
+            - type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  items: { $ref: '#/components/schemas/AdminAuditLogItem' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    AdminAiUsageEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [quotaLimitDaily, userDailyLimit, minuteLimit, usedToday, minuteUsedCurrent, configuredMode, externalCallsAllowed, emergencyStopActive, quotaStoreStatus, totalCalls, totalCallsToday, avgLatencyMs, successRate, errorCount, rateLimitErrorCount, fallbackCount, fallbackRate, totalEstimatedTokens, windowDays, timezone, byProvider, dailySeries, recentLogs]
+          properties:
+            quotaLimitDaily: { type: integer }
+            userDailyLimit: { type: integer }
+            minuteLimit: { type: integer }
+            usedToday: { type: integer, format: int64 }
+            minuteUsedCurrent: { type: integer }
+            configuredMode: { type: string }
+            externalCallsAllowed: { type: boolean }
+            emergencyStopActive: { type: boolean }
+            quotaStoreStatus: { type: string }
+            totalCalls: { type: integer, format: int64 }
+            totalCallsToday: { type: integer, format: int64 }
+            avgLatencyMs: { type: integer, format: int64 }
+            successRate: { type: number }
+            errorCount: { type: integer, format: int64 }
+            rateLimitErrorCount: { type: integer, format: int64 }
+            fallbackCount: { type: integer, format: int64 }
+            fallbackRate: { type: number }
+            totalEstimatedTokens: { type: integer, format: int64 }
+            windowDays: { type: integer }
+            timezone: { type: string, example: UTC }
+            byProvider:
+              type: array
+              items:
+                type: object
+                required: [provider, count]
+                properties:
+                  provider: { type: string, enum: [GEMINI, MOCK, FALLBACK] }
+                  count: { type: integer, format: int64 }
+            dailySeries:
+              type: array
+              items:
+                type: object
+                required: [date, gemini, mock, fallback, errorCount, latencyMs]
+                properties:
+                  date: { type: string, format: date }
+                  gemini: { type: integer, format: int64 }
+                  mock: { type: integer, format: int64 }
+                  fallback: { type: integer, format: int64 }
+                  errorCount: { type: integer, format: int64 }
+                  latencyMs: { type: integer, format: int64 }
+            recentLogs:
+              type: array
+              items:
+                type: object
+                required: [id, featureType, provider, httpStatus, latencyMs, estimatedTokens, createdAt]
+                properties:
+                  id: { type: integer, format: int64 }
+                  featureType: { type: string, enum: [RECOMMENDATION, ITINERARY_GENERATE, ITINERARY_REGENERATE] }
+                  provider: { type: string, enum: [GEMINI, MOCK, FALLBACK] }
+                  modelName: { type: string, nullable: true }
+                  promptVersion: { type: string, nullable: true }
+                  httpStatus: { type: integer }
+                  latencyMs: { type: integer }
+                  estimatedTokens: { type: integer }
+                  errorCode: { type: string, nullable: true }
+                  createdAt: { type: string, format: date-time }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+    AdminServiceHealth:
+      type: object
+      required: [code, name, status, liveProbe, detail, checkedAt]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        status: { type: string, enum: [UP, DEGRADED, DOWN] }
+        latencyMs: { type: integer, format: int64, nullable: true }
+        uptimePercent: { type: number, nullable: true }
+        liveProbe: { type: boolean }
+        detail: { type: string }
+        checkedAt: { type: string, format: date-time }
+    AdminHealthListEnvelope:
+      type: object
+      required: [success, data, timestamp, traceId]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/AdminServiceHealth' }
+        message: { type: string, nullable: true }
+        timestamp: { type: string, format: date-time }
+        traceId: { type: string }
+
 paths:
   /health:
-    get: { tags: [Health], summary: Kiểm tra trạng thái hệ thống, responses: { '200': { description: UP }, '503': { description: DOWN } } }
+    get:
+      operationId: getHealth
+      tags: [Health]
+      summary: Kiểm tra trạng thái hệ thống (Public)
+      responses:
+        '200':
+          description: UP
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthStatusEnvelope' }
+        '503':
+          description: DOWN
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthStatusEnvelope' }
   /auth/register:
-    post: { tags: [Auth], summary: Đăng ký tài khoản USER, responses: { '201': { description: Created } } }
+    post:
+      operationId: register
+      tags: [Auth]
+      summary: Đăng ký tài khoản ROLE_USER và mở phiên (Public, cấp cookie refresh_token HttpOnly)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201':
+          description: Tạo tài khoản thành công
+          headers:
+            Set-Cookie: { description: 'Cookie refresh_token HttpOnly; Secure; SameSite=Lax', schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaTypeError' }
+        '429': { $ref: '#/components/responses/RateLimitedError' }
   /auth/login:
-    post: { tags: [Auth], summary: Đăng nhập JWT + Refresh Cookie, responses: { '200': { description: OK } } }
+    post:
+      operationId: login
+      tags: [Auth]
+      summary: Đăng nhập JWT và cấp Refresh Cookie HttpOnly (Public)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Đăng nhập thành công
+          headers:
+            Set-Cookie: { description: 'Cookie refresh_token HttpOnly; Secure; SameSite=Lax', schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaTypeError' }
+        '429': { $ref: '#/components/responses/RateLimitedError' }
   /auth/refresh:
-    post: { tags: [Auth], summary: Cấp lại Access Token, responses: { '200': { description: OK } } }
+    post:
+      operationId: refreshSession
+      tags: [Auth]
+      summary: Cấp lại Access Token và xoay vòng Refresh Token từ cookie refresh_token HttpOnly
+      security: [{ refreshCookie: [] }]
+      responses:
+        '200':
+          description: Làm mới phiên thành công
+          headers:
+            Set-Cookie: { description: 'Cookie refresh_token mới (xoay vòng token cũ)', schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '429': { $ref: '#/components/responses/RateLimitedError' }
   /auth/logout:
-    post: { tags: [Auth], summary: Đăng xuất và thu hồi phiên, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    post:
+      operationId: logout
+      tags: [Auth]
+      summary: Đăng xuất và thu hồi Refresh Token hiện tại (Authenticated User/Admin)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Đăng xuất thành công và xóa cookie refresh_token
+          headers:
+            Set-Cookie: { description: 'Xóa cookie refresh_token (Max-Age=0)', schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiSuccessVoid' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
   /auth/forgot-password:
-    post: { tags: [Auth], summary: Yêu cầu mã OTP qua email, responses: { '200': { description: Đã nhận yêu cầu và trả thời gian chờ }, '429': { description: Quá giới hạn gửi mã } } }
+    post:
+      operationId: forgotPassword
+      tags: [Auth]
+      summary: Yêu cầu mã OTP đặt lại mật khẩu qua email (Public)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ForgotPasswordRequest' }
+      responses:
+        '200':
+          description: Đã tiếp nhận yêu cầu và trả thời gian chờ retryAfterSeconds
+          headers:
+            Retry-After: { description: 'Số giây chờ trước khi gửi lại mã', schema: { type: integer, minimum: 0 } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResetRequestResponseEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaTypeError' }
+        '429': { $ref: '#/components/responses/RateLimitedError' }
   /auth/verify-reset-code:
-    post: { tags: [Auth], summary: Xác minh OTP và cấp token đặt lại mật khẩu, responses: { '200': { description: Mã hợp lệ }, '401': { description: Mã sai hoặc hết hiệu lực }, '429': { description: Quá giới hạn xác minh } } }
+    post:
+      operationId: verifyResetCode
+      tags: [Auth]
+      summary: Xác minh OTP 6 chữ số và cấp token đặt lại mật khẩu một lần (Public)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VerifyResetCodeRequest' }
+      responses:
+        '200':
+          description: Mã hợp lệ, trả token đặt lại mật khẩu một lần
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResetCodeResponseEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaTypeError' }
+        '429': { $ref: '#/components/responses/RateLimitedError' }
   /auth/reset-password:
-    post: { tags: [Auth], summary: Đặt lại mật khẩu bằng token một lần, responses: { '200': { description: OK } } }
+    post:
+      operationId: resetPassword
+      tags: [Auth]
+      summary: Đặt lại mật khẩu bằng token một lần và thu hồi toàn bộ phiên cũ (Public)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResetPasswordRequest' }
+      responses:
+        '200':
+          description: Đặt lại mật khẩu thành công và xóa cookie refresh_token
+          headers:
+            Set-Cookie: { description: 'Xóa cookie refresh_token (Max-Age=0)', schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiSuccessVoid' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaTypeError' }
+        '429': { $ref: '#/components/responses/RateLimitedError' }
   /users/me:
-    get: { tags: [User], summary: Lấy hồ sơ cá nhân, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-    put: { tags: [User], summary: Cập nhật hồ sơ cá nhân, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-  /users/me/password:
-    put:
+    get:
+      operationId: getCurrentUser
       tags: [User]
-      summary: Đổi mật khẩu
+      summary: Lấy hồ sơ cá nhân của tài khoản đang đăng nhập (Authenticated User/Admin)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Hồ sơ người dùng
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserProfileEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+    put:
+      operationId: updateProfile
+      tags: [User]
+      summary: Cập nhật hồ sơ cá nhân (Authenticated User/Admin; fullName 2..120 ký tự sau trim)
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [currentPassword, newPassword]
-              properties:
-                currentPassword: { type: string, maxLength: 128, writeOnly: true }
-                newPassword: { type: string, minLength: 8, maxLength: 72, writeOnly: true }
+            schema: { $ref: '#/components/schemas/UpdateProfileRequest' }
       responses:
-        '200': { description: Đã đổi mật khẩu }
+        '200':
+          description: Đã cập nhật hồ sơ
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserProfileEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaTypeError' }
+  /users/me/password:
+    put:
+      operationId: changePassword
+      tags: [User]
+      summary: Đổi mật khẩu (Authenticated User/Admin; kiểm tra mật khẩu hiện tại, mật khẩu mới >= 8 ký tự, <= 72 byte UTF-8 và khác mật khẩu hiện tại)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangePasswordRequest' }
+      responses:
+        '200':
+          description: Đã đổi mật khẩu
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiSuccessVoid' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaTypeError' }
   /events:
-    get: { tags: [Calendar], summary: Danh sách sự kiện (gồm sự kiện đơn và các buổi lịch lặp) theo khoảng ngày UTC (from < to, tối đa 5 năm), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Khoảng thời gian không hợp lệ } } }
-    post:
+    get:
+      operationId: listEvents
       tags: [Calendar]
-      summary: Tạo sự kiện đơn tương lai hoặc chuỗi lịch lặp hằng ngày/hằng tuần có giới hạn (2–52 buổi, theo số lần tối đa 366 ngày, theo ngày kết thúc tối đa 90 ngày, reminder 0–10080 phút)
+      summary: Danh sách sự kiện cá nhân theo khoảng ngày UTC (Authenticated Owner; from < to, tối đa 5 năm = 1830 ngày = 366 x 5 ngày UTC; phân biệt với giới hạn 1827 ngày tại Admin)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: from, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: false, schema: { type: string, format: date-time } }
+      responses:
+        '200':
+          description: Danh sách sự kiện
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventListEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+    post:
+      operationId: createEvent
+      tags: [Calendar]
+      summary: Tạo sự kiện đơn tương lai hoặc chuỗi lịch lặp có giới hạn (Authenticated Owner; 2–52 buổi, COUNT tối đa 366 ngày, UNTIL tối đa 90 ngày, reminder 0–10080 phút)
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 128 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventRequest' }
       responses:
-        '201': { description: Created }
-        '400': { description: Dữ liệu hoặc thời gian không hợp lệ }
-        '409': { description: IDEMPOTENCY_CONFLICT — cùng khóa nhưng khác nội dung }
+        '201':
+          description: Đã tạo sự kiện hoặc chuỗi lặp
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaTypeError' }
   /events/{id}:
-    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
-    get: { tags: [Calendar], summary: Đọc chi tiết sự kiện theo quyền (kèm thông tin chuỗi lặp nếu có), security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-    put:
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    get:
+      operationId: getEvent
       tags: [Calendar]
-      summary: Cập nhật sự kiện đơn hoặc các buổi tương lai hợp lệ theo phạm vi scope=SINGLE|SERIES (mặc định SINGLE)
+      summary: Đọc chi tiết sự kiện theo quyền sở hữu (Authenticated Owner)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Chi tiết sự kiện
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+    put:
+      operationId: updateEvent
+      tags: [Calendar]
+      summary: Cập nhật sự kiện đơn hoặc các buổi tương lai hợp lệ theo scope=SINGLE|SERIES (Authenticated Owner)
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: scope, in: query, required: false, schema: { type: string, enum: [SINGLE, SERIES], default: SINGLE } }
         - { name: confirmRegenerate, in: query, required: false, schema: { type: boolean, default: false } }
-      responses: { '200': { description: OK }, '409': { description: RECURRENCE_REGENERATE_CONFIRMATION_REQUIRED hoặc NO_FUTURE_OCCURRENCES } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventRequest' }
+      responses:
+        '200':
+          description: Đã cập nhật sự kiện
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaTypeError' }
     delete:
+      operationId: deleteEvent
       tags: [Calendar]
-      summary: Xóa sự kiện đơn hoặc các buổi tương lai hợp lệ theo phạm vi scope=SINGLE|SERIES (mặc định SINGLE)
+      summary: Xóa sự kiện đơn hoặc các buổi tương lai hợp lệ theo scope=SINGLE|SERIES (Authenticated Owner)
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: scope, in: query, required: false, schema: { type: string, enum: [SINGLE, SERIES], default: SINGLE } }
-      responses: { '200': { description: OK }, '409': { description: NO_FUTURE_OCCURRENCES } }
+      responses:
+        '200':
+          description: Đã xóa sự kiện
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeleteEventEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
   /events/check-conflicts:
-    post: { tags: [Conflict], summary: Kiểm tra xung đột cho sự kiện đơn hoặc toàn bộ buổi của chuỗi lặp (hỗ trợ excludeEventId và excludeRecurrenceRuleId) và đề xuất khung giờ tương lai thay thế, security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Thiếu trường bắt buộc hoặc khung giờ không hợp lệ } } }
-  /shares:
-    get: { tags: [Sharing], summary: Danh sách link chia sẻ lịch (Cache-Control no-store), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '401': { description: Chưa xác thực } } }
-    post: { tags: [Sharing], summary: Tạo link chia sẻ lịch (FREE_BUSY / READ_DETAILS, expiresAt tùy chọn > now theo Clock UTC), security: [{ bearerAuth: [] }], responses: { '201': { description: Created }, '400': { description: Quyền hiển thị hoặc thời hạn liên kết không hợp lệ }, '401': { description: Chưa xác thực }, '415': { description: Content-Type không phải application/json (UNSUPPORTED_MEDIA_TYPE) } } }
-  /shares/{id}:
-    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
-    delete: { tags: [Sharing], summary: Thu hồi liên kết (idempotent cho chủ sở hữu), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Mã liên kết không hợp lệ }, '401': { description: Chưa xác thực }, '404': { description: Không tìm thấy liên kết thuộc tài khoản hiện tại } } }
-  /public/shares/{token}:
-    parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
-    get: { tags: [Sharing], summary: Xem lịch chia sẻ công khai (Cache-Control no-store, ẩn chi tiết khi FREE_BUSY), responses: { '200': { description: OK }, '404': { description: Token sai định dạng hoặc không tồn tại }, '410': { description: SHARE_REVOKED hoặc SHARE_EXPIRED } } }
-  /public/shares/{token}/ics:
-    parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
-    get: { tags: [Sharing], summary: Xuất lịch chuẩn iCalendar (.ics, Cache-Control no-store, tuân thủ quyền FREE_BUSY/READ_DETAILS), responses: { '200': { description: text/calendar }, '404': { description: Token sai định dạng hoặc không tồn tại }, '410': { description: SHARE_REVOKED hoặc SHARE_EXPIRED } } }
-  /groups:
-    get: { tags: [Groups], summary: Danh sách nhóm tham gia, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-    post: { tags: [Groups], summary: Tạo nhóm mới, security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
-  /groups/{groupId}:
-    parameters: [{ name: groupId, in: path, required: true, schema: { type: integer, format: int64 } }]
-    get: { tags: [Groups], summary: Chi tiết nhóm và thành viên, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-    put: { tags: [Groups], summary: Cập nhật nhóm (Owner), security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-    delete: { tags: [Groups], summary: Giải tán nhóm (Owner), security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-  /groups/{groupId}/members:
-    parameters: [{ name: groupId, in: path, required: true, schema: { type: integer, format: int64 } }]
-    get: { tags: [Groups], summary: Danh sách thành viên, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-  /groups/{groupId}/members/{userId}:
-    parameters: [{ name: groupId, in: path, required: true, schema: { type: integer, format: int64 } }, { name: userId, in: path, required: true, schema: { type: integer, format: int64 } }]
-    delete: { tags: [Groups], summary: Xóa thành viên, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-  /groups/{groupId}/leave:
-    parameters: [{ name: groupId, in: path, required: true, schema: { type: integer, format: int64 } }]
-    post: { tags: [Groups], summary: Rời nhóm, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-  /groups/{groupId}/invites/{inviteId}:
-    parameters: [{ name: groupId, in: path, required: true, schema: { type: integer, format: int64 } }, { name: inviteId, in: path, required: true, schema: { type: integer, format: int64 } }]
-    delete: { tags: [Groups], summary: Thu hồi lời mời, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-  /public/invites/{token}/accept:
-    parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
-    post: { tags: [Groups], summary: Nhận lời mời tham gia nhóm, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-  /groups/{groupId}/invites:
-    parameters: [{ name: groupId, in: path, required: true, schema: { type: integer, format: int64 } }]
-    get: { tags: [Groups], summary: Danh sách lời mời, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-    post: { tags: [Groups], summary: Tạo link mời thành viên hoặc khách có hạn, security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
-  /public/invites/{token}:
-    parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
-    get: { tags: [Guest], summary: Xác thực token lời mời cho khách, responses: { '200': { description: OK } } }
-  /groups/{groupId}/availability:
-    parameters: [{ name: groupId, in: path, required: true, schema: { type: integer, format: int64 } }]
-    put: { tags: [Availability], summary: Cập nhật khung giờ rảnh của thành viên theo Asia/Ho_Chi_Minh (chặn ngày quá khứ, bảo toàn nguyên bản lịch sử hôm nay và chỉ nhận khoảng mới start > now), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Ngày quá khứ hoặc khoảng giờ không hợp lệ }, '401': { description: Cần đăng nhập }, '403': { description: Không phải thành viên nhóm }, '404': { description: Không tìm thấy nhóm đang hoạt động } } }
-  /groups/{groupId}/common-slots:
-    parameters:
-      - { name: groupId, in: path, required: true, schema: { type: integer, format: int64 } }
-      - { name: date, in: query, required: false, schema: { type: string, format: date }, description: Ngày xem giờ rảnh theo Asia/Ho_Chi_Minh (YYYY-MM-DD), mặc định là hôm nay }
-    get: { tags: [Availability], summary: Tìm khung giờ rảnh chung và heatmap cho thành viên (rankedSlots chỉ gồm khung tương lai > now), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Định dạng ngày không hợp lệ }, '401': { description: Cần đăng nhập }, '403': { description: Không phải thành viên nhóm }, '404': { description: Không tìm thấy nhóm đang hoạt động } } }
-  /groups/{groupId}/polls:
-    parameters: [{ name: groupId, in: path, required: true, schema: { type: integer, format: int64 } }]
-    get: { tags: [Polls], summary: Danh sách phiên bình chọn dành cho thành viên, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-    post: { tags: [Polls], summary: Chủ nhóm tạo phiên bình chọn (2-50 phương án tương lai không trùng nhau, now < closesAt < earliestOptionStart), security: [{ bearerAuth: [] }], responses: { '201': { description: Created }, '400': { description: Tiêu đề, phương án hoặc hạn nhận phiếu không hợp lệ } } }
-  /polls/{pollId}/votes:
-    parameters: [{ name: pollId, in: path, required: true, schema: { type: integer, format: int64 } }]
-    put: { tags: [Polls], summary: Thay tập lựa chọn của người bình chọn, description: Khách dùng X-Guest-Token và cookie phiên do API mở phiên cấp. Chặn bình chọn phương án đã qua giờ bắt đầu., security: [{ bearerAuth: [] }, { guestToken: [] }], responses: { '200': { description: OK }, '400': { description: Phương án không hợp lệ hoặc không thuộc poll }, '409': { description: Đã ngừng nhận phiếu hoặc phương án đã qua giờ } } }
-  /polls/{pollId}/finalize:
-    parameters: [{ name: pollId, in: path, required: true, schema: { type: integer, format: int64 } }]
-    post: { tags: [Polls], summary: Chốt lịch và đồng bộ sang lịch cá nhân (Owner; chặn chốt phương án đã qua giờ bằng 409 CONFLICT; hỗ trợ retry idempotent 200), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Phương án không thuộc phiên bình chọn }, '409': { description: Chưa có phiếu, đồng phiếu chưa chọn, poll đã đóng/hủy hoặc phương án thắng đã qua giờ } } }
-  /polls/{pollId}/cancel:
-    parameters: [{ name: pollId, in: path, required: true, schema: { type: integer, format: int64 } }]
-    post: { tags: [Polls], summary: Chủ nhóm hủy phiên bình chọn, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-  /polls/{pollId}/invites:
-    parameters: [{ name: pollId, in: path, required: true, schema: { type: integer, format: int64 } }]
-    get: { tags: [Polls], summary: Chủ nhóm xem link mời khách của phiên, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-    post: { tags: [Polls], summary: Chủ nhóm tạo link mời khách cho riêng phiên, security: [{ bearerAuth: [] }], responses: { '201': { description: Created } } }
-  /public/polls/{pollId}:
-    parameters: [{ name: pollId, in: path, required: true, schema: { type: integer, format: int64 } }]
-    get: { tags: [Polls], summary: Khách mở phiên được mời và xem phiếu của mình nếu đã có cookie, security: [{ guestToken: [] }], responses: { '200': { description: OK }, '403': { description: Liên kết hết hạn hoặc không có quyền } } }
-  /public/polls/{pollId}/session:
-    parameters: [{ name: pollId, in: path, required: true, schema: { type: integer, format: int64 } }]
-    post: { tags: [Polls], summary: Mở phiên khách riêng trong trình duyệt với tên hiển thị (2-100 ký tự sau trim), security: [{ guestToken: [] }], responses: { '200': { description: OK và cookie HttpOnly }, '400': { description: Tên hiển thị không hợp lệ }, '409': { description: Đã ngừng nhận phiếu } } }
-  /recommendations/search:
     post:
-      tags: [Discover]
-      summary: Gợi ý hoạt động quanh Hồ Hoàn Kiếm (21.0287, 105.8523) theo sở thích, khoảng cách (> 0 và <= 10 km) và ngân sách (số nguyên 0..MAX_VND)
+      operationId: checkEventConflicts
+      tags: [Conflict]
+      summary: Kiểm tra xung đột cho sự kiện đơn hoặc chuỗi lặp và đề xuất khung giờ tương lai (Authenticated User)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConflictRequest' }
+      responses:
+        '200':
+          description: Kết quả kiểm tra xung đột và gợi ý khung giờ thay thế
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConflictEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaTypeError' }
+  /shares:
+    get:
+      operationId: listShares
+      tags: [Sharing]
+      summary: Danh sách link chia sẻ lịch của chủ sở hữu (Authenticated Owner, Cache-Control no-store)
       security: [{ bearerAuth: [] }]
       responses:
-        '200': { description: 'Danh sách có nguồn dữ liệu và trạng thái AI, kể cả khi dùng gợi ý dự phòng (đã loại bỏ bản ghi sai định dạng/trùng lặp trước khi lưu cache)' }
-        '400': { description: Bộ lọc không hợp lệ (maxDistanceKm <= 0 hoặc > 10, maxBudgetVnd âm/thập phân/vượt MAX_VND, hoặc tọa độ sai định dạng/nằm ngoài tâm mặc định Hồ Hoàn Kiếm của bản MVP) }
-        '401': { description: Cần đăng nhập }
-        '429': { description: Hết hạn mức AI của GROUPSYNC và không có gợi ý dự phòng hợp lệ }
-        '503': { description: AI lỗi và không có gợi ý dự phòng hợp lệ }
+        '200':
+          description: Danh sách liên kết chia sẻ
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareListEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+    post:
+      operationId: createShare
+      tags: [Sharing]
+      summary: Tạo link chia sẻ lịch (Authenticated User; FREE_BUSY / READ_DETAILS, expiresAt tùy chọn > now)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateShareRequest' }
+      responses:
+        '201':
+          description: Đã tạo liên kết chia sẻ
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaTypeError' }
+  /shares/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    delete:
+      operationId: revokeShare
+      tags: [Sharing]
+      summary: Thu hồi liên kết chia sẻ (Authenticated Owner, idempotent)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Đã thu hồi liên kết
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RevokeShareEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+  /public/shares/{token}:
+    parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
+    get:
+      operationId: getPublicSharedCalendar
+      tags: [Sharing]
+      summary: Xem lịch chia sẻ công khai (Public; Cache-Control no-store, ẩn chi tiết khi FREE_BUSY)
+      responses:
+        '200':
+          description: Dữ liệu lịch chia sẻ
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SharedCalendarEnvelope' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '410': { $ref: '#/components/responses/GoneError' }
+  /public/shares/{token}/ics:
+    parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
+    get:
+      operationId: downloadPublicSharedCalendarIcs
+      tags: [Sharing]
+      summary: Xuất lịch chuẩn iCalendar (.ics, Public, Cache-Control no-store, tuân thủ FREE_BUSY/READ_DETAILS)
+      responses:
+        '200':
+          description: Tệp iCalendar (.ics)
+          content:
+            text/calendar:
+              schema: { type: string }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '410': { $ref: '#/components/responses/GoneError' }
+  /groups:
+    get:
+      operationId: listGroups
+      tags: [Groups]
+      summary: Danh sách nhóm tham gia (Authenticated Member)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: search, in: query, required: false, schema: { type: string, maxLength: 150 } }
+        - { name: role, in: query, required: false, schema: { type: string, enum: [OWNER, MEMBER] } }
+      responses:
+        '200':
+          description: Danh sách nhóm
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GroupListEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+    post:
+      operationId: createGroup
+      tags: [Groups]
+      summary: Tạo nhóm mới (Authenticated User, người tạo trở thành OWNER)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GroupRequest' }
+      responses:
+        '201':
+          description: Đã tạo nhóm
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GroupEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaTypeError' }
+  /groups/{groupId}:
+    parameters: [{ name: groupId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    get:
+      operationId: getGroupDetail
+      tags: [Groups]
+      summary: Chi tiết nhóm và thành viên (Authenticated Group Member)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Chi tiết nhóm
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GroupEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+    put:
+      operationId: updateGroup
+      tags: [Groups]
+      summary: Cập nhật thông tin nhóm (Authenticated Group Owner)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GroupRequest' }
+      responses:
+        '200':
+          description: Đã cập nhật nhóm
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GroupEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+    delete:
+      operationId: deleteGroup
+      tags: [Groups]
+      summary: Giải tán nhóm (Authenticated Group Owner)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Đã giải tán nhóm
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiSuccessVoid' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+  /groups/{groupId}/members:
+    parameters: [{ name: groupId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    get:
+      operationId: listGroupMembers
+      tags: [Groups]
+      summary: Danh sách thành viên nhóm (Authenticated Group Member)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Danh sách thành viên
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GroupMemberListEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+  /groups/{groupId}/members/{userId}:
+    parameters:
+      - { name: groupId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      - { name: userId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+    delete:
+      operationId: removeGroupMember
+      tags: [Groups]
+      summary: Xóa thành viên khỏi nhóm (Authenticated Group Owner)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Đã xóa thành viên
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiSuccessVoid' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+  /groups/{groupId}/leave:
+    parameters: [{ name: groupId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    post:
+      operationId: leaveGroup
+      tags: [Groups]
+      summary: Rời nhóm (Authenticated Group Member; thu hồi quyền sự kiện tương lai theo DEC-07)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Đã rời nhóm
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiSuccessVoid' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
+  /groups/{groupId}/invites:
+    parameters: [{ name: groupId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    get:
+      operationId: listGroupInvites
+      tags: [Groups]
+      summary: Danh sách lời mời đang hoạt động của nhóm (Authenticated Group Owner)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Danh sách lời mời
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GroupInviteListEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+    post:
+      operationId: createGroupInvite
+      tags: [Groups]
+      summary: Tạo link mời thành viên hoặc khách có hạn (Authenticated Group Owner)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GroupInviteRequest' }
+      responses:
+        '201':
+          description: Đã tạo lời mời
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GroupInviteEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+  /groups/{groupId}/invites/{inviteId}:
+    parameters:
+      - { name: groupId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      - { name: inviteId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+    delete:
+      operationId: revokeGroupInvite
+      tags: [Groups]
+      summary: Thu hồi lời mời nhóm (Authenticated Group Owner)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Đã thu hồi lời mời
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiSuccessVoid' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+  /public/invites/{token}:
+    parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
+    get:
+      operationId: previewGroupInvite
+      tags: [Guest]
+      summary: Xác thực token lời mời cho khách/thành viên (Public, Cache-Control no-store)
+      responses:
+        '200':
+          description: Thông tin tóm tắt lời mời
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvitePreviewEnvelope' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '410': { $ref: '#/components/responses/GoneError' }
+  /public/invites/{token}/accept:
+    parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
+    post:
+      operationId: acceptGroupInvite
+      tags: [Groups]
+      summary: Nhận lời mời tham gia nhóm (Authenticated User)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Đã tham gia nhóm
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JoinGroupEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '410': { $ref: '#/components/responses/GoneError' }
+  /groups/{groupId}/availability:
+    parameters: [{ name: groupId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    put:
+      operationId: saveGroupAvailability
+      tags: [Availability]
+      summary: Cập nhật khung giờ rảnh của thành viên theo Asia/Ho_Chi_Minh (Authenticated Group Member — chỉ JWT, không dùng guestToken)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SaveAvailabilityRequest' }
+      responses:
+        '200':
+          description: Đã cập nhật giờ rảnh và tính lại heatmap
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AvailabilityEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+  /groups/{groupId}/common-slots:
+    parameters:
+      - { name: groupId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      - { name: date, in: query, required: false, schema: { type: string, format: date }, description: 'Ngày xem giờ rảnh theo Asia/Ho_Chi_Minh (YYYY-MM-DD), mặc định hôm nay.' }
+    get:
+      operationId: getGroupCommonSlots
+      tags: [Availability]
+      summary: Tìm khung giờ rảnh chung và heatmap cho thành viên (Authenticated Group Member — chỉ JWT, không dùng guestToken)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Heatmap và danh sách khung giờ rảnh chung
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AvailabilityEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+  /groups/{groupId}/polls:
+    parameters: [{ name: groupId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    get:
+      operationId: listGroupPolls
+      tags: [Polls]
+      summary: Danh sách phiên bình chọn dành cho thành viên (Authenticated Group Member)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Danh sách phiên bình chọn
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PollListEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+    post:
+      operationId: createGroupPoll
+      tags: [Polls]
+      summary: Chủ nhóm tạo phiên bình chọn (Authenticated Group Owner; 2-50 phương án tương lai không trùng nhau, now < closesAt < earliestOptionStart)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePollRequest' }
+      responses:
+        '201':
+          description: Đã tạo phiên bình chọn
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PollEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+  /polls/{pollId}/votes:
+    parameters: [{ name: pollId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    put:
+      operationId: votePoll
+      tags: [Polls]
+      summary: Thay tập lựa chọn của người bình chọn (Group Member JWT hoặc Guest X-Guest-Token + cookie phiên HttpOnly)
+      security: [{ bearerAuth: [] }, { guestToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PollVoteRequest' }
+      responses:
+        '200':
+          description: Đã cập nhật phiếu bầu
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PollEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
+  /polls/{pollId}/finalize:
+    parameters: [{ name: pollId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    post:
+      operationId: finalizePoll
+      tags: [Polls]
+      summary: Chốt lịch và đồng bộ sang lịch cá nhân (Authenticated Group Owner; chặn chốt phương án đã qua giờ 409 CONFLICT; hỗ trợ retry idempotent 200)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PollFinalizeRequest' }
+      responses:
+        '200':
+          description: Đã chốt lịch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PollEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
+  /polls/{pollId}/cancel:
+    parameters: [{ name: pollId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    post:
+      operationId: cancelPoll
+      tags: [Polls]
+      summary: Chủ nhóm hủy phiên bình chọn (Authenticated Group Owner)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Đã hủy phiên bình chọn
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PollEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
+  /polls/{pollId}/invites:
+    parameters: [{ name: pollId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    get:
+      operationId: listPollInvites
+      tags: [Polls]
+      summary: Chủ nhóm xem link mời khách của phiên bình chọn (Authenticated Group Owner)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Danh sách liên kết mời khách
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PollInviteListEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+    post:
+      operationId: createPollInvite
+      tags: [Polls]
+      summary: Chủ nhóm tạo link mời khách cho riêng phiên bình chọn (Authenticated Group Owner)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PollInviteRequest' }
+      responses:
+        '201':
+          description: Đã tạo liên kết mời khách
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PollInviteEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+  /public/polls/{pollId}:
+    parameters: [{ name: pollId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    get:
+      operationId: getGuestPoll
+      tags: [Polls]
+      summary: Khách mở phiên được mời và xem phiếu của mình nếu đã có cookie (Guest X-Guest-Token)
+      security: [{ guestToken: [] }]
+      responses:
+        '200':
+          description: Thông tin phiên bình chọn cho khách
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GuestPollEnvelope' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+  /public/polls/{pollId}/session:
+    parameters: [{ name: pollId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    post:
+      operationId: openGuestPollSession
+      tags: [Polls]
+      summary: Mở phiên khách riêng trong trình duyệt với tên hiển thị (Guest X-Guest-Token; cấp cookie poll_guest_{pollId} HttpOnly)
+      security: [{ guestToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GuestPollSessionRequest' }
+      responses:
+        '200':
+          description: Đã mở phiên khách và cấp cookie HttpOnly
+          headers:
+            Set-Cookie: { description: 'Cookie poll_guest_{pollId} HttpOnly; Secure; SameSite=Lax', schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GuestPollEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
+  /recommendations/search:
+    post:
+      operationId: searchRecommendations
+      tags: [Discover]
+      summary: Gợi ý hoạt động quanh Hồ Hoàn Kiếm (21.0287, 105.8523) theo sở thích, khoảng cách (> 0 và <= 10 km) và ngân sách (Authenticated User)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecommendationSearchRequest' }
+      responses:
+        '200':
+          description: Danh sách địa điểm có nguồn dữ liệu, điểm số và lý do AI/dự phòng
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecommendationListEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '429': { $ref: '#/components/responses/RateLimitedError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailableError' }
   /itineraries:
-    get: { tags: [Itinerary], summary: Danh sách lịch trình, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-    post: { tags: [Itinerary], summary: Tạo lịch trình thủ công (chặn planDate quá khứ theo Asia/Ho_Chi_Minh và hoạt động <= now), security: [{ bearerAuth: [] }], responses: { '201': { description: Created }, '400': { description: Ngày quá khứ hoặc hoạt động không hợp lệ } } }
+    get:
+      operationId: listItineraries
+      tags: [Itinerary]
+      summary: Danh sách lịch trình của người dùng hoặc nhóm tham gia (Authenticated User)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Danh sách lịch trình
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ItineraryPlanListEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+    post:
+      operationId: createItinerary
+      tags: [Itinerary]
+      summary: Tạo lịch trình thủ công (Authenticated User; chặn planDate quá khứ theo Asia/Ho_Chi_Minh và hoạt động <= now)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateItineraryRequest' }
+      responses:
+        '201':
+          description: Đã tạo lịch trình
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ItineraryPlanEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
   /itineraries/generate:
-    post: { tags: [Itinerary], summary: Sinh lịch trình bằng AI có cấu trúc và quota guard (chặn planDate quá khứ và windowStart <= now, kiểm định đầu ra AI trước khi lưu), security: [{ bearerAuth: [] }], responses: { '201': { description: Created }, '400': { description: Ngày/khung giờ đã qua hoặc tham số không hợp lệ } } }
+    post:
+      operationId: generateItinerary
+      tags: [Itinerary]
+      summary: Sinh lịch trình bằng AI có cấu trúc và quota guard (Authenticated User; chặn planDate quá khứ và windowStart <= now)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GenerateItineraryRequest' }
+      responses:
+        '201':
+          description: Đã sinh và lưu lịch trình
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ItineraryPlanEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '429': { $ref: '#/components/responses/RateLimitedError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailableError' }
   /itineraries/{id}:
-    parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
-    get: { tags: [Itinerary], summary: Đọc lịch trình và hoạt động, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
-    put: { tags: [Itinerary], summary: Cập nhật hoặc chuyển trạng thái lịch trình (DRAFT->CONFIRMED khi chưa quá hạn, CONFIRMED->COMPLETED, DRAFT/CONFIRMED->CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '409': { description: Không thể xác nhận kế hoạch đã quá hạn hoặc chuyển trạng thái không hợp lệ } } }
-    delete: { tags: [Itinerary], summary: Xóa lịch trình, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    get:
+      operationId: getItinerary
+      tags: [Itinerary]
+      summary: Đọc chi tiết lịch trình và hoạt động (Authenticated Owner/Group Member)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Chi tiết lịch trình
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ItineraryPlanEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+    put:
+      operationId: updateItinerary
+      tags: [Itinerary]
+      summary: Cập nhật hoặc chuyển trạng thái lịch trình (Authenticated Owner/Group Member)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateItineraryRequest' }
+      responses:
+        '200':
+          description: Đã cập nhật lịch trình
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ItineraryPlanEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
+    delete:
+      operationId: deleteItinerary
+      tags: [Itinerary]
+      summary: Xóa lịch trình (Authenticated Owner/Group Member)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Đã xóa lịch trình
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeleteItineraryEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
   /itineraries/{id}/items:
-    parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
-    post: { tags: [Itinerary], summary: Thêm hoạt động tương lai vào ngày thực hiện (khóa khi lịch trình COMPLETED hoặc CANCELLED), security: [{ bearerAuth: [] }], responses: { '201': { description: Created }, '400': { description: Thời gian quá khứ hoặc chi phí vượt MAX_VND }, '409': { description: Trùng giờ hoặc lịch trình đã khóa } } }
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    post:
+      operationId: addItineraryItem
+      tags: [Itinerary]
+      summary: Thêm hoạt động tương lai vào ngày thực hiện (Authenticated Owner/Group Member; khóa khi COMPLETED/CANCELLED)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ItineraryActivityRequest' }
+      responses:
+        '201':
+          description: Đã thêm hoạt động
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ItineraryPlanEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
   /itineraries/{id}/items/{itemId}:
-    parameters: [{ name: id, in: path, required: true, schema: { type: integer } }, { name: itemId, in: path, required: true, schema: { type: integer } }]
-    put: { tags: [Itinerary], summary: Sửa hoạt động (chặn dời về quá khứ, chặn đổi giờ mục đã bắt đầu, khóa khi lịch trình COMPLETED/CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Thời gian hoặc chi phí không hợp lệ }, '409': { description: Trùng giờ, đang khóa hoặc lịch trình đã hoàn thành/hủy } } }
-    delete: { tags: [Itinerary], summary: Xóa hoạt động (khóa khi lịch trình COMPLETED/CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '409': { description: Đang khóa hoặc lịch trình đã hoàn thành/hủy } } }
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      - { name: itemId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+    put:
+      operationId: updateItineraryItem
+      tags: [Itinerary]
+      summary: Sửa hoạt động (Authenticated Owner/Group Member; khóa khi COMPLETED/CANCELLED)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ItineraryActivityRequest' }
+      responses:
+        '200':
+          description: Đã sửa hoạt động
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ItineraryPlanEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
+    delete:
+      operationId: deleteItineraryItem
+      tags: [Itinerary]
+      summary: Xóa hoạt động (Authenticated Owner/Group Member; khóa khi COMPLETED/CANCELLED)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Đã xóa hoạt động
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ItineraryPlanEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
   /itineraries/{id}/items/reorder:
-    parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
-    put: { tags: [Itinerary], summary: Đổi thứ tự hiển thị hoạt động (khóa khi lịch trình COMPLETED/CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '409': { description: Lịch trình đã hoàn thành/hủy } } }
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    put:
+      operationId: reorderItineraryItems
+      tags: [Itinerary]
+      summary: Đổi thứ tự hiển thị hoạt động (Authenticated Owner/Group Member; khóa khi COMPLETED/CANCELLED)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReorderItineraryItemsRequest' }
+      responses:
+        '200':
+          description: Đã cập nhật thứ tự hoạt động
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ItineraryPlanEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
   /itineraries/{id}/items/{itemId}/lock:
-    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }, { name: itemId, in: path, required: true, schema: { type: integer, format: int64 } }]
-    patch: { tags: [Itinerary], summary: Khóa hoặc mở khóa hoạt động (khóa khi lịch trình COMPLETED/CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '409': { description: Lịch trình đã hoàn thành/hủy } } }
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      - { name: itemId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+    patch:
+      operationId: lockItineraryItem
+      tags: [Itinerary]
+      summary: Khóa hoặc mở khóa hoạt động (Authenticated Owner/Group Member; khóa khi COMPLETED/CANCELLED)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LockItineraryItemRequest' }
+      responses:
+        '200':
+          description: Đã cập nhật trạng thái khóa
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ItineraryPlanEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
   /itineraries/{id}/regenerate:
-    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
-    post: { tags: [Itinerary], summary: Tái tạo bằng AI chỉ các hoạt động chưa khóa và chưa bắt đầu (khóa khi lịch trình COMPLETED/CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '409': { description: Lịch trình đã hoàn thành/hủy hoặc không còn hoạt động tương lai hợp lệ } } }
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    post:
+      operationId: regenerateItinerary
+      tags: [Itinerary]
+      summary: Tái tạo bằng AI chỉ các hoạt động chưa khóa và chưa bắt đầu (Authenticated Owner/Group Member; khóa khi COMPLETED/CANCELLED)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Đã tái tạo hoạt động chưa khóa
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ItineraryPlanEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
+        '429': { $ref: '#/components/responses/RateLimitedError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailableError' }
   /itineraries/{id}/budget:
-    parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
-    get: { tags: [Budget], summary: 'Tổng hợp ngân sách, chia đầu người VND và cảnh báo vượt mức dự kiến + thực tế (DEC-08)', security: [{ bearerAuth: [] }], responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BudgetResponse' } } } } } }
-    put: { tags: [Budget], summary: Cập nhật hạn mức và số người chia (vẫn cho phép trên COMPLETED để quyết toán thực chi; trả 409 trên CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BudgetResponse' } } } }, '409': { description: Lịch trình đã bị hủy } } }
-    patch: { tags: [Budget], summary: Cập nhật hạn mức và số người chia (vẫn cho phép trên COMPLETED; trả 409 trên CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BudgetResponse' } } } }, '409': { description: Lịch trình đã bị hủy } } }
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    get:
+      operationId: getItineraryBudget
+      tags: [Budget]
+      summary: 'Tổng hợp ngân sách, chia đầu người VND và cảnh báo vượt mức dự kiến + thực tế (Authenticated Owner/Group Member, DEC-08)'
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Tổng hợp ngân sách
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetResponse' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+    put:
+      operationId: updateItineraryBudget
+      tags: [Budget]
+      summary: Cập nhật hạn mức và số người chia (Authenticated Owner/Group Member; cho phép trên COMPLETED, trả 409 trên CANCELLED)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BudgetSettingsRequest' }
+      responses:
+        '200':
+          description: Đã cập nhật ngân sách
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetResponse' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
+    patch:
+      operationId: patchItineraryBudget
+      tags: [Budget]
+      summary: Cập nhật một phần hạn mức và số người chia (Authenticated Owner/Group Member; cho phép trên COMPLETED, trả 409 trên CANCELLED)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BudgetSettingsRequest' }
+      responses:
+        '200':
+          description: Đã cập nhật ngân sách
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetResponse' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
   /itineraries/{id}/budget/items:
-    parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
-    post: { tags: [Budget], summary: Thêm khoản chi và trả tổng đã cập nhật (vẫn cho phép trên COMPLETED và khi thực chi vượt hạn mức; trả 409 trên CANCELLED), security: [{ bearerAuth: [] }], responses: { '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/BudgetResponse' } } } }, '409': { description: Lịch trình đã bị hủy } } }
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    post:
+      operationId: addBudgetItem
+      tags: [Budget]
+      summary: Thêm khoản chi và trả tổng đã cập nhật (Authenticated Owner/Group Member; cho phép trên COMPLETED, trả 409 trên CANCELLED)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BudgetExpenseRequest' }
+      responses:
+        '201':
+          description: Đã thêm khoản chi
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetResponse' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
   /itineraries/{id}/budget/items/{itemId}:
-    parameters: [{ name: id, in: path, required: true, schema: { type: integer } }, { name: itemId, in: path, required: true, schema: { type: integer } }]
-    put: { tags: [Budget], summary: Sửa khoản chi và trả tổng đã cập nhật (vẫn cho phép trên COMPLETED; trả 409 trên CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BudgetResponse' } } } }, '409': { description: Lịch trình đã bị hủy } } }
-    delete: { tags: [Budget], summary: Xóa khoản chi và trả tổng đã cập nhật (vẫn cho phép trên COMPLETED; trả 409 trên CANCELLED), security: [{ bearerAuth: [] }], responses: { '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BudgetResponse' } } } }, '409': { description: Lịch trình đã bị hủy } } }
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      - { name: itemId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+    put:
+      operationId: updateBudgetItem
+      tags: [Budget]
+      summary: Sửa khoản chi và trả tổng đã cập nhật (Authenticated Owner/Group Member; cho phép trên COMPLETED, trả 409 trên CANCELLED)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BudgetExpenseRequest' }
+      responses:
+        '200':
+          description: Đã sửa khoản chi
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetResponse' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
+    delete:
+      operationId: deleteBudgetItem
+      tags: [Budget]
+      summary: Xóa khoản chi và trả tổng đã cập nhật (Authenticated Owner/Group Member; cho phép trên COMPLETED, trả 409 trên CANCELLED)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Đã xóa khoản chi
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetResponse' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
   /notifications:
     get:
+      operationId: listNotifications
       tags: [Notification]
-      summary: Danh sách thông báo của tài khoản hiện tại, mới nhất trước (Cache-Control no-store)
+      summary: Danh sách thông báo của tài khoản hiện tại, mới nhất trước (Authenticated Owner, Cache-Control no-store)
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: unreadOnly, in: query, schema: { type: boolean, default: false }, description: 'Chỉ chấp nhận true hoặc false (để trống mặc định false)' }
         - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
         - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
       responses:
-        '200': { description: 'Dữ liệu gồm items, unreadCount (>= 0) trên toàn hộp thư, totalItems và hasNext.' }
-        '400': { description: Phân trang tràn offset/ngoài biên hoặc tham số unreadOnly không hợp lệ }
-        '401': { description: Chưa xác thực }
+        '200':
+          description: Hộp thư thông báo gồm items, unreadCount (>= 0), totalItems và hasNext
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationInboxEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
   /notifications/{id}/read:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
-    patch: { tags: [Notification], summary: Đánh dấu đã đọc (idempotent), security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Mã thông báo không hợp lệ (<= 0 hoặc sai kiểu) }, '401': { description: Chưa xác thực }, '404': { description: Không tìm thấy thông báo của người dùng } } }
+    patch:
+      operationId: markNotificationRead
+      tags: [Notification]
+      summary: Đánh dấu đã đọc một thông báo của tài khoản hiện tại (Authenticated Owner, idempotent)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Đã cập nhật trạng thái đọc
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationReadEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
   /notifications/read-all:
-    patch: { tags: [Notification], summary: Đánh dấu tất cả thông báo chưa đọc của tài khoản hiện tại đã đọc, security: [{ bearerAuth: [] }], responses: { '200': { description: Số thông báo thực sự chuyển sang đã đọc }, '401': { description: Chưa xác thực } } }
+    patch:
+      operationId: markAllNotificationsRead
+      tags: [Notification]
+      summary: Đánh dấu tất cả thông báo chưa đọc của tài khoản hiện tại đã đọc (Authenticated Owner)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Số thông báo thực sự chuyển sang đã đọc
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationReadAllEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
   /feedbacks:
     post:
+      operationId: createFeedback
       tags: [Feedbacks]
-      summary: Gửi phản hồi pilot từ người dùng đã đăng nhập (đường dẫn chuẩn)
+      summary: Gửi phản hồi pilot từ người dùng đã đăng nhập — đường dẫn chuẩn (Authenticated User/Admin)
       security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateFeedbackRequest' }
       responses:
-        '201': { description: Đã tạo phản hồi với trạng thái NEW }
-        '400': { description: Nội dung, danh mục, đánh giá sao hoặc pagePath không hợp lệ }
-        '401': { description: Cần đăng nhập }
+        '201':
+          description: Đã tạo phản hồi với trạng thái NEW
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PilotFeedbackEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaTypeError' }
   /feedback:
     post:
+      operationId: createFeedbackLegacyAlias
       tags: [Feedbacks]
-      summary: Gửi phản hồi pilot (đường dẫn tương thích ngược cho /feedbacks)
+      summary: Gửi phản hồi pilot — đường dẫn tương thích ngược cho /feedbacks (Authenticated User/Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateFeedbackRequest' }
+      responses:
+        '201':
+          description: Đã tạo phản hồi với trạng thái NEW
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PilotFeedbackEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaTypeError' }
+  /admin/health/ping:
+    get:
+      operationId: adminHealthPing
+      tags: [Admin]
+      summary: Kiểm tra quyền quản trị (ROLE_ADMIN)
       security: [{ bearerAuth: [] }]
       responses:
-        '201': { description: Đã tạo phản hồi với trạng thái NEW }
-        '400': { description: Dữ liệu phản hồi không hợp lệ }
-        '401': { description: Cần đăng nhập }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminPingEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
   /admin/dashboard:
-    get: { tags: [Admin], summary: 'Thống kê tổng quan hệ thống và xu hướng 7 ngày UTC gần nhất', security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    get:
+      operationId: getAdminDashboard
+      tags: [Admin]
+      summary: 'Thống kê tổng quan hệ thống và xu hướng 7 ngày UTC gần nhất (ROLE_ADMIN)'
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Thống kê tổng quan Admin
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminDashboardEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
   /admin/users:
-    get: { tags: [Admin], summary: 'Danh sách người dùng có tìm kiếm (<= 255 ký tự), lọc, sắp xếp và phân trang (size 1..100, chống tràn offset)', security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Tham số tìm kiếm, lọc hoặc phân trang không hợp lệ }, '401': { description: Chưa xác thực }, '403': { description: Không có quyền ADMIN } } }
-  /admin/health/ping:
-    get: { tags: [Admin], summary: Kiểm tra quyền quản trị, security: [{ bearerAuth: [] }], responses: { '200': { description: OK } } }
+    get:
+      operationId: listAdminUsers
+      tags: [Admin]
+      summary: 'Danh sách người dùng có tìm kiếm (<= 255 ký tự), lọc, sắp xếp và phân trang (ROLE_ADMIN; size 1..100, chống tràn offset)'
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: search, in: query, schema: { type: string, maxLength: 255 } }
+        - { name: status, in: query, schema: { type: string, enum: [ACTIVE, LOCKED] } }
+        - { name: role, in: query, schema: { type: string, enum: [USER, ADMIN] } }
+        - { name: sort, in: query, schema: { type: string, example: 'createdAt,desc' } }
+      responses:
+        '200':
+          description: Danh sách người dùng phân trang
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminUserPageEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
   /admin/users/{id}:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
-    get: { tags: [Admin], summary: Đọc chi tiết tài khoản, security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Mã người dùng không hợp lệ }, '404': { description: Không tìm thấy người dùng } } }
+    get:
+      operationId: getAdminUserDetail
+      tags: [Admin]
+      summary: Đọc chi tiết tài khoản không gồm mật khẩu/token/lịch riêng (ROLE_ADMIN)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Chi tiết tài khoản
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminUserEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
   /admin/users/{id}/status:
     parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
-    patch: { tags: [Admin], summary: Khóa hoặc mở khóa người dùng kèm lý do bắt buộc (<= 500 ký tự), chống khóa admin cuối/tự khóa và ghi audit log, security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '400': { description: Mã người dùng, trạng thái hoặc lý do không hợp lệ }, '403': { description: Không đủ quyền, không thể khóa admin cuối hoặc tự khóa bản thân }, '404': { description: Không tìm thấy người dùng }, '409': { description: Tài khoản đã ở trạng thái yêu cầu }, '415': { description: Content-Type không phải application/json (UNSUPPORTED_MEDIA_TYPE) } } }
+    patch:
+      operationId: updateAdminUserStatus
+      tags: [Admin]
+      summary: Khóa hoặc mở khóa người dùng kèm lý do bắt buộc (ROLE_ADMIN; chống khóa admin cuối/tự khóa và ghi audit log)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateAdminUserStatusRequest' }
+      responses:
+        '200':
+          description: Đã cập nhật trạng thái tài khoản
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminUserEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '409': { $ref: '#/components/responses/ConflictError' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaTypeError' }
   /admin/groups:
     get:
+      operationId: listAdminGroups
       tags: [Admin]
-      summary: 'Danh sách metadata nhóm chỉ đọc có tìm kiếm, lọc trạng thái, sắp xếp và phân trang'
+      summary: 'Danh sách metadata nhóm chỉ đọc có tìm kiếm, lọc trạng thái, sắp xếp và phân trang (ROLE_ADMIN)'
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
@@ -310,16 +2718,37 @@ paths:
         - { name: status, in: query, schema: { type: string, enum: [ACTIVE, ARCHIVED] } }
         - { name: sort, in: query, schema: { type: string, example: 'createdAt,desc' } }
       responses:
-        '200': { description: OK }
-        '400': { description: Tham số lọc hoặc phân trang không hợp lệ }
-        '405': { description: Phương thức HTTP không được hỗ trợ (METHOD_NOT_ALLOWED) }
+        '200':
+          description: Danh sách metadata nhóm phân trang
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminGroupPageEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '405': { $ref: '#/components/responses/MethodNotAllowedError' }
   /admin/groups/{id}:
-    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
-    get: { tags: [Admin], summary: 'Đọc chi tiết metadata nhóm chỉ đọc (không trả sự kiện, poll hay dữ liệu riêng)', security: [{ bearerAuth: [] }], responses: { '200': { description: OK }, '404': { description: Không tìm thấy nhóm }, '405': { description: Phương thức HTTP không được hỗ trợ (METHOD_NOT_ALLOWED) } } }
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
+    get:
+      operationId: getAdminGroupDetail
+      tags: [Admin]
+      summary: 'Đọc chi tiết metadata nhóm chỉ đọc — không trả sự kiện, poll hay dữ liệu riêng (ROLE_ADMIN)'
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Metadata nhóm
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminGroupEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '405': { $ref: '#/components/responses/MethodNotAllowedError' }
   /admin/audit-logs:
     get:
+      operationId: listAdminAuditLogs
       tags: [Admin]
-      summary: 'Tra cứu nhật ký kiểm toán chỉ đọc (ứng dụng ghi theo quy ước chỉ thêm mới, chưa khóa bất biến tầng DB) có lọc và phân trang'
+      summary: 'Tra cứu nhật ký kiểm toán chỉ đọc có lọc và phân trang (ROLE_ADMIN; khoảng ngày lịch sử tối đa 1827 ngày = 5 năm có 2 năm nhuận)'
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
@@ -331,13 +2760,20 @@ paths:
         - { name: to, in: query, schema: { type: string, description: 'ISO-8601 UTC (<=) hoặc YYYY-MM-DD (< 00:00:00Z ngày kế tiếp)' } }
         - { name: sort, in: query, schema: { type: string, example: 'createdAt,desc' } }
       responses:
-        '200': { description: OK }
-        '400': { description: Tham số lọc, độ dài hoặc khoảng thời gian không hợp lệ }
-        '405': { description: Phương thức HTTP không được hỗ trợ (METHOD_NOT_ALLOWED) }
+        '200':
+          description: Danh sách audit logs phân trang
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminAuditLogPageEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '405': { $ref: '#/components/responses/MethodNotAllowedError' }
   /admin/ai-usage:
     get:
+      operationId: getAdminAiUsage
       tags: [Admin]
-      summary: 'Thống kê AI Usage, trạng thái quota Redis, tỷ lệ fallback/lỗi và danh sách log metadata gần đây theo UTC (không trả prompt hay PII)'
+      summary: 'Thống kê AI Usage, trạng thái quota Redis, tỷ lệ fallback/lỗi và danh sách log metadata gần đây theo UTC — không trả prompt hay PII (ROLE_ADMIN)'
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 30, default: 7 } }
@@ -345,25 +2781,35 @@ paths:
         - { name: provider, in: query, schema: { type: string, enum: [GEMINI, MOCK, FALLBACK] } }
         - { name: featureType, in: query, schema: { type: string, enum: [RECOMMENDATION, ITINERARY_GENERATE, ITINERARY_REGENERATE] } }
       responses:
-        '200': { description: OK }
-        '400': { description: Tham số truy vấn không hợp lệ }
-        '401': { description: Chưa xác thực }
-        '403': { description: Không có quyền ADMIN }
-        '405': { description: Phương thức HTTP không được hỗ trợ (METHOD_NOT_ALLOWED) }
+        '200':
+          description: Thống kê AI Usage
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminAiUsageEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '405': { $ref: '#/components/responses/MethodNotAllowedError' }
   /admin/health:
     get:
+      operationId: getAdminHealth
       tags: [Admin]
-      summary: 'Tình trạng 8 thành phần hệ thống cho quản trị viên (probe trực tiếp DB/Redis/Reminders cục bộ, đánh giá cấu hình nội bộ cho dịch vụ ngoài — 0 gọi mạng ngoài, 0 lộ bí mật)'
+      summary: 'Tình trạng 8 thành phần hệ thống cho quản trị viên — trả danh sách AdminServiceHealth (ROLE_ADMIN; 0 gọi mạng ngoài, 0 lộ bí mật)'
       security: [{ bearerAuth: [] }]
       responses:
-        '200': { description: Danh sách trạng thái 8 thành phần hệ thống (UP/DEGRADED/DOWN) }
-        '401': { description: Chưa xác thực }
-        '403': { description: Không có quyền ADMIN }
-        '405': { description: Phương thức HTTP không được hỗ trợ (METHOD_NOT_ALLOWED) }
+        '200':
+          description: Danh sách trạng thái 8 thành phần hệ thống (UP/DEGRADED/DOWN)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminHealthListEnvelope' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '405': { $ref: '#/components/responses/MethodNotAllowedError' }
   /admin/feedbacks:
     get:
+      operationId: listAdminFeedbacks
       tags: [Admin]
-      summary: 'Danh sách phản hồi pilot có tìm kiếm, lọc trạng thái/danh mục/đánh giá/ngày UTC và phân trang'
+      summary: 'Danh sách phản hồi pilot có tìm kiếm, lọc trạng thái/danh mục/đánh giá/ngày UTC và phân trang (ROLE_ADMIN; khoảng ngày lịch sử tối đa 1827 ngày)'
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
@@ -376,22 +2822,36 @@ paths:
         - { name: to, in: query, schema: { type: string, description: 'ISO-8601 UTC (<=) hoặc YYYY-MM-DD (< 00:00:00Z ngày kế tiếp)' } }
         - { name: sort, in: query, schema: { type: string, example: 'createdAt,desc' } }
       responses:
-        '200': { description: OK }
-        '400': { description: Tham số lọc, phân trang hoặc khoảng thời gian không hợp lệ }
-        '401': { description: Chưa xác thực }
-        '403': { description: Không có quyền ADMIN }
-        '405': { description: Phương thức HTTP không được hỗ trợ (METHOD_NOT_ALLOWED) }
+        '200':
+          description: Danh sách phản hồi pilot phân trang
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PilotFeedbackPageEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '405': { $ref: '#/components/responses/MethodNotAllowedError' }
   /admin/feedbacks/{id}:
-    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64 } }]
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }]
     patch:
+      operationId: updateAdminFeedback
       tags: [Admin]
-      summary: 'Cập nhật trạng thái và ghi chú xử lý phản hồi pilot kèm ghi Audit Log FEEDBACK_UPDATED'
+      summary: 'Cập nhật trạng thái và ghi chú xử lý phản hồi pilot kèm ghi Audit Log FEEDBACK_UPDATED (ROLE_ADMIN)'
       security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateAdminFeedbackRequest' }
       responses:
-        '200': { description: Đã cập nhật phản hồi và ghi nhận Audit Log }
-        '400': { description: Thiếu trạng thái hoặc ghi chú vượt quá 500 ký tự }
-        '401': { description: Chưa xác thực }
-        '403': { description: Không có quyền ADMIN }
-        '404': { description: Không tìm thấy phản hồi }
-        '405': { description: Phương thức HTTP không được hỗ trợ (METHOD_NOT_ALLOWED) }
-        '415': { description: Content-Type không phải application/json (UNSUPPORTED_MEDIA_TYPE) }
+        '200':
+          description: Đã cập nhật phản hồi và ghi nhận Audit Log
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PilotFeedbackEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequestError' }
+        '401': { $ref: '#/components/responses/UnauthorizedError' }
+        '403': { $ref: '#/components/responses/ForbiddenError' }
+        '404': { $ref: '#/components/responses/NotFoundError' }
+        '405': { $ref: '#/components/responses/MethodNotAllowedError' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaTypeError' }

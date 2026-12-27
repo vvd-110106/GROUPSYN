@@ -1,8 +1,15 @@
 package com.groupsync.modules.auth;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.JsonDeserializer;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.groupsync.common.response.ApiResponse;
 import com.groupsync.common.response.ErrorResponse;
 import com.groupsync.config.AppProperties;
+import com.groupsync.exception.AppException;
+import com.groupsync.exception.ErrorCode;
 import com.groupsync.modules.auth.AuthRateLimits.Action;
 import com.groupsync.modules.user.entity.UserEntity.ThemePreference;
 import com.groupsync.security.UserPrincipal;
@@ -13,7 +20,9 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -191,22 +200,90 @@ public class AuthController {
                 .build();
     }
 
+    // Cắt khoảng trắng đầu/cuối trước Bean Validation và từ chối ép kiểu từ số/boolean/object/array.
+    static final class TrimmedStringDeserializer extends JsonDeserializer<String> {
+        @Override
+        public String deserialize(JsonParser parser, DeserializationContext ctxt) throws IOException {
+            if (parser.currentToken() == JsonToken.VALUE_NULL) {
+                return null;
+            }
+            if (parser.currentToken() != JsonToken.VALUE_STRING) {
+                String field = parser.currentName() != null ? parser.currentName() : "value";
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Kiểu dữ liệu không hợp lệ",
+                        List.of(new ErrorResponse.FieldErrorItem(field, "Giá trị phải là chuỗi văn bản."))
+                );
+            }
+            return parser.getText().strip();
+        }
+    }
+
+    // Giữ nguyên khoảng trắng có chủ ý của mật khẩu/token nhưng vẫn từ chối ép kiểu sai định dạng JSON.
+    static final class StrictStringDeserializer extends JsonDeserializer<String> {
+        @Override
+        public String deserialize(JsonParser parser, DeserializationContext ctxt) throws IOException {
+            if (parser.currentToken() == JsonToken.VALUE_NULL) {
+                return null;
+            }
+            if (parser.currentToken() != JsonToken.VALUE_STRING) {
+                String field = parser.currentName() != null ? parser.currentName() : "value";
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Kiểu dữ liệu không hợp lệ",
+                        List.of(new ErrorResponse.FieldErrorItem(field, "Giá trị phải là chuỗi văn bản."))
+                );
+            }
+            return parser.getText();
+        }
+    }
+
     record RegisterRequest(
-            @NotBlank @Email @Size(max = 255) String email,
-            @NotBlank @Size(min = 8, max = 72) String password,
-            @NotBlank @Size(max = 120) String fullName
+            @JsonDeserialize(using = TrimmedStringDeserializer.class)
+            @NotBlank(message = "Vui lòng nhập email.")
+            @Email(message = "Email không đúng định dạng.")
+            @Size(max = 255, message = "Email tối đa 255 ký tự.")
+            String email,
+            @JsonDeserialize(using = StrictStringDeserializer.class)
+            @NotBlank(message = "Vui lòng nhập mật khẩu.")
+            @Size(min = 8, max = 72, message = "Mật khẩu cần tối thiểu 8 ký tự và tối đa 72 byte UTF-8.")
+            String password,
+            @JsonDeserialize(using = TrimmedStringDeserializer.class)
+            @NotBlank(message = "Vui lòng nhập họ và tên.")
+            @Size(min = 2, max = 120, message = "Họ và tên phải từ 2 đến 120 ký tự.")
+            String fullName
     ) {}
 
     record LoginRequest(
-            @NotBlank @Email @Size(max = 255) String email,
-            @NotBlank @Size(max = 128) String password
+            @JsonDeserialize(using = TrimmedStringDeserializer.class)
+            @NotBlank(message = "Vui lòng nhập email.")
+            @Email(message = "Email không đúng định dạng.")
+            @Size(max = 255, message = "Email tối đa 255 ký tự.")
+            String email,
+            @JsonDeserialize(using = StrictStringDeserializer.class)
+            @NotBlank(message = "Vui lòng nhập mật khẩu.")
+            @Size(max = 128, message = "Mật khẩu tối đa 128 ký tự.")
+            String password
     ) {}
 
-    record ForgotPasswordRequest(@NotBlank @Email @Size(max = 255) String email) {}
+    record ForgotPasswordRequest(
+            @JsonDeserialize(using = TrimmedStringDeserializer.class)
+            @NotBlank(message = "Vui lòng nhập email.")
+            @Email(message = "Email không đúng định dạng.")
+            @Size(max = 255, message = "Email tối đa 255 ký tự.")
+            String email
+    ) {}
 
     record VerifyResetCodeRequest(
-            @NotBlank @Email @Size(max = 255) String email,
-            @NotBlank @Pattern(regexp = "[0-9]{6}", message = "Mã xác thực phải có 6 chữ số.") String code
+            @JsonDeserialize(using = TrimmedStringDeserializer.class)
+            @NotBlank(message = "Vui lòng nhập email.")
+            @Email(message = "Email không đúng định dạng.")
+            @Size(max = 255, message = "Email tối đa 255 ký tự.")
+            String email,
+            @JsonDeserialize(using = TrimmedStringDeserializer.class)
+            @NotBlank(message = "Vui lòng nhập mã xác thực.")
+            @Pattern(regexp = "[0-9]{6}", message = "Mã xác thực phải có 6 chữ số.")
+            String code
     ) {}
 
     record ResetCodeResponse(String token) {}
@@ -214,19 +291,37 @@ public class AuthController {
     record ResetRequestResponse(long retryAfterSeconds) {}
 
     record ResetPasswordRequest(
-            @NotBlank @Size(max = 64) String token,
-            @NotBlank @Size(min = 8, max = 72) String newPassword
+            @JsonDeserialize(using = StrictStringDeserializer.class)
+            @NotBlank(message = "Thiếu mã phiên đặt lại mật khẩu.")
+            @Size(max = 64, message = "Mã phiên đặt lại mật khẩu không hợp lệ.")
+            String token,
+            @JsonDeserialize(using = StrictStringDeserializer.class)
+            @NotBlank(message = "Vui lòng nhập mật khẩu mới.")
+            @Size(min = 8, max = 72, message = "Mật khẩu mới cần tối thiểu 8 ký tự và tối đa 72 byte UTF-8.")
+            String newPassword
     ) {}
 
     record UpdateProfileRequest(
-            @NotBlank @Size(max = 120) String fullName,
-            @NotBlank @Size(max = 64) String timezone,
+            @JsonDeserialize(using = TrimmedStringDeserializer.class)
+            @NotBlank(message = "Vui lòng nhập họ và tên.")
+            @Size(min = 2, max = 120, message = "Họ và tên phải từ 2 đến 120 ký tự.")
+            String fullName,
+            @JsonDeserialize(using = TrimmedStringDeserializer.class)
+            @NotBlank(message = "Vui lòng chọn múi giờ.")
+            @Size(max = 64, message = "Múi giờ tối đa 64 ký tự.")
+            String timezone,
             ThemePreference themePreference
     ) {}
 
     record ChangePasswordRequest(
-            @NotBlank @Size(max = 128) String currentPassword,
-            @NotBlank @Size(min = 8, max = 72) String newPassword
+            @JsonDeserialize(using = StrictStringDeserializer.class)
+            @NotBlank(message = "Vui lòng nhập mật khẩu hiện tại.")
+            @Size(max = 128, message = "Mật khẩu hiện tại tối đa 128 ký tự.")
+            String currentPassword,
+            @JsonDeserialize(using = StrictStringDeserializer.class)
+            @NotBlank(message = "Vui lòng nhập mật khẩu mới.")
+            @Size(min = 8, max = 72, message = "Mật khẩu mới cần tối thiểu 8 ký tự và tối đa 72 byte UTF-8.")
+            String newPassword
     ) {}
 
     record AuthResponse(String accessToken, AuthService.UserProfile user) {}

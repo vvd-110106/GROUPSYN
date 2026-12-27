@@ -347,14 +347,23 @@ export const handlers = [
   }),
 
   http.post(`${API}/auth/login`, async ({ request }) => {
+    const mediaErr = checkUnsupportedMediaType(request);
+    if (mediaErr) return mediaErr;
     await delay(150);
     const body = (await request.json()) as { email?: string; password?: string };
-    if (!body.email || !body.password) {
-      return fail('VALIDATION_ERROR', 'Vui lòng nhập đầy đủ email và mật khẩu', 400, [
-        { field: 'email', message: 'Email không được để trống' },
+    const email = typeof body.email === 'string' ? body.email.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return fail('VALIDATION_ERROR', 'Email không đúng định dạng.', 400, [
+        { field: 'email', message: !email ? 'Vui lòng nhập email.' : 'Email không đúng định dạng.' },
       ]);
     }
-    const found = mockDb.users.find((u) => u.email.toLowerCase() === body.email?.toLowerCase());
+    if (!password.trim()) {
+      return fail('VALIDATION_ERROR', 'Vui lòng nhập mật khẩu.', 400, [
+        { field: 'password', message: 'Vui lòng nhập mật khẩu.' },
+      ]);
+    }
+    const found = mockDb.users.find((u) => u.email.toLowerCase() === email.toLowerCase());
     if (!found) {
       return fail('UNAUTHORIZED', 'Email hoặc mật khẩu không chính xác', 401);
     }
@@ -374,20 +383,37 @@ export const handlers = [
   }),
 
   http.post(`${API}/auth/register`, async ({ request }) => {
+    const mediaErr = checkUnsupportedMediaType(request);
+    if (mediaErr) return mediaErr;
     await delay(150);
     const body = (await request.json()) as { email?: string; fullName?: string; password?: string };
-    if (!body.email || !body.fullName || !body.password || body.password.length < 8) {
-      return fail('VALIDATION_ERROR', 'Thông tin đăng ký chưa hợp lệ', 400);
+    const email = typeof body.email === 'string' ? body.email.trim() : '';
+    const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 255) {
+      return fail('VALIDATION_ERROR', 'Email không đúng định dạng.', 400, [
+        { field: 'email', message: 'Email không đúng định dạng.' },
+      ]);
     }
-    const exists = mockDb.users.some((u) => u.email.toLowerCase() === body.email?.toLowerCase());
+    if (fullName.length < 2 || fullName.length > 120) {
+      return fail('VALIDATION_ERROR', 'Họ và tên phải từ 2 đến 120 ký tự.', 400, [
+        { field: 'fullName', message: 'Họ và tên phải từ 2 đến 120 ký tự.' },
+      ]);
+    }
+    if (!password.trim() || password.length < 8 || new TextEncoder().encode(password).length > 72) {
+      return fail('VALIDATION_ERROR', 'Mật khẩu phải từ 8 đến 72 ký tự.', 400, [
+        { field: 'password', message: 'Mật khẩu phải từ 8 đến 72 ký tự.' },
+      ]);
+    }
+    const exists = mockDb.users.some((u) => u.email.toLowerCase() === email.toLowerCase());
     if (exists) {
       return fail('CONFLICT', 'Email này đã được đăng ký', 409);
     }
     const nextId = Math.max(...mockDb.users.map((u) => u.id)) + 1;
     const newUser = {
       id: nextId,
-      email: body.email.toLowerCase(),
-      fullName: body.fullName,
+      email: email.toLowerCase(),
+      fullName,
       role: 'USER' as const,
       status: 'ACTIVE' as const,
       createdAt: new Date().toISOString(),
@@ -454,19 +480,56 @@ export const handlers = [
     });
   }),
   http.put(`${API}/users/me`, async ({ request }) => {
+    const mediaErr = checkUnsupportedMediaType(request);
+    if (mediaErr) return mediaErr;
     const user = findProfileUser(request);
     if (!user) return fail('UNAUTHORIZED', 'Vui lòng đăng nhập để tiếp tục', 401);
-    const { fullName, timezone, themePreference } = (await request.json()) as {
-      fullName: string;
-      timezone: string;
-      themePreference: ThemePreference;
+    const body = (await request.json()) as {
+      fullName?: string;
+      timezone?: string;
+      themePreference?: ThemePreference;
     };
+    const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
+    if (fullName.length < 2 || fullName.length > 120) {
+      return fail('VALIDATION_ERROR', 'Họ và tên phải từ 2 đến 120 ký tự.', 400, [
+        { field: 'fullName', message: 'Họ và tên phải từ 2 đến 120 ký tự.' },
+      ]);
+    }
+    const timezone = typeof body.timezone === 'string' ? body.timezone.trim() : '';
+    if (!timezone) {
+      return fail('VALIDATION_ERROR', 'Vui lòng chọn múi giờ.', 400, [
+        { field: 'timezone', message: 'Vui lòng chọn múi giờ.' },
+      ]);
+    }
+    const themePreference = body.themePreference ?? 'SYSTEM';
     user.fullName = fullName;
     profilePreferences.set(user.id, { timezone, themePreference });
     return ok<AuthUser>({ id: user.id, email: user.email, fullName, role: user.role, timezone, themePreference });
   }),
-  http.put(`${API}/users/me/password`, async () => {
+  http.put(`${API}/users/me/password`, async ({ request }) => {
+    const mediaErr = checkUnsupportedMediaType(request);
+    if (mediaErr) return mediaErr;
+    const user = findProfileUser(request);
+    if (!user) return fail('UNAUTHORIZED', 'Vui lòng đăng nhập để tiếp tục', 401);
     await delay(150);
+    const body = (await request.json()) as { currentPassword?: string; newPassword?: string };
+    const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
+    const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+    if (!currentPassword.trim()) {
+      return fail('VALIDATION_ERROR', 'Vui lòng nhập mật khẩu hiện tại.', 400, [
+        { field: 'currentPassword', message: 'Vui lòng nhập mật khẩu hiện tại.' },
+      ]);
+    }
+    if (!newPassword.trim() || newPassword.length < 8 || new TextEncoder().encode(newPassword).length > 72) {
+      return fail('VALIDATION_ERROR', 'Mật khẩu mới phải từ 8 đến 72 ký tự.', 400, [
+        { field: 'newPassword', message: 'Mật khẩu mới phải từ 8 đến 72 ký tự.' },
+      ]);
+    }
+    if (newPassword === currentPassword) {
+      return fail('VALIDATION_ERROR', 'Mật khẩu mới phải khác mật khẩu hiện tại.', 400, [
+        { field: 'newPassword', message: 'Mật khẩu mới phải khác mật khẩu hiện tại.' },
+      ]);
+    }
     return ok({ changed: true }, 'Đổi mật khẩu thành công');
   }),
 

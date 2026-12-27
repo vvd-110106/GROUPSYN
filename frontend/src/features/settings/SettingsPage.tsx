@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
   Download,
+  Eye,
+  EyeOff,
   KeyRound,
   MapPin,
   MessageSquarePlus,
@@ -12,7 +14,7 @@ import {
   Trash2,
   WifiOff,
 } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { env } from '@/app/env';
 import { PilotFeedbackModal } from '@/components/feedback/PilotFeedbackModal';
 import { PwaInstallModal } from '@/components/pwa/PwaInstallModal';
@@ -45,6 +47,7 @@ import { notificationsApi } from '@/services/endpoints/notifications.api';
 import { travelApi } from '@/services/endpoints/travel.api';
 import { useAuthStore } from '@/stores/authStore';
 import { useThemeStore, type ThemeMode } from '@/stores/themeStore';
+import type { NormalizedApiError } from '@/types/api';
 import type { SavedPlaceCategory, SavedPlaceDto, TransportMode } from '@/types/travel';
 
 const themePreferences = { light: 'LIGHT', dark: 'DARK', system: 'SYSTEM' } as const;
@@ -71,8 +74,22 @@ export function SettingsPage() {
   const [pwOpen, setPwOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [passwordError, setPasswordError] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [currentPasswordError, setCurrentPasswordError] = useState('');
+  const [newPasswordError, setNewPasswordError] = useState('');
+  const [confirmNewPasswordError, setConfirmNewPasswordError] = useState('');
+  const [passwordFormError, setPasswordFormError] = useState('');
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+
+  const pwSubmittingRef = useRef(false);
+
+  function focusFieldById(id: string) {
+    const element = document.getElementById(id);
+    if (element instanceof HTMLElement) element.focus();
+  }
 
   const [placeModalOpen, setPlaceModalOpen] = useState(false);
   const [editingPlace, setEditingPlace] = useState<SavedPlaceDto | null>(null);
@@ -147,13 +164,29 @@ export function SettingsPage() {
     },
   });
 
-  const pwMutation = useMutation({
+  const pwMutation = useMutation<void, NormalizedApiError, { currentPassword: string; newPassword: string }>({
     mutationFn: authApi.changePassword,
     onSuccess: () => {
       toast.success('Đã đổi mật khẩu thành công!');
-      setCurrentPassword('');
-      setNewPassword('');
-      setPwOpen(false);
+      closePasswordForm();
+    },
+    onError: (error) => {
+      const currentErr = error.fieldErrors?.find((item) => item.field === 'currentPassword')?.message;
+      const nextErr = error.fieldErrors?.find((item) => item.field === 'newPassword')?.message;
+      if (currentErr) {
+        setCurrentPasswordError(currentErr);
+        focusFieldById('settings-current-password');
+      }
+      if (nextErr) {
+        setNewPasswordError(nextErr);
+        if (!currentErr) focusFieldById('settings-new-password');
+      }
+      if (!currentErr && !nextErr) {
+        setPasswordFormError(error.message || 'Không thể đổi mật khẩu lúc này.');
+      }
+    },
+    onSettled: () => {
+      pwSubmittingRef.current = false;
     },
   });
 
@@ -165,8 +198,9 @@ export function SettingsPage() {
     event.preventDefault();
     if (profileMutation.isPending) return;
     const name = fullName.trim();
-    if (!name || name.length > 120) {
-      setProfileNameError('Vui lòng nhập họ và tên tối đa 120 ký tự.');
+    if (name.length < 2 || name.length > 120) {
+      setProfileNameError('Vui lòng nhập họ và tên từ 2 đến 120 ký tự.');
+      focusFieldById('settings-fullname');
       return;
     }
     setProfileNameError('');
@@ -175,25 +209,68 @@ export function SettingsPage() {
 
   function submitPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pwMutation.isPending) return;
+    if (pwSubmittingRef.current || pwMutation.isPending) return;
     pwMutation.reset();
+    setPasswordFormError('');
+
+    let nextCurrentErr = '';
+    let nextNewErr = '';
+    let nextConfirmErr = '';
+
     if (!currentPassword.trim()) {
-      setPasswordError('Vui lòng nhập mật khẩu hiện tại.');
+      nextCurrentErr = 'Vui lòng nhập mật khẩu hiện tại.';
+    } else if (currentPassword.length > 128) {
+      nextCurrentErr = 'Mật khẩu hiện tại tối đa 128 ký tự.';
+    }
+
+    if (!newPassword.trim()) {
+      nextNewErr = 'Vui lòng nhập mật khẩu mới.';
+    } else if (newPassword.length < 8 || new TextEncoder().encode(newPassword).length > 72) {
+      nextNewErr = 'Mật khẩu mới cần ít nhất 8 ký tự và tối đa 72 byte UTF-8.';
+    } else if (newPassword === currentPassword) {
+      nextNewErr = 'Mật khẩu mới phải khác mật khẩu hiện tại.';
+    }
+
+    if (!confirmNewPassword) {
+      nextConfirmErr = 'Vui lòng xác nhận mật khẩu mới.';
+    } else if (confirmNewPassword !== newPassword) {
+      nextConfirmErr = 'Mật khẩu xác nhận không khớp.';
+    }
+
+    setCurrentPasswordError(nextCurrentErr);
+    setNewPasswordError(nextNewErr);
+    setConfirmNewPasswordError(nextConfirmErr);
+
+    if (nextCurrentErr) {
+      focusFieldById('settings-current-password');
       return;
     }
-    if (newPassword.length < 8 || new TextEncoder().encode(newPassword).length > 72) {
-      setPasswordError('Mật khẩu mới cần ít nhất 8 ký tự và tối đa 72 byte UTF-8.');
+    if (nextNewErr) {
+      focusFieldById('settings-new-password');
       return;
     }
-    setPasswordError('');
+    if (nextConfirmErr) {
+      focusFieldById('settings-confirm-password');
+      return;
+    }
+
+    pwSubmittingRef.current = true;
     pwMutation.mutate({ currentPassword, newPassword });
   }
 
   function closePasswordForm() {
+    pwSubmittingRef.current = false;
     setPwOpen(false);
     setCurrentPassword('');
     setNewPassword('');
-    setPasswordError('');
+    setConfirmNewPassword('');
+    setShowCurrentPassword(false);
+    setShowNewPassword(false);
+    setShowConfirmPassword(false);
+    setCurrentPasswordError('');
+    setNewPasswordError('');
+    setConfirmNewPasswordError('');
+    setPasswordFormError('');
     pwMutation.reset();
   }
 
@@ -284,13 +361,22 @@ export function SettingsPage() {
 
             <form
               onSubmit={saveProfile}
+              noValidate
               className="grid gap-4 sm:grid-cols-2"
             >
-              <FormField label="Họ và tên" required error={profileNameError}>
+              <FormField label="Họ và tên" htmlFor="settings-fullname" required error={profileNameError}>
                 <Input
+                  id="settings-fullname"
                   aria-label="Họ và tên"
+                  hasError={Boolean(profileNameError)}
+                  aria-describedby={profileNameError ? 'settings-fullname-description' : undefined}
+                  maxLength={120}
                   value={fullName}
-                  onChange={(e) => setFullNameDraft(e.target.value)}
+                  onChange={(e) => {
+                    setFullNameDraft(e.target.value);
+                    if (profileNameError) setProfileNameError('');
+                    if (profileMutation.isError) profileMutation.reset();
+                  }}
                   disabled={profileMutation.isPending}
                 />
               </FormField>
@@ -764,7 +850,7 @@ export function SettingsPage() {
         title="Đổi mật khẩu"
         size="sm"
         preventClose={pwMutation.isPending}
-        formValues={[currentPassword, newPassword]}
+        formValues={[currentPassword, newPassword, confirmNewPassword]}
         footer={
           <>
             <ModalCancelButton />
@@ -775,28 +861,114 @@ export function SettingsPage() {
         <form
           id="change-password"
           onSubmit={submitPassword}
+          noValidate
           className="space-y-4"
         >
           <p className="text-sm text-[var(--color-text-secondary)]">Nhập mật khẩu hiện tại để xác nhận. Dùng mật khẩu mới cho lần đăng nhập tiếp theo.</p>
-          {(passwordError || pwMutation.error) && <Alert tone="danger">{passwordError || pwMutation.error?.message}</Alert>}
-          <FormField label="Mật khẩu hiện tại" required>
-            <Input
-              type="password"
-              aria-label="Mật khẩu hiện tại"
-              autoComplete="current-password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-            />
+          {passwordFormError && <Alert tone="danger">{passwordFormError}</Alert>}
+          <FormField
+            label="Mật khẩu hiện tại"
+            htmlFor="settings-current-password"
+            required
+            error={currentPasswordError}
+          >
+            <div className="relative">
+              <Input
+                id="settings-current-password"
+                type={showCurrentPassword ? 'text' : 'password'}
+                aria-label="Mật khẩu hiện tại"
+                hasError={Boolean(currentPasswordError)}
+                aria-describedby={currentPasswordError ? 'settings-current-password-description' : undefined}
+                autoComplete="current-password"
+                className="pr-10"
+                value={currentPassword}
+                onChange={(e) => {
+                  setCurrentPassword(e.target.value);
+                  if (currentPasswordError) setCurrentPasswordError('');
+                  if (passwordFormError) setPasswordFormError('');
+                  if (pwMutation.isError) pwMutation.reset();
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowCurrentPassword((visible) => !visible)}
+                aria-label={showCurrentPassword ? 'Ẩn mật khẩu hiện tại' : 'Hiện mật khẩu hiện tại'}
+                aria-controls="settings-current-password"
+                className="absolute right-2.5 top-2 rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]"
+              >
+                {showCurrentPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
           </FormField>
-          <FormField label="Mật khẩu mới" required>
-            <Input
-              type="password"
-              aria-label="Mật khẩu mới"
-              autoComplete="new-password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Tối thiểu 8 ký tự"
-            />
+          <FormField
+            label="Mật khẩu mới"
+            htmlFor="settings-new-password"
+            required
+            error={newPasswordError}
+          >
+            <div className="relative">
+              <Input
+                id="settings-new-password"
+                type={showNewPassword ? 'text' : 'password'}
+                aria-label="Mật khẩu mới"
+                hasError={Boolean(newPasswordError)}
+                aria-describedby={newPasswordError ? 'settings-new-password-description' : undefined}
+                autoComplete="new-password"
+                className="pr-10"
+                value={newPassword}
+                onChange={(e) => {
+                  setNewPassword(e.target.value);
+                  if (newPasswordError) setNewPasswordError('');
+                  if (passwordFormError) setPasswordFormError('');
+                  if (pwMutation.isError) pwMutation.reset();
+                }}
+                placeholder="Tối thiểu 8 ký tự"
+              />
+              <button
+                type="button"
+                onClick={() => setShowNewPassword((visible) => !visible)}
+                aria-label={showNewPassword ? 'Ẩn mật khẩu mới' : 'Hiện mật khẩu mới'}
+                aria-controls="settings-new-password"
+                className="absolute right-2.5 top-2 rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]"
+              >
+                {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </FormField>
+          <FormField
+            label="Xác nhận mật khẩu mới"
+            htmlFor="settings-confirm-password"
+            required
+            error={confirmNewPasswordError}
+          >
+            <div className="relative">
+              <Input
+                id="settings-confirm-password"
+                type={showConfirmPassword ? 'text' : 'password'}
+                aria-label="Xác nhận mật khẩu mới"
+                hasError={Boolean(confirmNewPasswordError)}
+                aria-describedby={confirmNewPasswordError ? 'settings-confirm-password-description' : undefined}
+                autoComplete="new-password"
+                className="pr-10"
+                value={confirmNewPassword}
+                onChange={(e) => {
+                  setConfirmNewPassword(e.target.value);
+                  if (confirmNewPasswordError) setConfirmNewPasswordError('');
+                  if (passwordFormError) setPasswordFormError('');
+                  if (pwMutation.isError) pwMutation.reset();
+                }}
+                placeholder="Nhập lại mật khẩu mới"
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPassword((visible) => !visible)}
+                aria-label={showConfirmPassword ? 'Ẩn mật khẩu xác nhận' : 'Hiện mật khẩu xác nhận'}
+                aria-controls="settings-confirm-password"
+                className="absolute right-2.5 top-2 rounded p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]"
+              >
+                {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
           </FormField>
         </form>
       </Modal>

@@ -59,21 +59,21 @@
 ### 2.1. Authentication & User Profile (`F02`)
 | Method | Endpoint | Quyền | Mô tả |
 |---|---|---|---|
-| `POST` | `/auth/register` | Public | Đăng ký (`email`, `password`, `fullName`) — luôn gán `ROLE_USER` |
-| `POST` | `/auth/login` | Public | Đăng nhập, trả `accessToken` + user info + set Refresh Cookie |
+| `POST` | `/auth/register` | Public | Đăng ký (`email` tự trim và chuẩn hóa chữ thường, `password` 8–72 byte UTF-8 không tự trim, `fullName` 2–120 ký tự sau trim) — luôn gán `ROLE_USER` |
+| `POST` | `/auth/login` | Public | Đăng nhập (`email` tự trim, `password` không tự trim), trả `accessToken` + user info + set Refresh Cookie |
 | `POST` | `/auth/refresh` | Public (Cookie) | Cấp mới Access Token (rotate Refresh Token) |
 | `POST` | `/auth/logout` | User/Admin | Thu hồi Refresh Token hiện tại |
-| `POST` | `/auth/forgot-password` | Public | Nhận `email`, trả 200 với thông báo chung và `retryAfterSeconds`. Trả 429 với `Retry-After` khi quá giới hạn, áp dụng cho mọi email. |
+| `POST` | `/auth/forgot-password` | Public | Nhận `email` (tự trim), trả 200 với thông báo chung và `retryAfterSeconds`. Trả 429 với `Retry-After` khi quá giới hạn, áp dụng cho mọi email. |
 | `POST` | `/auth/verify-reset-code` | Public | Nhận `email` và `code` gồm 6 chữ số. Khi hợp lệ, tiêu thụ OTP và trả `data.token`. Trả 429 với `Retry-After` khi IP quá giới hạn. |
-| `POST` | `/auth/reset-password` | Public | Nhận `token` từ bước xác minh và `newPassword`. Tiêu thụ quyền đặt lại, thu hồi phiên cũ và gửi email thông báo. |
+| `POST` | `/auth/reset-password` | Public | Nhận `token` từ bước xác minh và `newPassword` (8–72 byte UTF-8). Tiêu thụ quyền đặt lại, thu hồi phiên cũ và gửi email thông báo. |
 | `GET` | `/users/me` | User/Admin | Lấy thông tin hồ sơ hiện tại |
-| `PUT` | `/users/me` | User/Admin | Cập nhật `fullName`, `timezone`, `themePreference` |
-| `PUT` | `/users/me/password` | User/Admin | Đổi mật khẩu (`currentPassword`, `newPassword`) |
+| `PUT` | `/users/me` | User/Admin | Cập nhật `fullName` (`2–120` ký tự sau trim), `timezone`, `themePreference` |
+| `PUT` | `/users/me/password` | User/Admin | Đổi mật khẩu (`currentPassword`, `newPassword` `8–72` byte UTF-8 và phải khác mật khẩu hiện tại; trả `400 VALIDATION_ERROR` kèm `fieldErrors` tiếng Việt nếu sai hoặc trùng) |
 
 ### 2.2. Personal Timeline, Recurring & Conflict Detection (`F03`, `F07`, `F15`)
 | Method | Endpoint | Quyền | Mô tả |
 |---|---|---|---|
-| `GET` | `/events?from=...&to=...` | User | Lấy danh sách sự kiện cá nhân (gồm sự kiện đơn và các buổi lịch lặp kèm `recurrenceRuleId`, `recurrenceRule`, `seriesCount`) trong khoảng ngày UTC (`from < to`, tối đa 5 năm; không chặn truy vấn lịch sử). Áp dụng `DEC-07`: ẩn sự kiện nhóm tương lai (`startTimeUtc > now`) của nhóm đã rời/bị xóa/giải tán, vẫn giữ sự kiện nhóm lịch sử (`startTimeUtc <= now`) ở chế độ chỉ đọc |
+| `GET` | `/events?from=...&to=...` | User | Lấy danh sách sự kiện cá nhân (gồm sự kiện đơn và các buổi lịch lặp kèm `recurrenceRuleId`, `recurrenceRule`, `seriesCount`) trong khoảng ngày UTC (`from < to`, tối đa 5 năm = `1830` ngày `366 × 5` theo `EventService.MAX_LIST_RANGE`, phân biệt có chủ đích với giới hạn lịch sử `1827` ngày tại Admin; không chặn truy vấn lịch sử). Áp dụng `DEC-07`: ẩn sự kiện nhóm tương lai (`startTimeUtc > now`) của nhóm đã rời/bị xóa/giải tán, vẫn giữ sự kiện nhóm lịch sử (`startTimeUtc <= now`) ở chế độ chỉ đọc |
 | `POST` | `/events` | User | Tạo sự kiện đơn tương lai (`startTimeUtc > now`, thời lượng `<= 720 giờ`, `status=SCHEDULED`, `reminderMinutes` nguyên `0–10080` với `0` là nhắc đúng giờ và không quá hạn) hoặc chuỗi lịch lặp `DAILY`/`WEEKLY` (`intervalValue` 1–30, `daysOfWeek` cho tuần, bắt buộc giới hạn `maxOccurrences` 2–52 tối đa 366 ngày địa phương hoặc `untilDateUtc` tối đa 90 ngày địa phương, tối thiểu 2 buổi, cấm tự chồng lấn). Hỗ trợ header `Idempotency-Key` (tối đa 128 ký tự, TTL 24 giờ, trả `409 IDEMPOTENCY_CONFLICT` nếu khác payload). Định tuyến di chuyển, `ONLINE` và nhắc xuất phát chưa được hỗ trợ ở chế độ dữ liệu thật |
 | `GET` | `/events/:id` | Owner | Chi tiết sự kiện (kèm quy tắc lặp và số buổi trong chuỗi nếu có). Theo `DEC-07`, trả `403 FORBIDDEN` cho sự kiện nhóm tương lai của nhóm đã rời/bị xóa/giải tán, vẫn cho đọc (`200`) sự kiện nhóm lịch sử |
 | `PUT` | `/events/:id?scope=SINGLE\|SERIES&confirmRegenerate=false` | Owner | Cập nhật sự kiện (mặc định `scope=SINGLE` chỉ sửa 1 buổi, chặn đổi giờ sự kiện đã bắt đầu, chặn dời tương lai về quá khứ, chặn chồng buổi khác cùng chuỗi; `scope=SERIES` chỉ cập nhật/tái sinh các buổi tương lai `SCHEDULED`, bảo toàn nguyên vẹn buổi quá khứ/đang diễn ra/`COMPLETED`/`CANCELLED` và reminder `SENT`, bảo toàn giờ địa phương qua DST, trả `409 NO_FUTURE_OCCURRENCES` nếu hết buổi tương lai, trả `409 RECURRENCE_REGENERATE_CONFIRMATION_REQUIRED` khi đổi quy tắc trên chuỗi có buổi đã xóa riêng mà chưa gửi `confirmRegenerate=true`). Sự kiện thuộc nhóm đã rời/bị xóa/giải tán trả `403 FORBIDDEN` |

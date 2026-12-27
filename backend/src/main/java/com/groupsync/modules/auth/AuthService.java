@@ -1,5 +1,6 @@
 package com.groupsync.modules.auth;
 
+import com.groupsync.common.response.ErrorResponse;
 import com.groupsync.config.AppProperties;
 import com.groupsync.exception.AppException;
 import com.groupsync.exception.ErrorCode;
@@ -27,6 +28,7 @@ import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -47,6 +49,9 @@ public class AuthService {
 
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private static final int BCRYPT_MAX_BYTES = 72;
+    private static final int MIN_PASSWORD_LENGTH = 8;
+    private static final int MIN_FULL_NAME_LENGTH = 2;
+    private static final int MAX_FULL_NAME_LENGTH = 120;
     private static final int TOKEN_BYTES = 32;
     private static final int TOKEN_LENGTH = 43;
     private static final String RESET_TOKEN_PREFIX = "reset_";
@@ -93,13 +98,18 @@ public class AuthService {
     @Transactional
     public Session register(String email, String password, String fullName) {
         if (exceedsBcryptLimit(password)) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Mật khẩu vượt quá 72 byte UTF-8");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Mật khẩu vượt quá 72 byte UTF-8",
+                    List.of(new ErrorResponse.FieldErrorItem("password", "Mật khẩu vượt quá 72 byte UTF-8"))
+            );
         }
+        String normalizedName = normalizeFullName(fullName);
 
         UserEntity user = new UserEntity();
         user.setEmail(normalizeEmail(email));
         user.setPasswordHash(passwordEncoder.encode(password));
-        user.setFullName(fullName.strip());
+        user.setFullName(normalizedName);
         user.setRole(Role.USER);
         try {
             users.saveAndFlush(user);
@@ -170,12 +180,17 @@ public class AuthService {
     @Transactional
     public UserProfile updateProfile(Long userId, String fullName, String timezone, UserEntity.ThemePreference theme) {
         UserEntity user = findActiveUser(userId);
+        String normalizedName = normalizeFullName(fullName);
         try {
             user.setTimezone(ZoneId.of(timezone.strip()).getId());
         } catch (DateTimeException ex) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Múi giờ không hợp lệ.");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Múi giờ không hợp lệ.",
+                    List.of(new ErrorResponse.FieldErrorItem("timezone", "Múi giờ không hợp lệ."))
+            );
         }
-        user.setFullName(fullName.strip());
+        user.setFullName(normalizedName);
         if (theme != null) user.setThemePreference(theme);
         return profile(user);
     }
@@ -185,11 +200,35 @@ public class AuthService {
         // Khóa tài khoản trong lúc kiểm tra mật khẩu cũ để hai yêu cầu đồng thời không cùng đổi được mật khẩu.
         UserEntity user = users.findForUpdate(userId).orElseThrow(() -> new AppException(ErrorCode.UNAUTHORIZED));
         requireActive(user);
-        if (exceedsBcryptLimit(currentPassword) || !passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Mật khẩu hiện tại không chính xác.");
+        if (currentPassword == null || exceedsBcryptLimit(currentPassword)
+                || !passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Mật khẩu hiện tại không chính xác.",
+                    List.of(new ErrorResponse.FieldErrorItem("currentPassword", "Mật khẩu hiện tại không chính xác."))
+            );
+        }
+        if (newPassword == null || newPassword.isBlank() || newPassword.length() < MIN_PASSWORD_LENGTH) {
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Mật khẩu mới phải từ 8 đến 72 ký tự.",
+                    List.of(new ErrorResponse.FieldErrorItem("newPassword", "Mật khẩu mới phải từ 8 đến 72 ký tự."))
+            );
         }
         if (exceedsBcryptLimit(newPassword)) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Mật khẩu vượt quá 72 byte UTF-8");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Mật khẩu vượt quá 72 byte UTF-8",
+                    List.of(new ErrorResponse.FieldErrorItem("newPassword", "Mật khẩu vượt quá 72 byte UTF-8"))
+            );
+        }
+        // So khớp trực tiếp với hash BCrypt đang lưu để chặn đặt mật khẩu mới trùng mật khẩu hiện tại.
+        if (passwordEncoder.matches(newPassword, user.getPasswordHash())) {
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Mật khẩu mới phải khác mật khẩu hiện tại.",
+                    List.of(new ErrorResponse.FieldErrorItem("newPassword", "Mật khẩu mới phải khác mật khẩu hiện tại."))
+            );
         }
         user.setPasswordHash(passwordEncoder.encode(newPassword));
     }
@@ -281,7 +320,11 @@ public class AuthService {
             throw new AppException(ErrorCode.TOKEN_EXPIRED, "Phiên đặt lại mật khẩu đã hết hạn. Vui lòng yêu cầu mã mới.");
         }
         if (exceedsBcryptLimit(newPassword)) {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, "Mật khẩu vượt quá 72 byte UTF-8");
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Mật khẩu vượt quá 72 byte UTF-8",
+                    List.of(new ErrorResponse.FieldErrorItem("newPassword", "Mật khẩu vượt quá 72 byte UTF-8"))
+            );
         }
 
         requireActive(user);
@@ -351,6 +394,18 @@ public class AuthService {
 
     static String normalizeEmail(String email) {
         return email.strip().toLowerCase(Locale.ROOT);
+    }
+
+    static String normalizeFullName(String fullName) {
+        String normalized = fullName == null ? "" : fullName.strip();
+        if (normalized.length() < MIN_FULL_NAME_LENGTH || normalized.length() > MAX_FULL_NAME_LENGTH) {
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Họ và tên phải từ 2 đến 120 ký tự.",
+                    List.of(new ErrorResponse.FieldErrorItem("fullName", "Họ và tên phải từ 2 đến 120 ký tự."))
+            );
+        }
+        return normalized;
     }
 
     private static void requireActive(UserEntity user) {

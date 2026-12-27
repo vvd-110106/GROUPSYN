@@ -19,6 +19,7 @@ import org.springframework.mock.http.MockHttpInputMessage;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
@@ -90,6 +91,12 @@ class GlobalExceptionHandlerTest {
         assertThat(missing.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(missing.getBody().error().code()).isEqualTo("VALIDATION_ERROR");
         assertThat(missing.getBody().error().fieldErrors().getFirst().field()).isEqualTo("from");
+
+        var missingHeader = handler.handleBindingException(
+                new MissingRequestHeaderException("X-Guest-Token", null)
+        );
+        assertThat(missingHeader.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(missingHeader.getBody().error().code()).isEqualTo("VALIDATION_ERROR");
 
         var unsupported = handler.handleMediaTypeNotSupported(new HttpMediaTypeNotSupportedException("text/plain"));
         assertThat(unsupported.getStatusCode()).isEqualTo(HttpStatus.UNSUPPORTED_MEDIA_TYPE);

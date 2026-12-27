@@ -12,8 +12,16 @@ import { useAuthStore } from '@/stores/authStore';
 import type { NormalizedApiError } from '@/types/api';
 
 const loginSchema = z.object({
-  email: z.string().email('Email không đúng định dạng'),
-  password: z.string().min(6, 'Mật khẩu tối thiểu 6 ký tự'),
+  email: z
+    .string()
+    .trim()
+    .min(1, 'Vui lòng nhập email')
+    .email('Email không đúng định dạng')
+    .max(255, 'Email tối đa 255 ký tự'),
+  password: z
+    .string()
+    .min(6, 'Mật khẩu tối thiểu 6 ký tự')
+    .max(128, 'Mật khẩu tối đa 128 ký tự'),
 });
 
 type LoginFormValues = z.infer<typeof loginSchema>;
@@ -75,6 +83,7 @@ export function LoginPage() {
 
       <form
         onSubmit={handleSubmit((values) => {
+          if (loginMutation.isPending) return;
           setServerError('');
           loginMutation.mutate(values);
         })}
@@ -88,11 +97,14 @@ export function LoginPage() {
               id="login-email"
               hasError={Boolean(errors.email)}
               aria-describedby={errors.email ? 'login-email-description' : undefined}
-
               type="email"
               placeholder="name@groupsync.vn"
               className="pl-9"
-              {...register('email')}
+              {...register('email', {
+                onChange: () => {
+                  if (serverError) setServerError('');
+                },
+              })}
             />
           </div>
         </FormField>
@@ -109,11 +121,14 @@ export function LoginPage() {
               id="login-password"
               hasError={Boolean(errors.password)}
               aria-describedby={errors.password ? 'login-password-description' : undefined}
-
               type={showPassword ? 'text' : 'password'}
               placeholder="Nhập mật khẩu"
               className="pl-9 pr-10"
-              {...register('password')}
+              {...register('password', {
+                onChange: () => {
+                  if (serverError) setServerError('');
+                },
+              })}
             />
             <button
               type="button"
